@@ -86,7 +86,7 @@ An account names AI **endpoints**, not models. `app_user` stores four slots: pri
 
 ## The tool catalog
 
-The agent is offered sixteen tools (`backend/app/module/agent/domain/tool_catalog.py`). One line each; parameters, results and error codes are in [agent-tools.md](./agent-tools.md).
+The agent is offered seventeen tools (`backend/app/module/agent/domain/tool_catalog.py`). One line each; parameters, results and error codes are in [agent-tools.md](./agent-tools.md).
 
 **Archive reading**
 
@@ -95,6 +95,7 @@ The agent is offered sixteen tools (`backend/app/module/agent/domain/tool_catalo
 - `read_file` - reads one file by `file_id`: chunk windows, `grep`, page numbers, `show_user_file` (viewer card), and `read_image` (attaches a picture; see [SVG rendering](#svg-rendering-for-read_image)).
 - `read_timeline` - reads memories and file events by period.
 - `read_memory` - opens one memory by number, or shows it as a card (`show_user_memory`).
+- `read_summary` - opens one whole periodic summary by id (a compressed view).
 - `history_message` - reads or greps earlier conversation messages.
 
 **Writing and organising** (the three switch-governed tools are in [Approvals](#approvals-and-librarian-access))

@@ -7,6 +7,7 @@ import { Badge } from "../../component/Badge";
 import { Button, ButtonLink } from "../../component/Button";
 import { Icon } from "../../component/Icon";
 import { MemoryReferenceCopy } from "../../component/memory/MemoryReferenceCopy";
+import { useGetSummary } from "../../generated-apis-types/memories/memories";
 import type {
   FileSearchResultSchema,
   HistorySearchResultSchema,
@@ -17,6 +18,7 @@ import { useI18n, type Translate } from "../../i18n";
 import {
   libraryMemoryUrl,
 } from "../../../lib/library-url";
+import { summaryCardText, summaryQueryOptions } from "./summary-card";
 
 const SNIPPET_LIMIT = 380;
 
@@ -155,7 +157,10 @@ export function FileResultCard({ result, query, rank }: CardProps<FileSearchResu
   );
 }
 
-/** A memory crystal with its status and a link to the memory reader. */
+/**
+ * One window of a memory, with its status and a link to the whole memory in
+ * the reader. Several windows of one memory may appear as separate results.
+ */
 export function MemoryResultCard({ result, query, rank }: CardProps<MemorySearchResultSchema>) {
   const { t, formatDateTime } = useI18n();
   const href = libraryMemoryUrl(result.memory_id);
@@ -172,6 +177,11 @@ export function MemoryResultCard({ result, query, rank }: CardProps<MemorySearch
               })}
             </Link>
             <MemoryReferenceCopy memoryId={result.memory_id} />
+            <Badge>
+              {t("insights.search.card.window", {
+                chunk: String(result.chunk),
+              })}
+            </Badge>
             <Badge tone={result.status === "active" ? "moss" : "ochre"} dot>
               {memoryStatusLabel(result.status, t)}
             </Badge>
@@ -248,7 +258,11 @@ export function HistoryResultCard({
   );
 }
 
-/** A summary that expands in place; it has no reader route. */
+/**
+ * One window of a periodic summary (a compressed view of many memories), with
+ * its covered period and themes. Several windows of one summary may appear.
+ * Expanding the card loads the whole summary (``GET /summaries/{id}``) in place.
+ */
 export function SummaryResultCard({
   result,
   query,
@@ -257,9 +271,9 @@ export function SummaryResultCard({
   const { t, formatDate } = useI18n();
   const [expanded, setExpanded] = useState(false);
   const contentId = useId();
-  const body = expanded
-    ? result.content
-    : snippetAround(result.content, query, SNIPPET_LIMIT);
+  const whole = useGetSummary(result.memory_summary_id, summaryQueryOptions(expanded));
+  const shown = summaryCardText(result.content, whole.data?.content, expanded);
+  const body = shown.isWhole ? shown.text : snippetAround(shown.text, query, SNIPPET_LIMIT);
 
   return (
     <CardFrame tone="summary" rank={rank}>
@@ -272,6 +286,11 @@ export function SummaryResultCard({
                 id: String(result.memory_summary_id),
               })}
             </span>
+            <Badge>
+              {t("insights.search.card.window", {
+                chunk: String(result.chunk),
+              })}
+            </Badge>
           </span>
           <span className="search-result__meta">
             <span>
@@ -291,7 +310,7 @@ export function SummaryResultCard({
       <p
         id={contentId}
         className={
-          expanded
+          shown.isWhole
             ? "search-result__snippet search-result__snippet--full"
             : "search-result__snippet"
         }

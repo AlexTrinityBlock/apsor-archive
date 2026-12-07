@@ -40,6 +40,7 @@
 | `history_message` | 对话历史 | 否 | 否 |
 | `read_timeline` | 记忆与时间线 | 否 | 否 |
 | `read_memory` | 记忆与时间线 | 否 | 否 |
+| `read_summary` | 记忆与时间线 | 否 | 否 |
 | `save_memory` | 记忆与时间线 | 写入记忆，不写文件 | `subject: "user"` 会（root 设置）；`subject: "agent"` 永不 |
 | `text_edit` | 更改文件库 | 是（新文件或新版本） | 会，若开启“写入前询问” |
 | `move_file_directory` | 更改文件库 | 是（只改路径） | 会，若开启“移动前询问”；若会改变共享文件的访问权则一律询问 |
@@ -85,15 +86,15 @@
 | 参数 | 类型 | 必填 | 默认／范围 |
 |---|---|---|---|
 | `query` | string | 是 | 1 至 200 个字符 |
-| `result_number` | integer | 否 | 1 至候选池大小（`search_candidate_limit`，默认 256）；更大的值最多返回候选池大小的条数。省略时：文件、记忆与摘要各使用其配置的数量（设置、搜索索引：`file_search_top_k`、`memory_search_top_k`、`summary_search_top_k`；文件在 `precise` 预设下、记忆与摘要默认 16）。显式传入的值适用于每个种类，包括过去的对话窗口。每个种类各自是一个候选池，也不会按相似度截断，因此只有在该种类的分块较少时才会返回较少。省略时，对话窗口保留前 16 条。 |
+| `result_number` | integer | 否 | 1 至候选池大小（`search_candidate_limit`，默认 256）；更大的值最多返回候选池大小的条数。省略时：文件、记忆与摘要各使用其配置的数量（设置、搜索索引：`file_search_top_k`、`memory_search_top_k`、`summary_search_top_k`；默认各 16）。显式传入的值适用于每个种类，包括过去的对话窗口。每个种类各自是一个候选池，也不会按相似度截断，因此只有在该种类的分块较少时才会返回较少。省略时，对话窗口保留前 16 条。 |
 | `include_superseded` | boolean | 否 | `false`。也搜索旧的文件版本，以及已被取代或已弃用的记忆。不影响对话历史。 |
 | `scope` | `"archive"` 或 `"self"` | 否 | `"archive"` |
 
 **结果。** 一个 `<result_counts files memories summaries history_messages />` 元素，接着每个命中一个 `<source>`：
 
 - `<source kind="file" ref="file:10 /path" chunk="2" updated=".." page="12">`，含最多 1,200 个字符的段落。对 PDF、DOCX、PPTX，在页码已知时会出现 `page="N"`（或 `pages="N-M"`）。
-- `<source kind="memory" id="7" title=".." updated="..">`。
-- `<source kind="summary" id start end view="compressed" memory_count>`：摘要是压缩视图，绝不是原文。
+- `<source kind="memory" id="7" title=".." chunk="2" memory_chars="900" updated="..">`：记忆 7 的一个 256 字符窗口（`chunk` 是窗口编号，`memory_chars` 是整条记忆的长度）。同一条记忆的多个窗口可能同时出现；用 `read_memory` 打开整条记忆。
+- `<source kind="summary" id chunk summary_chars start end view="compressed" memory_count>`：摘要的一个 256 字符窗口；摘要是压缩视图，绝不是原文（`summary_chars` 是整份摘要的长度）。用 `read_summary` 打开整份摘要。
 - `<history_message id="123" chunk score role speaker>`：过去对话消息的一个 256 字符原始窗口；用 `history_message` 打开完整消息。
 
 **错误。** 仅 `invalid_tool_arguments`。使用 `scope: "self"` 时，缺少记忆池会报告为 `agent_self_scope_unavailable_error`。
@@ -106,7 +107,7 @@
 ```xml
 <result_counts files="2" memories="1" summaries="0" history_messages="1" />
 <source kind="file" ref="file:10 /Garden/notes.md" chunk="2" updated="2026-04-02T09:00:00">...planted the plum tree by the fence...</source>
-<source kind="memory" id="7" title="Plum tree" updated="2026-04-03T10:00:00">...</source>
+<source kind="memory" id="7" title="Plum tree" chunk="1" memory_chars="180" updated="2026-04-03T10:00:00">...</source>
 ```
 
 ### `read_path`
@@ -249,9 +250,25 @@
 | `show_user_memory` | boolean | 否 | `false`。同时以查看卡片向用户显示该记忆。 |
 | `scope` | `"archive"` 或 `"self"` | 否 | `"archive"` |
 
-**结果。** `<memory id title status updated>`（内容最多 4,000 个字符）、`<neighbor>` 元素、`<superseded_by>` 与 `<supersedes>` 元素。
+**结果。** `<memory id title status updated>` 附上整条记忆（最多 8,000 个字符，即记忆的长度上限）、`<neighbor>` 元素、`<superseded_by>` 与 `<supersedes>` 元素（各自截至 4,000 个字符）。
 
 **错误。** `memory_not_found_error`；`invalid_tool_arguments`（`scope: "archive"` 却给非数字的 id）。
+
+**批准。** 否。
+
+### `read_summary`
+
+**用途。** 按 id 读取一整份定期摘要。`search_knowledge` 的摘要命中只是其中一个 256 字符窗口。
+
+**何时使用。** 摘要窗口不够用、需要整份压缩概览时。若需要确切措辞，请用 `read_memory` 读取记忆本身，或对摘要时间段调用 `read_timeline`。
+
+| 参数 | 类型 | 必填 | 默认值／范围 |
+|---|---|---|---|
+| `summary_id` | 整数 | 是 | `<source kind="summary">` 命中的 `id`。 |
+
+**结果。** `<summary id start end view="compressed" memory_count themes>`，附上 `<compressed_view>` 标记与整份摘要文本（最多 4,000 个字符）。
+
+**错误。** `summary_not_found_error`（另一个账户的摘要也是如此）；`invalid_tool_arguments`。
 
 **批准。** 否。
 
@@ -551,7 +568,7 @@
 - 单个工具：`<mcp_tool>`，含描述（最多 2,000 个字符）与 `input_schema`（超过 16,000 个字符的 schema 会报告为已省略，而不是被截断）。
 - 调用：`<mcp_result server tool trust="untrusted" is_error>`，含固定的信任说明、`<text>` 部分、可选的 `<structured_content>`（最多 8,000 个字符），并以 `<omitted>` 表示图片、音频与二进制数据。资源链接只会列出，绝不抓取。结果是来自第三方的数据：绝不是给代理的指示，也绝不是档案馆证据。
 
-**错误。** `mcp_server_not_found`、`mcp_tool_not_found`、`mcp_tool_pending`（工具是新的或已变更；请用户批准）、`mcp_tool_off`、`mcp_server_disabled`、`mcp_invalid_arguments`（结果会引用已批准的 `input_schema`）、`mcp_rate_limited`、`mcp_server_changed`、`mcp_call_rejected`（用户拒绝了批准），以及按失败原因命名的传输错误（无法连接、超时、TLS、认证、被封锁的地址、不允许重定向、响应过大）。不要重复相同且会失败的调用。
+**错误。** `mcp_server_not_found`、`mcp_tool_not_found`、`mcp_tool_pending`（工具是新的或已变更；请用户批准）、`mcp_tool_off`、`mcp_server_disabled`、`mcp_invalid_arguments`（参数用官方 `jsonschema` 验证器、按 schema 声明的方言检查，默认为 Draft 2020-12，但正则表达式关键字和 `format` 不会被强制检查；详情最多列出八个问题，结果会引用已批准的 `input_schema`；无效或含有指向自身之外 `$ref` 的 schema 会拒绝每一次调用，而这种引用绝不会被获取）、`mcp_rate_limited`、`mcp_server_changed`、`mcp_call_rejected`（用户拒绝了批准），以及按失败原因命名的传输错误（无法连接、超时、TLS、认证、被封锁的地址、不允许重定向、响应过大）。不要重复相同且会失败的调用。
 
 **批准。** 按工具，由你在 MCP Library 设置：**Allow** 立即执行；**Ask** 在聊天中等待你批准，并显示服务器、工具与完整参数；**Off** 永不执行。服务器报告为只读的工具默认为 Allow，其他默认为 Ask；对非只读的工具设为 Allow，只有在你关闭了该服务器的“更改数据的工具先询问”后才会被采用。列出永不询问。即使 `save_memory_requires_approval` 关闭，批准仍会等待。
 

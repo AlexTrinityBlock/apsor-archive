@@ -54,6 +54,7 @@ from app.module.knowledge.dependencies import (
     build_provider_refresh,
     build_storage_cleanup_worker,
     build_thumbnail_backfill,
+    build_window_reindex_worker,
     ingest_runtime_defaults,
     load_ingest_runtime_config,
     reload_ai_runtime,
@@ -67,6 +68,7 @@ from app.module.knowledge.service.provider_error_notice_service import (
 )
 from app.module.knowledge.service.storage_cleanup_service import StorageCleanupWorker
 from app.module.knowledge.service.thumbnail_backfill import FileThumbnailBackfill
+from app.module.knowledge.service.window_reindex_worker import WindowReindexWorker
 from app.secret_rotation import (
     SecretKeyMismatchError,
     rotate_stored_secrets,
@@ -234,6 +236,8 @@ class BackgroundServices:
     life_stories: LifeStoryWorker | None = None
     embedding_backfill: EmbeddingBackfill | None = None
     file_index_rebuild: FileIndexRebuildWorker | None = None
+    # Re-cuts memories and queues file rebuilds indexed before the windows.
+    window_reindex: WindowReindexWorker | None = None
     storage_cleanup: StorageCleanupWorker | None = None
     # Fills chunk.char_start/char_end of files indexed before ranges existed.
     chunk_range_backfill: ChunkRangeBackfill | None = None
@@ -281,6 +285,11 @@ class BackgroundServices:
                 self.file_index_rebuild.run_forever(stop_event),
                 "file-index-rebuild",
             )
+
+    def start_window_reindex(self, stop_event: asyncio.Event | None) -> None:
+        """Start the automatic re-index into the window shape (dedicated worker only)."""
+        if self.window_reindex is not None:
+            self._spawn(self.window_reindex.run_forever(stop_event), "window-reindex")
 
     def start_chunk_range_backfill(self, stop_event: asyncio.Event | None) -> None:
         """Start the chunk character-range backfill loop (dedicated worker only)."""
@@ -342,6 +351,7 @@ async def build_background_services(state: State, settings: Settings) -> Backgro
             else None
         ),
         file_index_rebuild=build_file_index_rebuild_worker(state, database),
+        window_reindex=build_window_reindex_worker(state, database),
         storage_cleanup=build_storage_cleanup_worker(state, database),
         chunk_range_backfill=build_chunk_range_backfill(state, database),
         embedding_backfill=(

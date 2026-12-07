@@ -1,6 +1,10 @@
-"""File index profile, token-sized chunking, and per-account index rebuilds."""
+"""File windows, search result counts, and per-account index rebuilds.
 
-import re
+A file cut before the windows existed is simulated by replacing a new file's
+window chunks with large overlapping chunks and stamping the old shape key,
+exactly as such a file looks after the migration.
+"""
+
 from dataclasses import dataclass
 from itertools import pairwise
 from typing import Any, cast
@@ -16,30 +20,32 @@ from app.module.agent.service.tool_registry import _search_limits
 from app.module.knowledge.dependencies import build_file_index_rebuild_worker
 from app.module.knowledge.domain.chunking_domain import chunk_text, reassemble_chunks
 from app.module.knowledge.domain.file_index_domain import (
-    DEFAULT_PROFILE,
-    LEGACY_PROFILE,
-    FileIndexProfile,
-    InvalidFileIndexProfileError,
+    DEFAULT_SEARCH_LIMITS,
+    InvalidSearchLimitsError,
     RebuildEstimateInputs,
+    SearchLimits,
     estimate_rebuild,
-    parse_profile_key,
-    preset_profile,
 )
 from app.module.knowledge.exception.domain_error import ChatUsageLimitExceededError
 from app.module.knowledge.model.file_index_model import FileIndexRebuildJobModel
 from app.module.knowledge.protocol.text_generator_protocol import AiCompletion
 from app.module.knowledge.repository.chunk_repository import ChunkRepository
 from app.module.knowledge.repository.file_index_repository import FileIndexRepository
-from app.shared.text.token_estimate import estimate_tokens
+from app.shared.text.windows import (
+    WINDOW_CHARS,
+    WINDOW_OVERLAP_CHARS,
+    WINDOW_SHAPE,
+    WINDOW_STRIDE_CHARS,
+    join_windows,
+    text_windows,
+)
 from tests.conftest import UserClient
 from tests.helpers import create_text
 
-TOKENS_KEY = "tokens:256:32:c1+e1"
+# The key the former character profile stamped on a file version.
 LEGACY_KEY = "chars:4000:500:c1"
-
-
-def _no_space(value: str) -> str:
-    return re.sub(r"\s+", "", value)
+LEGACY_SIZE = 4_000
+LEGACY_OVERLAP = 500
 
 
 def _document(words: int = 1_400) -> str:
@@ -50,118 +56,158 @@ def _document(words: int = 1_400) -> str:
     return " ".join(sentences) + " Finally the zephyrquill marker closes the story."
 
 
+def _legacy_pieces(document: str) -> list[str]:
+    """Large overlapping chunks, the shape of a file indexed before the windows.
+
+    Like the former character chunker, every piece starts and ends at a word
+    boundary and repeats about ``LEGACY_OVERLAP`` characters of the previous one.
+    """
+    pieces: list[str] = []
+    start = 0
+    while True:
+        end = min(start + LEGACY_SIZE, len(document))
+        if end < len(document):
+            end = document.rindex(" ", start, end)
+        pieces.append(document[start:end])
+        if end >= len(document):
+            return pieces
+        start = document.index(" ", end - LEGACY_OVERLAP) + 1
+
+
+def _age_to_legacy(
+    engine: Engine,
+    user_id: int,
+    file_id: int,
+    document: str,
+    *,
+    context: str | None = None,
+) -> list[str]:
+    """Replace a file's windows with old-shape chunks and stamp the old key."""
+    pieces = _legacy_pieces(document)
+    with engine.begin() as connection:
+        connection.execute(
+            text("DELETE FROM chunk WHERE source_kind = 'file' AND source_id = :id"),
+            {"id": file_id},
+        )
+        for index, piece in enumerate(pieces, start=1):
+            connection.execute(
+                text(
+                    "INSERT INTO chunk (user_id, source_kind, source_id, chunk_index, content, "
+                    "context, char_count, token_count, is_current, created_at, updated_at) "
+                    "VALUES (:user_id, 'file', :file_id, :index, :content, :context, "
+                    ":chars, 1, true, now(), now())"
+                ),
+                {
+                    "user_id": user_id,
+                    "file_id": file_id,
+                    "index": index,
+                    "content": piece,
+                    "context": None if context is None else f"{context} {index}",
+                    "chars": len(piece),
+                },
+            )
+        connection.execute(
+            text("UPDATE file SET chunk_profile = :key, total_chunks = :count WHERE id = :id"),
+            {"key": LEGACY_KEY, "count": len(pieces), "id": file_id},
+        )
+    return pieces
+
+
+def _legacy_file(
+    client: TestClient,
+    engine: Engine,
+    user_id: int,
+    path: str,
+    document: str,
+    *,
+    context: str | None = None,
+) -> int:
+    file_id = int(cast(int, create_text(client, path, document)["id"]))
+    _age_to_legacy(engine, user_id, file_id, document, context=context)
+    return file_id
+
+
 # --- pure rules ---------------------------------------------------------------
 
 
-def test_token_estimate_rules() -> None:
-    assert estimate_tokens("") == 0
-    assert estimate_tokens("   \n") == 0
-    assert estimate_tokens("記憶檔案") == 4
-    assert estimate_tokens("abcd") == 1
-    assert estimate_tokens("abcde") == 2
-    assert estimate_tokens("hello, world!") == 6
-    # Additive across whitespace, which the chunker's running total relies on.
-    assert estimate_tokens("alpha beta") == estimate_tokens("alpha") + estimate_tokens("beta")
+def test_windows_are_256_chars_with_a_32_char_overlap() -> None:
+    source = "".join(str(index % 10) for index in range(600))
+
+    windows = text_windows(source)
+
+    assert [(window.start, window.end) for window in windows] == [(0, 256), (224, 480), (448, 600)]
+    assert [window.content for window in windows] == [
+        source[0:256],
+        source[224:480],
+        source[448:600],
+    ]
+    assert [window.index for window in windows] == [1, 2, 3]
+    assert (WINDOW_CHARS, WINDOW_OVERLAP_CHARS, WINDOW_STRIDE_CHARS) == (256, 32, 224)
+    assert WINDOW_SHAPE == "windows:256:32:w1"
+    for previous, current in pairwise(windows):
+        assert previous.content[-WINDOW_OVERLAP_CHARS:] == current.content[:WINDOW_OVERLAP_CHARS]
 
 
-def test_token_chunks_respect_the_size_and_overlap() -> None:
-    document = _document()
-    drafts = chunk_text(document, size=256, overlap=32, unit="tokens")
-    assert len(drafts) > 3
-    assert all(estimate_tokens(draft.content) <= 256 for draft in drafts)
-    assert [draft.index for draft in drafts] == list(range(1, len(drafts) + 1))
-    # Each later chunk starts with the previous chunk's measured tail.
-    for previous, current in pairwise(drafts):
-        assert current.content.split("\n")[0] in previous.content
+def test_short_and_exact_texts_are_one_window() -> None:
+    assert [window.content for window in text_windows("  a short memory \r\n")] == [
+        "a short memory"
+    ]
+    exact = "x" * WINDOW_CHARS
+    assert [window.content for window in text_windows(exact)] == [exact]
+    assert text_windows("   \n\x00 ") == []
 
 
-def test_long_unbroken_text_is_cut_by_tokens() -> None:
-    drafts = chunk_text("記" * 1_000, size=64, overlap=8, unit="tokens")
-    assert all(estimate_tokens(draft.content) <= 64 for draft in drafts)
-    assert _no_space(reassemble_chunks([d.content for d in drafts], unit="tokens", overlap=8)) == (
-        "記" * 1_000
-    )
+def test_file_drafts_index_the_raw_text() -> None:
+    raw = "\r\n  Heading line\r\n" + ("記憶與檔案。" * 120) + "\r\nlast line\x00 end  "
+    drafts = chunk_text(raw)
+    assert len(drafts) > 2
+    for draft in drafts:
+        assert draft.char_start is not None and draft.char_end is not None
+        located = raw[draft.char_start : draft.char_end]
+        # The raw slice is the window once line endings and NULs are normalized.
+        assert located.replace("\r\n", "\n").replace("\x00", "") == draft.content
+    normalized = raw.replace("\r\n", "\n").replace("\x00", "").strip()
+    assert join_windows([draft.content for draft in drafts]) == normalized
+    assert reassemble_chunks([d.content for d in drafts], windowed=True) == normalized
 
 
-def test_character_chunking_is_unchanged() -> None:
+def test_reassembly_of_older_chunks_preserves_the_text() -> None:
     document = _document(3_000)
-    drafts = chunk_text(document, size=4_000, overlap=500, unit="chars")
-    assert all(draft.char_count <= 4_000 for draft in drafts)
-    assert drafts[1].content.startswith(drafts[0].content[-500:].strip())
-
-
-@pytest.mark.parametrize(
-    ("unit", "size", "overlap"),
-    [("tokens", 256, 32), ("tokens", 64, 16), ("chars", 1_000, 100), ("chars", 4_000, 500)],
-)
-def test_reassembly_preserves_the_text(unit: str, size: int, overlap: int) -> None:
-    document = _document(2_000) + "\n\n" + "混合中文句子。" * 300
-    drafts = chunk_text(document, size=size, overlap=overlap, unit=unit)  # type: ignore[arg-type]
-    rebuilt = reassemble_chunks(
-        [draft.content for draft in drafts],
-        unit=unit,  # type: ignore[arg-type]
-        overlap=overlap,
+    pieces = _legacy_pieces(document)
+    assert len(pieces) > 2
+    assert reassemble_chunks(pieces, windowed=False) == document
+    assert reassemble_chunks(["first part", "second part"], windowed=False) == (
+        "first part\nsecond part"
     )
-    assert _no_space(rebuilt) == _no_space(document)
 
 
-def test_reassembly_without_a_known_profile_joins_safely() -> None:
-    rebuilt = reassemble_chunks(["first part", "second part"], unit=None, overlap=None)
-    assert rebuilt == "first part\nsecond part"
+def test_search_limits_validation() -> None:
+    assert DEFAULT_SEARCH_LIMITS == SearchLimits(16, 16, 16)
+    for values in ((0, 16, 16), (16, 0, 16), (16, 16, 0)):
+        with pytest.raises(InvalidSearchLimitsError):
+            SearchLimits(*values)
 
 
-def test_profile_validation_and_keys() -> None:
-    assert DEFAULT_PROFILE.preset == "precise"
-    assert DEFAULT_PROFILE.values() == ("tokens", 256, 32, 16)
-    assert preset_profile("balanced").values() == ("tokens", 256, 32, 8)
-    assert DEFAULT_PROFILE.profile_key == preset_profile("balanced").profile_key == TOKENS_KEY
-    assert LEGACY_PROFILE.profile_key == LEGACY_KEY
-    parsed = parse_profile_key(TOKENS_KEY)
-    assert parsed is not None and (parsed.unit, parsed.size, parsed.overlap) == ("tokens", 256, 32)
-    assert parse_profile_key("nonsense") is None
-    assert parse_profile_key(None) is None
-    for values in (
-        {"chunk_unit": "tokens", "chunk_size": 32, "chunk_overlap": 0, "file_search_top_k": 8},
-        {"chunk_unit": "tokens", "chunk_size": 256, "chunk_overlap": 200, "file_search_top_k": 8},
-        {"chunk_unit": "chars", "chunk_size": 500, "chunk_overlap": 0, "file_search_top_k": 8},
-        {"chunk_unit": "tokens", "chunk_size": 256, "chunk_overlap": 32, "file_search_top_k": 0},
-    ):
-        with pytest.raises(InvalidFileIndexProfileError):
-            FileIndexProfile(preset="custom", **values)  # type: ignore[arg-type]
-    with pytest.raises(InvalidFileIndexProfileError):
-        FileIndexProfile(
-            preset="precise",
-            chunk_unit="tokens",
-            chunk_size=512,
-            chunk_overlap=32,
-            file_search_top_k=30,
-        )
-
-
-def test_rebuild_estimate_counts() -> None:
+def test_rebuild_estimate_counts_windows() -> None:
     inputs = RebuildEstimateInputs(
         files=10,
-        source_chars=230_000,
-        sample_chars=2_300,
-        sample_tokens=1_000,
+        source_chars=224_000,
         large_files=1,
-        large_file_chars=23_000,
+        large_file_chars=22_400,
     )
     estimate = estimate_rebuild(
         inputs,
-        DEFAULT_PROFILE,
         context_enabled=True,
         embedding_batch_size=16,
         context_concurrency=4,
     )
-    # 100,000 tokens / (256 - 32) per chunk.
-    assert estimate.est_chunks == 447
-    assert estimate.context_calls == 447 - 45
+    # 224,000 characters / a 224-character stride.
+    assert estimate.est_chunks == 1_000
+    assert estimate.context_calls == 1_000 - 100
     assert estimate.files_without_context == 1
     assert estimate.minutes_low <= estimate.minutes_high
     without = estimate_rebuild(
         inputs,
-        DEFAULT_PROFILE,
         context_enabled=False,
         embedding_batch_size=16,
         context_concurrency=4,
@@ -201,41 +247,13 @@ def test_search_schema_never_states_the_configured_number() -> None:
 # --- API and worker -------------------------------------------------------------
 
 
-def _put_profile(client: TestClient, preset: str, **values: Any) -> dict[str, Any]:
-    body = {
-        "precise": {
-            "chunk_unit": "tokens",
-            "chunk_size": 256,
-            "chunk_overlap": 32,
-            "file_search_top_k": 16,
-        },
-        "balanced": {
-            "chunk_unit": "tokens",
-            "chunk_size": 256,
-            "chunk_overlap": 32,
-            "file_search_top_k": 8,
-        },
-        "legacy": {
-            "chunk_unit": "chars",
-            "chunk_size": 4_000,
-            "chunk_overlap": 500,
-            "file_search_top_k": 8,
-        },
-    }.get(preset, {})
-    response = client.put(
-        "/api/v1/settings/file-index",
-        json={"preset": preset, **body, **values},
-    )
-    assert response.status_code == 200, response.text
-    return cast(dict[str, Any], response.json())
-
-
 def _chunks(engine: Engine, file_id: int) -> list[Any]:
     with engine.connect() as connection:
         return list(
             connection.execute(
                 text(
-                    "SELECT id, chunk_index, content, is_current, rebuild_job_id "
+                    "SELECT id, chunk_index, content, context, char_count, char_start, "
+                    "char_end, is_current, rebuild_job_id "
                     "FROM chunk WHERE source_kind = 'file' AND source_id = :file_id "
                     "ORDER BY is_current DESC, chunk_index"
                 ),
@@ -258,6 +276,29 @@ def _drain(client: TestClient) -> int:
     return cast(int, client.portal.call(worker.drain))
 
 
+def test_new_files_are_cut_into_windows_with_ranges(
+    client: TestClient,
+    root_account: UserClient,
+    owner_engine: Engine,
+) -> None:
+    document = _document()
+    file_id = int(cast(int, create_text(client, "/notes/windows.txt", document)["id"]))
+    rows = _chunks(owner_engine, file_id)
+    expected = text_windows(document)
+    assert [row.content for row in rows] == [window.content for window in expected]
+    assert [(row.char_start, row.char_end) for row in rows] == [
+        (window.start, window.end) for window in expected
+    ]
+    assert all(row.char_count <= WINDOW_CHARS for row in rows)
+    assert _file_row(owner_engine, file_id).chunk_profile == WINDOW_SHAPE
+    assert _file_row(owner_engine, file_id).total_chunks == len(rows)
+    status = client.get("/api/v1/file-index/status").json()
+    assert status["files_outdated"] == 0
+    up_to_date = client.post("/api/v1/file-index/rebuild", json={"scope": "outdated"})
+    assert up_to_date.status_code == 409
+    assert up_to_date.json()["error"] == "file_index_up_to_date"
+
+
 def test_settings_read_for_everyone_write_for_root(
     client: TestClient,
     user_client_factory: Any,
@@ -266,101 +307,51 @@ def test_settings_read_for_everyone_write_for_root(
     read = member.client.get("/api/v1/settings/file-index")
     assert read.status_code == 200, read.text
     body = read.json()
-    assert body["config"]["preset"] == "precise"
-    assert body["profile_key"] == TOKENS_KEY
-    assert [preset["id"] for preset in body["presets"]] == ["precise", "balanced", "legacy"]
+    defaults = {"file_search_top_k": 16, "memory_search_top_k": 16, "summary_search_top_k": 16}
+    assert body["config"] == defaults
+    assert body["defaults"] == defaults
+    assert set(body) == {"config", "defaults", "limits", "updated_at"}
 
-    denied = member.client.put(
-        "/api/v1/settings/file-index",
-        json={
-            "preset": "legacy",
-            "chunk_unit": "chars",
-            "chunk_size": 4_000,
-            "chunk_overlap": 500,
-            "file_search_top_k": 8,
-        },
-    )
+    denied = member.client.put("/api/v1/settings/file-index", json={"file_search_top_k": 8})
     assert denied.status_code == 403
     assert member.client.post("/api/v1/settings/file-index/rebuild-all").status_code == 403
     assert member.client.get("/api/v1/settings/file-index/accounts").status_code == 403
 
-    mismatched = client.put(
+    # The chunk shape is no longer a setting.
+    shaped = client.put(
         "/api/v1/settings/file-index",
-        json={
-            "preset": "precise",
-            "chunk_unit": "tokens",
-            "chunk_size": 512,
-            "chunk_overlap": 32,
-            "file_search_top_k": 30,
-        },
+        json={"chunk_unit": "chars", "chunk_size": 4_000, "file_search_top_k": 8},
     )
-    assert mismatched.status_code == 400
-    assert mismatched.json()["error"] == "invalid_request"
-    too_much_overlap = client.put(
-        "/api/v1/settings/file-index",
-        json={
-            "preset": "custom",
-            "chunk_unit": "tokens",
-            "chunk_size": 128,
-            "chunk_overlap": 100,
-            "file_search_top_k": 10,
-        },
-    )
-    assert too_much_overlap.status_code == 400
+    assert shaped.status_code == 400
+    assert shaped.json()["error"] == "invalid_request"
 
     # Every result count is bounded by the search candidate pool.
     pool = client.app.state.settings.search_candidate_limit
-    assert body["limits"]["top_k_max"] == pool
-    custom_values = {
-        "preset": "custom",
-        "chunk_unit": "tokens",
-        "chunk_size": 256,
-        "chunk_overlap": 32,
-        "file_search_top_k": 16,
-    }
-    for field in ("file_search_top_k", "memory_search_top_k", "summary_search_top_k"):
-        above = client.put("/api/v1/settings/file-index", json={**custom_values, field: pool + 1})
+    assert body["limits"] == {"top_k_min": 1, "top_k_max": pool}
+    for field in defaults:
+        above = client.put("/api/v1/settings/file-index", json={**defaults, field: pool + 1})
         assert above.status_code == 400, above.text
         assert above.json()["error"] == "invalid_request"
-        at_pool = client.put("/api/v1/settings/file-index", json={**custom_values, field: pool})
+        at_pool = client.put("/api/v1/settings/file-index", json={**defaults, field: pool})
         assert at_pool.status_code == 200, at_pool.text
         assert at_pool.json()["config"][field] == pool
 
-    custom = _put_profile(
-        client,
-        "custom",
-        chunk_unit="tokens",
-        chunk_size=512,
-        chunk_overlap=64,
-        file_search_top_k=12,
-    )
-    assert custom["profile_key"] == "tokens:512:64:c1+e1"
     reset = client.post("/api/v1/settings/file-index/reset")
     assert reset.status_code == 200
-    assert reset.json()["config"]["preset"] == "precise"
+    assert reset.json()["config"] == defaults
 
 
-def test_rebuild_rechunks_an_outdated_file(
+def test_rebuild_recuts_an_old_shape_file(
     client: TestClient,
     root_account: UserClient,
     owner_engine: Engine,
 ) -> None:
-    _put_profile(client, "legacy")
     document = _document()
-    created = create_text(client, "/notes/harbour.txt", document)
-    file_id = int(cast(int, created["id"]))
-    legacy_rows = _chunks(owner_engine, file_id)
-    assert len(legacy_rows) == 3
-    assert _file_row(owner_engine, file_id).chunk_profile == LEGACY_KEY
+    file_id = _legacy_file(
+        client, owner_engine, root_account.user_id, "/notes/harbour.txt", document
+    )
+    assert len(_chunks(owner_engine, file_id)) == 3
 
-    # The legacy profile matches, so there is nothing to rebuild.
-    status = client.get("/api/v1/file-index/status").json()
-    assert status["files_outdated"] == 0
-    up_to_date = client.post("/api/v1/file-index/rebuild", json={"scope": "outdated"})
-    assert up_to_date.status_code == 409
-    assert up_to_date.json()["error"] == "file_index_up_to_date"
-
-    _put_profile(client, "precise")
     status = client.get("/api/v1/file-index/status").json()
     assert status["files_total"] == 1
     assert status["files_outdated"] == 1
@@ -369,13 +360,17 @@ def test_rebuild_rechunks_an_outdated_file(
     estimate = client.get("/api/v1/file-index/rebuild/estimate", params={"scope": "outdated"})
     assert estimate.status_code == 200, estimate.text
     assert estimate.json()["files"] == 1
-    assert estimate.json()["est_chunks"] > 3
+    # Estimated from the stored chunks' characters, overlaps included.
+    windows = -(-len(document) // WINDOW_STRIDE_CHARS)
+    assert windows <= estimate.json()["est_chunks"] <= windows * 1.2
 
     started = client.post("/api/v1/file-index/rebuild", json={"scope": "outdated"})
     assert started.status_code == 202, started.text
     job = started.json()
     assert job["status"] == "queued"
+    assert job["requested_by"] == "self"
     assert job["files_total"] == 1
+    assert "target_profile" not in job
     again = client.post("/api/v1/file-index/rebuild", json={"scope": "outdated"})
     assert again.status_code == 409
     assert again.json()["error"] == "file_index_rebuild_active"
@@ -389,13 +384,11 @@ def test_rebuild_rechunks_an_outdated_file(
 
     rows = _chunks(owner_engine, file_id)
     assert all(row.is_current and row.rebuild_job_id is None for row in rows)
-    assert len(rows) > 3
-    assert all(estimate_tokens(row.content) <= 256 for row in rows)
+    assert [row.content for row in rows] == [window.content for window in text_windows(document)]
     file_row = _file_row(owner_engine, file_id)
-    assert file_row.chunk_profile == TOKENS_KEY
+    assert file_row.chunk_profile == WINDOW_SHAPE
     assert file_row.total_chunks == len(rows)
-    rebuilt = reassemble_chunks([row.content for row in rows], unit="tokens", overlap=32)
-    assert _no_space(rebuilt) == _no_space(document)
+    assert reassemble_chunks([row.content for row in rows], windowed=True) == document
 
     found = client.get("/api/v1/search", params={"query": "zephyrquill", "result_number": 3})
     assert found.status_code == 200
@@ -412,12 +405,14 @@ def test_staged_rows_are_invisible_and_cancel_cleans_them(
     root_account: UserClient,
     owner_engine: Engine,
 ) -> None:
-    _put_profile(client, "legacy")
-    created = create_text(client, "/notes/staged.txt", "A plain note about apples.")
-    file_id = int(cast(int, created["id"]))
-    _put_profile(client, "precise")
+    file_id = _legacy_file(
+        client,
+        owner_engine,
+        root_account.user_id,
+        "/notes/staged.txt",
+        "A plain note about apples.",
+    )
     job = client.post("/api/v1/file-index/rebuild", json={"scope": "outdated"}).json()
-
     with owner_engine.begin() as connection:
         connection.execute(
             text(
@@ -451,13 +446,24 @@ def test_staged_rows_are_invisible_and_cancel_cleans_them(
 def test_jobs_are_private_to_their_account(
     client: TestClient,
     root_account: UserClient,
+    owner_engine: Engine,
     user_client_factory: Any,
 ) -> None:
-    _put_profile(client, "legacy")
-    create_text(client, "/notes/root.txt", "Root keeps a note about pears.")
+    _legacy_file(
+        client,
+        owner_engine,
+        root_account.user_id,
+        "/notes/root.txt",
+        "Root keeps a note about pears.",
+    )
     member: UserClient = user_client_factory()
-    create_text(member.client, "/notes/member.txt", "The member keeps a note about plums.")
-    _put_profile(client, "precise")
+    _legacy_file(
+        member.client,
+        owner_engine,
+        member.user_id,
+        "/notes/member.txt",
+        "The member keeps a note about plums.",
+    )
 
     job = client.post("/api/v1/file-index/rebuild", json={"scope": "outdated"}).json()
     member_status = member.client.get("/api/v1/file-index/status").json()
@@ -535,11 +541,10 @@ def test_spent_allowance_pauses_and_resume_finishes(
     root_account: UserClient,
     owner_engine: Engine,
 ) -> None:
-    _put_profile(client, "legacy")
-    created = create_text(client, "/notes/pause.txt", _document(600))
-    file_id = int(cast(int, created["id"]))
+    file_id = _legacy_file(
+        client, owner_engine, root_account.user_id, "/notes/pause.txt", _document(600)
+    )
     before = _chunks(owner_engine, file_id)
-    _put_profile(client, "precise")
     job = client.post("/api/v1/file-index/rebuild", json={"scope": "outdated"}).json()
 
     client.app.state.context_generator = _AllowanceSpent()
@@ -578,15 +583,6 @@ def test_spent_allowance_pauses_and_resume_finishes(
 # --- review hardening -----------------------------------------------------------
 
 
-def test_reassembly_tolerates_a_larger_overlap_than_recorded() -> None:
-    """Files stamped at migration time may have been built with a larger overlap."""
-    document = _document(3_000)
-    drafts = chunk_text(document, size=4_000, overlap=1_500, unit="chars")
-    assert len(drafts) > 2
-    rebuilt = reassemble_chunks([draft.content for draft in drafts], unit="chars", overlap=500)
-    assert _no_space(rebuilt) == _no_space(document)
-
-
 def _stage(engine: Engine, user_id: int, file_id: int, job_id: int, index: int) -> None:
     with engine.begin() as connection:
         connection.execute(
@@ -605,11 +601,10 @@ def test_swap_refuses_an_incomplete_staged_set(
     root_account: UserClient,
     owner_engine: Engine,
 ) -> None:
-    _put_profile(client, "legacy")
-    created = create_text(client, "/notes/guard.txt", _document())
-    file_id = int(cast(int, created["id"]))
+    file_id = _legacy_file(
+        client, owner_engine, root_account.user_id, "/notes/guard.txt", _document()
+    )
     before = [row.id for row in _chunks(owner_engine, file_id)]
-    _put_profile(client, "precise")
     job = client.post("/api/v1/file-index/rebuild", json={"scope": "outdated"}).json()
     # A second worker left a partial set: indexes 1 and 1 (duplicate), no 2.
     _stage(owner_engine, root_account.user_id, file_id, job["id"], 1)
@@ -631,7 +626,7 @@ def test_swap_refuses_an_incomplete_staged_set(
     rows = _chunks(owner_engine, file_id)
     assert all(row.is_current and row.rebuild_job_id is None for row in rows)
     assert "staged piece" not in {row.content for row in rows}
-    assert _file_row(owner_engine, file_id).chunk_profile == TOKENS_KEY
+    assert _file_row(owner_engine, file_id).chunk_profile == WINDOW_SHAPE
 
 
 def test_completion_drops_staged_rows_of_a_vanished_file(
@@ -639,10 +634,12 @@ def test_completion_drops_staged_rows_of_a_vanished_file(
     root_account: UserClient,
     owner_engine: Engine,
 ) -> None:
-    _put_profile(client, "legacy")
-    gone = int(cast(int, create_text(client, "/notes/gone.txt", _document(300))["id"]))
-    kept = int(cast(int, create_text(client, "/notes/kept.txt", _document(300))["id"]))
-    _put_profile(client, "precise")
+    gone = _legacy_file(
+        client, owner_engine, root_account.user_id, "/notes/gone.txt", _document(300)
+    )
+    kept = _legacy_file(
+        client, owner_engine, root_account.user_id, "/notes/kept.txt", _document(300)
+    )
     job = client.post("/api/v1/file-index/rebuild", json={"scope": "outdated"}).json()
     # A crashed run staged ``gone`` before the owner deleted it.
     _stage(owner_engine, root_account.user_id, gone, job["id"], 1)
@@ -656,16 +653,15 @@ def test_completion_drops_staged_rows_of_a_vanished_file(
             text("SELECT count(*) FROM chunk WHERE rebuild_job_id IS NOT NULL")
         ).scalar_one()
     assert staged == 0
-    assert _file_row(owner_engine, kept).chunk_profile == TOKENS_KEY
+    assert _file_row(owner_engine, kept).chunk_profile == WINDOW_SHAPE
 
 
 def test_a_racing_second_job_is_reported_as_active(
     client: TestClient,
     root_account: UserClient,
+    owner_engine: Engine,
 ) -> None:
-    _put_profile(client, "legacy")
-    create_text(client, "/notes/race.txt", _document(300))
-    _put_profile(client, "precise")
+    _legacy_file(client, owner_engine, root_account.user_id, "/notes/race.txt", _document(300))
     assert client.post("/api/v1/file-index/rebuild", json={"scope": "outdated"}).status_code == 202
 
     async def insert_second() -> object:
@@ -675,7 +671,6 @@ def test_a_racing_second_job_is_reported_as_active(
                 FileIndexRebuildJobModel(
                     status="queued",
                     scope="outdated",
-                    target_profile=TOKENS_KEY,
                     requested_by="self",
                     cancel_requested=False,
                     cursor_file_id=0,

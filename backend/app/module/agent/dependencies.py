@@ -35,6 +35,7 @@ from app.infrastructure.ai.user_models import (
     ChatAssignment,
     UserGenerator,
     build_user_text_generator,
+    chain_entry_name,
     endpoint_label,
     load_assignment,
     resolve_endpoint,
@@ -128,6 +129,7 @@ from app.module.knowledge.dependencies import (
     build_file_service,
     build_memory_service,
     build_search_service,
+    build_summary_service,
     build_text_edit_service,
     build_timeline_service,
     build_trash_service,
@@ -249,7 +251,10 @@ class AgentModelPlan:
     # client keeps it behind the new model so a failing escalation still
     # switches to the backup (which keeps its own configured model).
     backup: TextGeneratorProtocol | None = None
-    backup_label: str = "primary_backup"
+    # The backup row, so the escalated chain names it exactly as the
+    # account's own chain does (``primary_backup:row=N:provider``).
+    backup_row_id: int | None = None
+    backup_provider: str | None = None
     user_id: int | None = None
 
     def next_model(self, current_model: str) -> str | None:
@@ -269,7 +274,12 @@ class AgentModelPlan:
             FallbackTextGenerator(
                 [
                     (endpoint_label("primary", "primary", config), escalated),
-                    (self.backup_label, self.backup),
+                    (
+                        chain_entry_name(
+                            "primary", "backup", self.backup_row_id, self.backup_provider
+                        ),
+                        self.backup,
+                    ),
                 ],
                 reporter=getattr(self.runtime, "reporter", None),
                 log_context={"user_id": self.user_id, "slot": "primary"},
@@ -338,9 +348,8 @@ def get_agent_model_plan(
         primary_model=generator.model,
         escalation_model=escalation_model,
         backup=generator.backup_generator,
-        backup_label=(
-            f"primary_backup:row={generator.backup_provider_config_id}:{generator.backup_provider}"
-        ),
+        backup_row_id=generator.backup_provider_config_id,
+        backup_provider=generator.backup_provider,
         user_id=assignment.user_id,
     )
 
@@ -431,9 +440,9 @@ class _ToolServiceScope:
                 user_id=self.user_id,
             )
             services = AgentToolServices(
-                file_search_top_k=file_service.index_profile.file_search_top_k,
-                memory_search_top_k=file_service.index_profile.memory_search_top_k,
-                summary_search_top_k=file_service.index_profile.summary_search_top_k,
+                file_search_top_k=file_service.search_limits.file_search_top_k,
+                memory_search_top_k=file_service.search_limits.memory_search_top_k,
+                summary_search_top_k=file_service.search_limits.summary_search_top_k,
                 search_service=build_search_service(
                     state,
                     session,
@@ -442,6 +451,11 @@ class _ToolServiceScope:
                 ),
                 file_service=file_service,
                 memory_service=await build_memory_service(
+                    state,
+                    session,
+                    user_id=self.user_id,
+                ),
+                summary_service=await build_summary_service(
                     state,
                     session,
                     user_id=self.user_id,
@@ -1061,7 +1075,11 @@ def get_agent_service(
     """
     runtime = cast(AiRuntime, request.app.state.ai_runtime)
     effective_config = config
-    endpoint_label = ""
+    display_label = ""
+    # The chain entry name of the primary endpoint row, recorded with each
+    # reply so a provider-reported input count is reused only by the same
+    # endpoint and model.
+    endpoint_name = ""
     if assignment is None:
         chat_config = runtime.chat_config
         provider = chat_config.provider
@@ -1077,7 +1095,9 @@ def get_agent_service(
         if user_generator.provider_config_id is not None:
             endpoint = resolve_endpoint(runtime.chat_chain, user_generator.provider_config_id)
             # The endpoint's label names it in a failure card; never a key.
-            endpoint_label = endpoint.label if endpoint is not None else ""
+            display_label = endpoint.label if endpoint is not None else ""
+            if endpoint is not None:
+                endpoint_name = endpoint_label("primary", "primary", endpoint)
         effective_config, degraded = with_account_limits(config, assignment)
         if degraded is not None:
             logger.warning(
@@ -1131,7 +1151,8 @@ def get_agent_service(
         active_provider=active_provider,
         model_plan=model_plan,
         model_status=model_status,
-        endpoint_label=endpoint_label,
+        endpoint_label=display_label,
+        endpoint_name=endpoint_name,
         web_search_provider=_available_web_provider(
             runtime.web_search_config,
             runtime.web_search_client,

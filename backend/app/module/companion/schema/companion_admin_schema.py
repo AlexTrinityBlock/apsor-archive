@@ -16,6 +16,7 @@ from app.module.companion.schema.companion_story_schema import (
     LoreWeightField,
     StoryLocaleField,
 )
+from app.shared.memory_limits import MEMORY_CONTENT_MAX_CHARS
 
 StoryStatusField = Literal["draft", "published", "retired"]
 JobStatusField = Literal[
@@ -101,7 +102,7 @@ class StoryMemoryAdminCreateSchema(_Forbid):
 
     preset_id: str = Field(min_length=1, max_length=48)
     locale: StoryLocaleField = "en"
-    content: str = Field(min_length=1, max_length=8000)
+    content: str = Field(min_length=1, max_length=MEMORY_CONTENT_MAX_CHARS)
     title: str | None = Field(
         default=None,
         max_length=120,
@@ -112,7 +113,9 @@ class StoryMemoryAdminCreateSchema(_Forbid):
 class StoryMemoryAdminUpdateSchema(_Forbid):
     """Edit a story memory in place (every account sees the change at once)."""
 
-    content: str | None = Field(default=None, min_length=1, max_length=8000)
+    content: str | None = Field(
+        default=None, min_length=1, max_length=MEMORY_CONTENT_MAX_CHARS
+    )
     title: str | None = Field(default=None, min_length=1, max_length=120)
 
 

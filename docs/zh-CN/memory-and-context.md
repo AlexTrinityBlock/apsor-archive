@@ -54,7 +54,7 @@
 - **不取代的退役。** 调用 `save_memory` 时不给 `content`，只给 `supersedes`（可选择附上 `reason`），会直接让这些行失效：写入 `deprecated_at` 与 `deprecated_reason`，不新增任何行。整批会先全部验证，因此只要有一个 id 过期，所有行都保持有效。
 - **来源规则。** 已失效的行必须有后继者或 `deprecated_at`（`deprecated_has_provenance`）。
 - **读取历史。** 带 `trace_history` 的 `read_memory` 会双向遍历取代链（最多 20 条记忆），并返回该记忆在时间上前后各最多 10 条的相邻记忆（`memory_range`）。已失效的记忆不会出现在普通搜索结果中，但永远可以按 id 打开。
-- **原地编辑**（记忆页面）会替换内容、将旧 chunk 标记为非当前并为新文本建立索引。已失效的记忆仍保持失效，也不在搜索中。
+- **原地编辑**（记忆页面）会替换内容、将每个旧窗口标记为非当前并写入新文本的窗口，全在一个事务中完成。已失效的记忆仍保持失效，也不在搜索中。
 - `source` 的其他值记录记忆的来源：`manual`、`ai` 或 `import`。
 
 ```text
@@ -65,23 +65,24 @@
 
 ### 2.5 各主体如何建立索引并在搜索中分开
 
-每条记忆都由与文件相同的 `IndexerService` 切分成 chunk 并生成嵌入（只写入 `chunk` 数据行，没有存储的关键词索引）。`chunk.source_kind` 记录 chunk 属于哪个池：
+每条记忆都切成档案馆的 256 字符窗口（32 字符重叠，与文件和对话历史使用相同的 `text_windows` 规则），并由与文件相同的 `IndexerService` 生成嵌入（只写入 `chunk` 数据行，没有存储的关键词索引）。不超过 256 字符的记忆就是一个窗口。`chunk.source_kind` 记录窗口属于哪个池：
 
 | 记忆 subject | `chunk.source_kind` | chunk 所有者 |
 |---|---|---|
 | `user` | `memory` | 所有者 |
 | `agent` | `agent_memory` | 所有者 |
-| `story` | `story_memory` | 无（无所有者的 chunk） |
+| `story` | `story_memory` | 无（无所有者的窗口，每条故事记忆一组） |
 
 共用此表的其他种类为 `file`、`summary` 与 `history`（`backend/app/module/knowledge/model/chunk_model.py`）。分离在 SQL 中完成，且在任何 limit 之前：
 
 - 每一个档案馆读取（搜索、时间线、摘要、统计、相关记忆）都过滤 `subject = 'user'`，且只列出档案馆的来源种类，因此代理与故事记忆绝不会出现在用户的档案馆搜索中。
-- 代理的 `scope="self"` 读取经由 `AgentMemoryPoolService`，它返回该账号的 `agent` 行，加上其故事语言的 `story` 行。当馆员发言时，还包含她的人生故事与她自己过去的回复。排序方式与归档搜索相同：精确内积前 256 个候选、对其在内存中计算 BM25、倒数排名融合，保留前 `limit` 行，没有相似度阈值（没有独立的词法 SQL 通道）。
+- 代理的 `scope="self"` 读取经由 `AgentMemoryPoolService`，它返回该账号的 `agent` 行，加上其故事语言的 `story` 行。当馆员发言时，还包含她的人生故事与她自己过去的回复。排序方式与归档搜索相同：精确内积前 256 个候选窗口、对其在内存中计算 BM25、倒数排名融合，保留前 `limit` 个窗口，没有相似度阈值（没有独立的词法 SQL 通道）。
+- 搜索命中（无论在档案馆中还是在 `scope="self"` 中）是一个窗口：同一条记忆的多个窗口可能同时出现，每个都标明其记忆与窗口编号。代理用 `read_memory` 读取整条记忆。馆员的不自主回想会呈现整条记忆，每条按其最佳窗口排名。
 - 嵌入回填与供应商重建索引，把无所有者的故事 chunk视为多一位“所有者”，在 root 系统会话中处理。
 
 ### 2.6 摘要、时间线与相关记忆
 
-- **摘要**（`memory_summary`）是针对一段用户记忆生成的派生视图，并以 `summary` chunk 建立索引。当未摘要的记忆累积到足够数量（默认阈值 10，即 `auto_summary_threshold` 设置）或按要求时，会创建摘要。它记录时间段、`memory_count`、`source_memory_ids`、`themes` 与 `generator`：`extractive`（确定性的，均匀取样的摘录）或 AI 模型，以 extractive 作为备用。文本上限为 4,000 字符。只有 `subject="user"` 的保存会触发自动摘要。代理看到摘要时，会以 `view="compressed"` 与 `<compressed_view>` 元素呈现，说明覆盖范围与压缩了多少条记忆；默认的 Instructions 告诉模型不要把它当成原文引用，需要确切措辞时改用 `read_memory` 或 `read_timeline`。
+- **摘要**（`memory_summary`）是针对一段用户记忆生成的派生视图，并像其他文本一样以 `summary` 窗口建立索引（搜索命中是一个窗口；代理用 `read_summary` 读取整份摘要）。当未摘要的记忆累积到足够数量（默认阈值 10，即 `auto_summary_threshold` 设置）或按要求时，会创建摘要。它记录时间段、`memory_count`、`source_memory_ids`、`themes` 与 `generator`：`extractive`（确定性的，均匀取样的摘录）或 AI 模型，以 extractive 作为备用。文本上限为 4,000 字符。只有 `subject="user"` 的保存会触发自动摘要。代理看到摘要时，会以 `view="compressed"` 与 `<compressed_view>` 元素呈现，说明覆盖范围与压缩了多少条记忆；默认的 Instructions 告诉模型不要把它当成原文引用，需要确切措辞时改用 `read_memory` 或 `read_timeline`。
 - **时间线**（`TimelineService`）合并记忆、摘要与当前的文件更新。**稀疏**读取（代理的 `read_timeline` 工具与默认 API）每种类型最多取样五个锚点，并报告略过了多少项目。**完整**读取（`complete=true`，供人类使用的时间线页面使用）返回整个窗口，不做取样。
 - **相关记忆**（`RelatedMemoryService`）复用摄取时已保存的数据，为某条记忆或文件推荐相关记忆：对已保存的嵌入做向量相似度（“相似”通道：256 个向量候选中的前 40 名，不设相似度过滤），以及用来源最常见的 12 个词项，对 256 个向量记忆候选在内存中计算 BM25（“关键词”通道），以倒数排名融合（reciprocal rank fusion）合并，若两者出现在同一份摘要中还会加分。不会调用任何 AI 供应商，也不消耗嵌入额度。来源本身与其取代链会被排除。
 
@@ -122,13 +123,20 @@
 
 ### 4.1 上限
 
-只有**一个**上下文上限，即**压缩阈值**（`agent_config.compaction_threshold_tokens`，默认 75,000 个估算 token，范围 1,000 到 1,000,000）。账号可以用 `app_user.chat_compaction_threshold_tokens` 覆盖。root 也可以编辑**触发百分比**（`compaction_trigger_percent`，50 到 95，默认 80）：当估算的上下文超过阈值的这个比例（默认为 60,000 token）时，会请代理写交接笔记，让笔记有足够的空间写出来。模型本身的窗口来自模型目录，只在状态块中报告；阈值不会被悄悄调低。
+只有**一个**上下文上限，即**压缩阈值**（`agent_config.compaction_threshold_tokens`，默认 75,000 个 token，范围 1,000 到 1,000,000）。账号可以用 `app_user.chat_compaction_threshold_tokens` 覆盖。root 也可以编辑**触发百分比**（`compaction_trigger_percent`，50 到 95，默认 80）：当测得的上下文超过阈值的这个比例（默认为 60,000 token）时，会请代理写交接笔记，让笔记有足够的空间写出来。模型本身的窗口来自模型目录，只在状态块中报告；阈值不会被悄悄调低。
 
-估算是确定性的且离线进行。非 CJK 文本使用模型的每 token 字符数比例，CJK 文本每 token 按 1.6 个字符计，图片按像素大小计算，绝不使用其 base64 长度。估算值为 `max(字符估算, 供应商最近报告的 prompt token 数)`，因此报告的超出量会在下一步触发压缩。单个工具结果的上限为阈值的四分之一（至少 4,000 字符）。
+上下文以供应商自己报告的数字来测量（`backend/app/module/agent/service/context_token_meter.py`）：
+
+- **基准。** 当前上下文段中最新一次完成的模型调用，由供应商报告的输入 token 数：该回复 `data.usage` 中的 `prompt_tokens`；对 Anthropic 而言，它已经把缓存读取与缓存创建的 token 加到未缓存的输入上。只有下一次由同一个端点、同一个模型回答时才使用它：每条回复都记录由哪个端点与模型回答，因此切换到备用端点、模型升级或重新分配之后，会改为计算整个请求。
+- **增量。** 只有该次调用之后追加的内容（它自己的回复、工具结果、新消息）会另外计算，并使用供应商的官方计数器。Anthropic 端点通过官方 SDK 使用 Messages API 的 token 计数端点（`messages.count_tokens`，免费的调用，上限 5 秒，使用同一把密钥、不跟随重定向、不发送 SDK 遥测标头）。提供 `deepseek-*` 模型的 `deepseek` 端点则使用 DeepSeek 随开放权重发布的 `tokenizer.json`，由 Hugging Face 官方的 `tokenizers` 库在事件循环之外读取（每 1,000 字符约 0.5 毫秒）。镜像构建时会从固定的版本下载这个文件并检查其 SHA-256；它绝不提交进仓库，也绝不在运行时下载。该次调用之后加入的每张图片（粘贴的聊天图片，或代理人打开的图片）都按像素大小计算。
+- **没有官方计数器。** OpenAI 兼容网关或未知模型只对增量沿用确定性的离线估算：非 CJK 文本使用模型的每 token 字符数比例，CJK 文本每 token 按 1.6 个字符计，图片按像素大小计算，绝不使用其 base64 长度。这类网关可能只报告未缓存的输入，因此这个总数绝不低于整个请求的估算。官方供应商报告的数字则照原样采信。
+- **尚无基准**（第一次调用、压缩改写上下文后的第一次调用，或上一次由其他端点或模型回答）：整个请求以官方计数器计算，没有计数器时则以估算计算。
+
+若计数器失败（网络、超时、主要端点无法使用，或在镜像之外缺少 tokenizer 文件），该次运行的其余部分都改用估算，只记录一条仅写出错误类型的警告，轮次照常继续。计数绝不改变发送的内容，因此只追加的上下文及其缓存都不受影响。再次压缩前所需的增长（见 4.5）也以同样方式计算，作为边界之后加入内容的一个片段。单个工具结果的上限为阈值的四分之一（至少 4,000 字符）。
 
 ### 4.2 代理自己写交接笔记（自我压缩）
 
-压缩由主代理在自己的模型上亲自完成，绝不使用另一个摘要模型（`backend/app/module/agent/domain/self_compaction_domain.py`，`AgentService._self_compaction`）。在供应商步骤之前，当估算超过触发点时，运行会：
+压缩由主代理在自己的模型上亲自完成，绝不使用另一个摘要模型（`backend/app/module/agent/domain/self_compaction_domain.py`，`AgentService._self_compaction`）。在供应商步骤之前，当测得的上下文超过触发点时，运行会：
 
 1. 追加一条 `pi.compaction-request` 条目，这是系统撰写、用户角色的消息，读起来就像对话中一个普通的回合。它与代理看到的其他系统撰写消息形状相同（一个 `<compaction_request>` 元素包着一段平实的第二人称正文），开头先说明为什么现在要写笔记：“Before we go on: this conversation has nearly filled your context, so please pause here and write yourself a handoff note.”手动压缩会说是用户要求的，恢复则会说上一步放不下。它会说明这条消息来自系统、不是来自用户；如果用户的消息正在等待，会请代理先不要回答。
 2. 让代理最多使用四个步骤的工具（`SELF_COMPACTION_MAX_TOOL_STEPS`），例如用 `save_memory` 与 `subject="agent"` 保存持久的事实、用 `history_message` 找出确切的条目编号，或用 `text_edit` 处理已存在于用户文件中的工作。超过上限后不再提供工具。

@@ -5740,22 +5740,6 @@
       },
       "FileIndexLimitsSchema": {
         "properties": {
-          "char_size_max": {
-            "title": "Char Size Max",
-            "type": "integer"
-          },
-          "char_size_min": {
-            "title": "Char Size Min",
-            "type": "integer"
-          },
-          "token_size_max": {
-            "title": "Token Size Max",
-            "type": "integer"
-          },
-          "token_size_min": {
-            "title": "Token Size Min",
-            "type": "integer"
-          },
           "top_k_max": {
             "title": "Top K Max",
             "type": "integer"
@@ -5766,62 +5750,10 @@
           }
         },
         "required": [
-          "token_size_min",
-          "token_size_max",
-          "char_size_min",
-          "char_size_max",
           "top_k_min",
           "top_k_max"
         ],
         "title": "FileIndexLimitsSchema",
-        "type": "object"
-      },
-      "FileIndexPresetSchema": {
-        "properties": {
-          "chunk_overlap": {
-            "title": "Chunk Overlap",
-            "type": "integer"
-          },
-          "chunk_size": {
-            "title": "Chunk Size",
-            "type": "integer"
-          },
-          "chunk_unit": {
-            "enum": [
-              "tokens",
-              "chars"
-            ],
-            "title": "Chunk Unit",
-            "type": "string"
-          },
-          "file_search_top_k": {
-            "title": "File Search Top K",
-            "type": "integer"
-          },
-          "id": {
-            "enum": [
-              "precise",
-              "balanced",
-              "legacy",
-              "custom"
-            ],
-            "title": "Id",
-            "type": "string"
-          },
-          "profile_key": {
-            "title": "Profile Key",
-            "type": "string"
-          }
-        },
-        "required": [
-          "id",
-          "chunk_unit",
-          "chunk_size",
-          "chunk_overlap",
-          "file_search_top_k",
-          "profile_key"
-        ],
-        "title": "FileIndexPresetSchema",
         "type": "object"
       },
       "FileIndexRebuildAllResultSchema": {
@@ -5909,7 +5841,8 @@
           "requested_by": {
             "enum": [
               "self",
-              "root"
+              "root",
+              "system"
             ],
             "title": "Requested By",
             "type": "string"
@@ -5947,10 +5880,6 @@
             "title": "Status",
             "type": "string"
           },
-          "target_profile": {
-            "title": "Target Profile",
-            "type": "string"
-          },
           "updated_at": {
             "format": "date-time",
             "title": "Updated At",
@@ -5961,7 +5890,6 @@
           "id",
           "status",
           "scope",
-          "target_profile",
           "requested_by",
           "files_total",
           "files_done",
@@ -5995,7 +5923,7 @@
         "type": "object"
       },
       "FileIndexSettingsReadSchema": {
-        "description": "The effective profile, the presets, and the editing limits.",
+        "description": "The effective result counts, their defaults, and the editing limits.",
         "properties": {
           "config": {
             "$ref": "#/components/schemas/FileIndexSettingsValuesSchema"
@@ -6005,17 +5933,6 @@
           },
           "limits": {
             "$ref": "#/components/schemas/FileIndexLimitsSchema"
-          },
-          "presets": {
-            "items": {
-              "$ref": "#/components/schemas/FileIndexPresetSchema"
-            },
-            "title": "Presets",
-            "type": "array"
-          },
-          "profile_key": {
-            "title": "Profile Key",
-            "type": "string"
           },
           "updated_at": {
             "anyOf": [
@@ -6033,9 +5950,7 @@
         "required": [
           "config",
           "defaults",
-          "presets",
           "limits",
-          "profile_key",
           "updated_at"
         ],
         "title": "FileIndexSettingsReadSchema",
@@ -6043,29 +5958,10 @@
       },
       "FileIndexSettingsUpdateSchema": {
         "additionalProperties": false,
-        "description": "Replace the whole stored profile.",
+        "description": "Replace all three result counts.",
         "properties": {
-          "chunk_overlap": {
-            "maximum": 10000.0,
-            "minimum": 0.0,
-            "title": "Chunk Overlap",
-            "type": "integer"
-          },
-          "chunk_size": {
-            "maximum": 20000.0,
-            "minimum": 64.0,
-            "title": "Chunk Size",
-            "type": "integer"
-          },
-          "chunk_unit": {
-            "enum": [
-              "tokens",
-              "chars"
-            ],
-            "title": "Chunk Unit",
-            "type": "string"
-          },
           "file_search_top_k": {
+            "default": 16,
             "minimum": 1.0,
             "title": "File Search Top K",
             "type": "integer"
@@ -6076,16 +5972,6 @@
             "title": "Memory Search Top K",
             "type": "integer"
           },
-          "preset": {
-            "enum": [
-              "precise",
-              "balanced",
-              "legacy",
-              "custom"
-            ],
-            "title": "Preset",
-            "type": "string"
-          },
           "summary_search_top_k": {
             "default": 16,
             "minimum": 1.0,
@@ -6093,41 +5979,15 @@
             "type": "integer"
           }
         },
-        "required": [
-          "preset",
-          "chunk_unit",
-          "chunk_size",
-          "chunk_overlap",
-          "file_search_top_k"
-        ],
         "title": "FileIndexSettingsUpdateSchema",
         "type": "object"
       },
       "FileIndexSettingsValuesSchema": {
         "additionalProperties": false,
-        "description": "One complete file index profile.\n\nRanges: tokens 64-2048 or characters 1000-20000 for ``chunk_size``;\n``chunk_overlap`` at most half of ``chunk_size``; ``file_search_top_k``,\n``memory_search_top_k``, and ``summary_search_top_k`` from 1 up to the\nsearch candidate pool (``limits.top_k_max``; results of each kind a search\nkeeps from the top of the RRF order). A named preset\nmust carry exactly its own chunk values and file top-k; the memory and\nsummary limits are independent of presets.",
+        "description": "How many results of each kind a search keeps from the top of the RRF order.\n\nEach count runs from 1 up to the search candidate pool\n(``limits.top_k_max``). Chunking is not configurable: every text is cut\ninto 256-character windows with a 32-character overlap.",
         "properties": {
-          "chunk_overlap": {
-            "maximum": 10000.0,
-            "minimum": 0.0,
-            "title": "Chunk Overlap",
-            "type": "integer"
-          },
-          "chunk_size": {
-            "maximum": 20000.0,
-            "minimum": 64.0,
-            "title": "Chunk Size",
-            "type": "integer"
-          },
-          "chunk_unit": {
-            "enum": [
-              "tokens",
-              "chars"
-            ],
-            "title": "Chunk Unit",
-            "type": "string"
-          },
           "file_search_top_k": {
+            "default": 16,
             "minimum": 1.0,
             "title": "File Search Top K",
             "type": "integer"
@@ -6138,16 +5998,6 @@
             "title": "Memory Search Top K",
             "type": "integer"
           },
-          "preset": {
-            "enum": [
-              "precise",
-              "balanced",
-              "legacy",
-              "custom"
-            ],
-            "title": "Preset",
-            "type": "string"
-          },
           "summary_search_top_k": {
             "default": 16,
             "minimum": 1.0,
@@ -6155,13 +6005,6 @@
             "type": "integer"
           }
         },
-        "required": [
-          "preset",
-          "chunk_unit",
-          "chunk_size",
-          "chunk_overlap",
-          "file_search_top_k"
-        ],
         "title": "FileIndexSettingsValuesSchema",
         "type": "object"
       },
@@ -6199,25 +6042,9 @@
                 "type": "null"
               }
             ]
-          },
-          "preset": {
-            "enum": [
-              "precise",
-              "balanced",
-              "legacy",
-              "custom"
-            ],
-            "title": "Preset",
-            "type": "string"
-          },
-          "profile_key": {
-            "title": "Profile Key",
-            "type": "string"
           }
         },
         "required": [
-          "profile_key",
-          "preset",
           "files_total",
           "files_outdated",
           "auxiliary_model_configured",
@@ -9284,7 +9111,16 @@
         "type": "object"
       },
       "MemorySearchResultSchema": {
+        "description": "One memory window hit: ``content`` is the window, not the whole memory.\n\nSeveral windows of one memory may appear, each with the same\n``memory_id``; ``memory_chars`` is the whole memory's length, so a reader\nknows when to open it (``GET /memories/{id}``, the agent's read_memory).",
         "properties": {
+          "chunk": {
+            "title": "Chunk",
+            "type": "integer"
+          },
+          "chunk_id": {
+            "title": "Chunk Id",
+            "type": "integer"
+          },
           "content": {
             "title": "Content",
             "type": "string"
@@ -9299,6 +9135,10 @@
             },
             "title": "Matched By",
             "type": "array"
+          },
+          "memory_chars": {
+            "title": "Memory Chars",
+            "type": "integer"
           },
           "memory_id": {
             "title": "Memory Id",
@@ -9326,7 +9166,10 @@
           "memory_id",
           "title",
           "update_time",
+          "chunk",
+          "chunk_id",
           "content",
+          "memory_chars",
           "status",
           "score",
           "matched_by"
@@ -12729,8 +12572,16 @@
         "type": "object"
       },
       "SummarySearchResultSchema": {
-        "description": "A summary hit; it is a compressed view, not the original memories.",
+        "description": "One summary window hit: ``content`` is the window, not the whole summary.\n\nA summary is a compressed view, not the original memories. Several windows\nof one summary may appear, each with the same ``memory_summary_id``;\n``summary_chars`` is the whole summary's length.",
         "properties": {
+          "chunk": {
+            "title": "Chunk",
+            "type": "integer"
+          },
+          "chunk_id": {
+            "title": "Chunk Id",
+            "type": "integer"
+          },
           "content": {
             "title": "Content",
             "type": "string"
@@ -12775,6 +12626,10 @@
             "title": "Source Memory Ids",
             "type": "array"
           },
+          "summary_chars": {
+            "title": "Summary Chars",
+            "type": "integer"
+          },
           "themes": {
             "items": {
               "type": "string"
@@ -12791,7 +12646,10 @@
         "required": [
           "memory_summary_id",
           "update_time",
+          "chunk",
+          "chunk_id",
           "content",
+          "summary_chars",
           "period_start",
           "period_end",
           "themes",
@@ -22323,7 +22181,7 @@
         ]
       },
       "patch": {
-        "description": "Edit one memory's text and republish its search chunk (not a story memory).",
+        "description": "Edit one memory's text and replace its search windows (not a story memory).",
         "operationId": "updateMemory",
         "parameters": [
           {
@@ -22856,7 +22714,7 @@
     },
     "/api/v1/settings/file-index": {
       "get": {
-        "description": "Return the file chunking profile, its presets, and the editing limits.",
+        "description": "Return the search result counts, their defaults, and their limits.",
         "operationId": "getFileIndexSettings",
         "responses": {
           "200": {
@@ -22876,7 +22734,7 @@
         ]
       },
       "put": {
-        "description": "Replace the profile; existing files keep their chunks until rebuilt.",
+        "description": "Replace the result counts; the next search uses them.",
         "operationId": "updateFileIndexSettings",
         "requestBody": {
           "content": {
@@ -22966,7 +22824,7 @@
     },
     "/api/v1/settings/file-index/reset": {
       "post": {
-        "description": "Restore the recommended (precise) preset.",
+        "description": "Restore the default result counts (16 of each kind).",
         "operationId": "resetFileIndexSettings",
         "responses": {
           "200": {

@@ -523,7 +523,7 @@ export const getUpdateMemoryUrl = (memoryId: number,
 }
 
 /**
- * Edit one memory's text and republish its search chunk (not a story memory).
+ * Edit one memory's text and replace its search windows (not a story memory).
  * @summary Update Memory
  */
 export const updateMemory = async (memoryId: number,

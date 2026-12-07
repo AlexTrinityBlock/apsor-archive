@@ -45,25 +45,43 @@ class FileSearchResultSchema(BaseModel):
 
 
 class MemorySearchResultSchema(BaseModel):
+    """One memory window hit: ``content`` is the window, not the whole memory.
+
+    Several windows of one memory may appear, each with the same
+    ``memory_id``; ``memory_chars`` is the whole memory's length, so a reader
+    knows when to open it (``GET /memories/{id}``, the agent's read_memory).
+    """
+
     model_config = ConfigDict(frozen=True)
 
     memory_id: int
     title: str
     update_time: datetime
+    chunk: int
+    chunk_id: int
     content: str
+    memory_chars: int
     status: str
     score: float
     matched_by: list[MatchSource]
 
 
 class SummarySearchResultSchema(BaseModel):
-    """A summary hit; it is a compressed view, not the original memories."""
+    """One summary window hit: ``content`` is the window, not the whole summary.
+
+    A summary is a compressed view, not the original memories. Several windows
+    of one summary may appear, each with the same ``memory_summary_id``;
+    ``summary_chars`` is the whole summary's length.
+    """
 
     model_config = ConfigDict(frozen=True)
 
     memory_summary_id: int
     update_time: datetime
+    chunk: int
+    chunk_id: int
     content: str
+    summary_chars: int
     period_start: datetime
     period_end: datetime
     themes: list[str]

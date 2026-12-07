@@ -101,7 +101,7 @@ uv run python -m script.ingest_wikipedia \
 
 - 来自 Project Gutenberg 的《紅樓夢》（Dream of the Red Chamber），
   约 2.66 MB。
-- 以 4,000 字符分块、500 字符重叠摄取：268 个分块。
+- 以 4,000 字符分块、500 字符重叠摄取（当时的分块形状；如今每段文本都切成 256 字符的窗口）：268 个分块。
 - 真实的 `deepseek-flash` 轮次回答了关于宝玉和黛玉的前世之债与还泪
   之誓、第一章中石头的下凡与通灵宝玉，以及宝玉随僧道离去的结局等
   问题。
@@ -179,7 +179,7 @@ root/user 生命周期、强制更改密码、一次性临时密码、禁用/重
 文字、已存储原始文件、路径列表和搜索结果；其 R2 用例使用假客户端
 演练适配器，并在无网络访问的情况下检查缺失对象的转换。
 
-最新的迁移是 `e3a7c9b5d2f1`。此分支上
+最新的迁移是 `b4e8d2a6c9f3`。此分支上
 `agent_config` 之后的迁移是：
 
 - `f3c8d5a1b7e2` 删除轮次范围的工具结果预算；
@@ -350,7 +350,8 @@ root/user 生命周期、强制更改密码、一次性临时密码、禁用/重
 - `a4c9e2f7b1d8`（“fp16 单位嵌入”；它接在 `f3a8c1e6b2d9` 之后）把 `chunk.embedding` 改为 pgvector `halfvec`，存放经 L2 归一化并舍入为 fp16 的嵌入，以 `l2_normalize(embedding)::halfvec` 转换既有的行，并移除 `embedding_half` 副本、`trg_chunk_embedding_halfvec` 触发器及其函数。降级会依 fp16 的值加上该副本与触发器，还原 float32 的 `vector` 列；
 - `b8e1d4a6c2f9`（“记忆与摘要搜索 top-k”；它接在 `a4c9e2f7b1d8` 之后）为 `file_index_config` 新增 `memory_search_top_k` 与 `summary_search_top_k`，各有服务器默认值 30 与 1 到 30 的检查约束。降级会移除这两个列；
 - `c5f2a8d1e7b3`（“默认搜索 top-k 16”；它接在 `b8e1d4a6c2f9` 之后）把仍保有旧默认值的已存储数据行（文件段落数为 30 的 `precise`，以及记忆与摘要的 top-k 30）改为 16，并把 `memory_search_top_k` 与 `summary_search_top_k` 的服务器默认值设为 16。降级会反向还原；
-- `e3a7c9b5d2f1`（当前 head，“top-k 以候选池为上限”；它接在 `c5f2a8d1e7b3` 之后）把 `file_index_config` 上三个 `*_search_top_k_range` 检查约束放宽为只要求 `>= 1`，因为上限现在是搜索候选池，由 API 强制执行。降级会把大于 30 的值夹到 30，并还原 `BETWEEN 1 AND 30`。
+- `e3a7c9b5d2f1`（“top-k 以候选池为上限”；它接在 `c5f2a8d1e7b3` 之后）把 `file_index_config` 上三个 `*_search_top_k_range` 检查约束放宽为只要求 `>= 1`，因为上限现在是搜索候选池，由 API 强制执行。降级会把大于 30 的值夹到 30，并还原 `BETWEEN 1 AND 30`；
+- `b4e8d2a6c9f3`（当前 head，“统一窗口分块”；它接在 `e3a7c9b5d2f1` 之后）从 `file_index_config` 删除分块形状列 `preset`、`chunk_unit`、`chunk_size` 与 `chunk_overlap`（及其检查约束），从 `file_index_rebuild_job` 删除 `target_profile`，从 `file_ingest_job` 删除 `chunk_profile`，并允许 `requested_by = 'system'`。不会改动任何分块：之后由 worker 的窗口重新索引重新切分较旧的文件与记忆。降级会以原先的 `precise` 形状（256 个估算词元、32 重叠）还原这些列，把文件 top-k 为 16 映射为 `precise`、8 映射为 `balanced`、其他值映射为 `custom`，并把 `system` 任务改为 `root` 任务。
 
 更早的时候，`e7a1c4b9d2f6` 创建了单例 `agent_config` 表并预置了
 第 `1` 行。集成测试套件在一次性 PostgreSQL 数据库上运行迁移链，

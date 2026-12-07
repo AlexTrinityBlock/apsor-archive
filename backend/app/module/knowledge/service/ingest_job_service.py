@@ -443,7 +443,6 @@ class IngestJobService:
             base_file_id=base_file_id,
             base_known=True,
             target_file_id=await self.repository.reserve_file_id(),
-            chunk_profile=self.file_service.index_profile.profile_key,
             path=normalized,
             storage_key=storage_key,
             storage_backend=storage_backend,
@@ -1368,7 +1367,6 @@ class IngestWorker:
                     progress=progress,
                     checkpoint=checkpoint,
                     file_id=job.target_file_id,
-                    chunk_profile=job.chunk_profile,
                     staging_token=attempt_token,
                 )
                 await self._require_attempt(session, job_id, user_id, attempt_token)

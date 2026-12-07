@@ -69,6 +69,8 @@ export const insights = {
       rank: "Rank",
       chunk: "Chunk #{chunk}",
       window: "Window #{chunk}",
+      readFull: "Read full summary",
+      collapse: "Collapse summary",
       history: "history",
       historyMessage: "History message #{id}",
       statusActive: "Active",
@@ -81,8 +83,6 @@ export const insights = {
       summary: "Summary #{id}",
       period: "Period {start} – {end}",
       themes: "Summary themes",
-      readFull: "Read full summary",
-      collapse: "Collapse summary",
     },
     welcome: {
       eyebrow: "The archive is ready",

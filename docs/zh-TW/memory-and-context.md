@@ -54,7 +54,7 @@
 - **不取代的退役。** 呼叫 `save_memory` 時不給 `content`，只給 `supersedes`（可選擇附上 `reason`），會直接讓這些列失效：寫入 `deprecated_at` 與 `deprecated_reason`，不新增任何列。整批會先全部驗證，因此只要有一個 id 過期，所有列都維持有效。
 - **來源規則。** 已失效的列必須有後繼者或 `deprecated_at`（`deprecated_has_provenance`）。
 - **讀取歷史。** 帶 `trace_history` 的 `read_memory` 會雙向走訪取代鏈（最多 20 則記憶），並回傳該記憶在時間上前後各最多 10 則的鄰近記憶（`memory_range`）。已失效的記憶不會出現在一般搜尋結果中，但永遠可以依 id 開啟。
-- **就地編輯**（記憶頁面）會取代內容、將舊區塊標示為非現行並為新文字建立索引。已失效的記憶仍維持失效，也不在搜尋中。
+- **就地編輯**（記憶頁面）會在同一個交易中取代內容、將每個舊視窗標示為非現行，並寫入新文字的視窗。已失效的記憶仍維持失效，也不在搜尋中。
 - `source` 的其他值記錄記憶的來源：`manual`、`ai` 或 `import`。
 
 ```text
@@ -65,23 +65,24 @@
 
 ### 2.5 各主體如何建立索引並在搜尋中分開
 
-每則記憶都由與檔案相同的 `IndexerService` 切成區塊並產生嵌入（只寫入 `chunk` 資料列，沒有儲存的關鍵字索引）。`chunk.source_kind` 記錄區塊屬於哪個池：
+每則記憶都切成封存庫的 256 字元視窗（32 字元重疊，與檔案及對話歷史使用的同一條 `text_windows` 規則），並由與檔案相同的 `IndexerService` 產生嵌入（只寫入 `chunk` 資料列，沒有儲存的關鍵字索引）。不超過 256 字元的記憶就是一個視窗。`chunk.source_kind` 記錄視窗屬於哪個池：
 
 | 記憶 subject | `chunk.source_kind` | 區塊擁有者 |
 |---|---|---|
 | `user` | `memory` | 擁有者 |
 | `agent` | `agent_memory` | 擁有者 |
-| `story` | `story_memory` | 無（無擁有者的區塊） |
+| `story` | `story_memory` | 無（無擁有者的視窗，每則故事記憶一組） |
 
 共用此資料表的其他種類為 `file`、`summary` 與 `history`（`backend/app/module/knowledge/model/chunk_model.py`）。分離在 SQL 中完成，且在任何 limit 之前：
 
 - 每一個封存庫讀取（搜尋、時間軸、摘要、統計、相關記憶）都過濾 `subject = 'user'`，且只列出封存庫的來源種類，因此代理人與故事記憶絕不會出現在使用者的封存庫搜尋中。
-- 代理人的 `scope="self"` 讀取經由 `AgentMemoryPoolService`，它回傳該帳號的 `agent` 列，加上其故事語言的 `story` 列。當館員發言時，還包含她的人生故事與她自己過去的回覆。排序方式與封存庫搜尋相同：精確內積前 256 個候選、對其在記憶體中計算 BM25、倒數排名融合，保留前 `limit` 列，沒有相似度門檻（沒有獨立的詞彙 SQL 通道）。
+- 代理人的 `scope="self"` 讀取經由 `AgentMemoryPoolService`，它回傳該帳號的 `agent` 列，加上其故事語言的 `story` 列。當館員發言時，還包含她的人生故事與她自己過去的回覆。排序方式與封存庫搜尋相同：精確內積前 256 個候選視窗、對其在記憶體中計算 BM25、倒數排名融合，保留前 `limit` 個視窗，沒有相似度門檻（沒有獨立的詞彙 SQL 通道）。
+- 搜尋命中（不論在封存庫或 `scope="self"` 中）是一個視窗：同一則記憶的多個視窗可能同時出現，各自標明其記憶與視窗編號。代理人以 `read_memory` 讀取整則記憶。館員的不自主回想則呈現整則記憶，各以其最佳視窗排序。
 - 嵌入回填與供應商重建索引，把無擁有者的故事區塊視為多一位「擁有者」，在 root 系統工作階段中處理。
 
 ### 2.6 摘要、時間軸與相關記憶
 
-- **摘要**（`memory_summary`）是針對一段使用者記憶產生的衍生檢視，並以 `summary` 區塊建立索引。當未摘要的記憶累積到足夠數量（預設門檻 10，即 `auto_summary_threshold` 設定）或依要求時，會建立摘要。它記錄期間、`memory_count`、`source_memory_ids`、`themes` 與 `generator`：`extractive`（確定性的，均勻取樣的節錄）或 AI 模型，以 extractive 作為備援。文字上限為 4,000 字元。只有 `subject="user"` 的儲存會觸發自動摘要。代理人看到摘要時，會以 `view="compressed"` 與 `<compressed_view>` 元素呈現，說明涵蓋範圍與壓縮了多少則記憶；預設的 Instructions 告訴模型不要把它當成原文引用，需要確切措辭時改用 `read_memory` 或 `read_timeline`。
+- **摘要**（`memory_summary`）是針對一段使用者記憶產生的衍生檢視，並像其他文字一樣以 `summary` 視窗建立索引（搜尋命中是一個視窗；代理以 `read_summary` 讀取整份摘要）。當未摘要的記憶累積到足夠數量（預設門檻 10，即 `auto_summary_threshold` 設定）或依要求時，會建立摘要。它記錄期間、`memory_count`、`source_memory_ids`、`themes` 與 `generator`：`extractive`（確定性的，均勻取樣的節錄）或 AI 模型，以 extractive 作為備援。文字上限為 4,000 字元。只有 `subject="user"` 的儲存會觸發自動摘要。代理人看到摘要時，會以 `view="compressed"` 與 `<compressed_view>` 元素呈現，說明涵蓋範圍與壓縮了多少則記憶；預設的 Instructions 告訴模型不要把它當成原文引用，需要確切措辭時改用 `read_memory` 或 `read_timeline`。
 - **時間軸**（`TimelineService`）合併記憶、摘要與目前的檔案更新。**稀疏**讀取（代理人的 `read_timeline` 工具與預設 API）每種類型最多取樣五個錨點，並回報略過多少項目。**完整**讀取（`complete=true`，供人類使用的時間軸頁面使用）回傳整個視窗，不做取樣。
 - **相關記憶**（`RelatedMemoryService`）重用匯入時已儲存的資料，為某則記憶或檔案推薦相關記憶：對儲存的嵌入做向量相似度（「相似」通道：256 個向量候選中的前 40 名，不設相似度過濾），以及以來源最常見的 12 個詞項，對 256 個向量記憶候選在記憶體中計算 BM25（「關鍵字」通道），以倒數排名融合（reciprocal rank fusion）合併，若兩者出現在同一份摘要中還會加分。不會呼叫任何 AI 供應商，也不消耗嵌入額度。來源本身與其取代鏈會被排除。
 
@@ -122,13 +123,20 @@
 
 ### 4.1 上限
 
-只有**一個**上下文上限，即**壓縮門檻**（`agent_config.compaction_threshold_tokens`，預設 75,000 個估算 token，範圍 1,000 到 1,000,000）。帳號可以用 `app_user.chat_compaction_threshold_tokens` 覆寫。root 也可以編輯**觸發百分比**（`compaction_trigger_percent`，50 到 95，預設 80）：當估算的上下文超過門檻的這個比例（預設為 60,000 token）時，會請代理人寫交接筆記，讓筆記有足夠的空間寫出來。模型本身的視窗來自模型目錄，只在狀態區塊中回報；門檻不會被默默調低。
+只有**一個**上下文上限，即**壓縮門檻**（`agent_config.compaction_threshold_tokens`，預設 75,000 個 token，範圍 1,000 到 1,000,000）。帳號可以用 `app_user.chat_compaction_threshold_tokens` 覆寫。root 也可以編輯**觸發百分比**（`compaction_trigger_percent`，50 到 95，預設 80）：當量得的上下文超過門檻的這個比例（預設為 60,000 token）時，會請代理人寫交接筆記，讓筆記有足夠的空間寫出來。模型本身的視窗來自模型目錄，只在狀態區塊中回報；門檻不會被默默調低。
 
-估算是確定性的且離線進行。非 CJK 文字使用模型的每 token 字元數比例，CJK 文字每 token 以 1.6 個字元計，圖片依像素大小計算，絕不使用其 base64 長度。估算值為 `max(字元估算, 供應商最近回報的 prompt token 數)`，因此回報的超出量會在下一步觸發壓縮。單一工具結果的上限為門檻的四分之一（至少 4,000 字元）。
+上下文以供應商自己回報的數字來量（`backend/app/module/agent/service/context_token_meter.py`）：
+
+- **基準。** 目前上下文區段中最新一次完成的模型呼叫，由供應商回報的輸入 token 數：該回覆 `data.usage` 中的 `prompt_tokens`；對 Anthropic 而言，它已經把快取讀取與快取建立的 token 加到未快取的輸入上。只有下一次由同一個端點、同一個模型回答時才使用它：每則回覆都記錄由哪個端點與模型回答，因此切換到備援端點、模型升級或重新指派之後，會改為計算整個請求。
+- **增量。** 只有該次呼叫之後附加的內容（它自己的回覆、工具結果、新訊息）會另外計算，並使用供應商的官方計數器。Anthropic 端點透過官方 SDK 使用 Messages API 的 token 計數端點（`messages.count_tokens`，免費的呼叫，上限 5 秒，使用同一把金鑰、不跟隨重新導向、不送出 SDK 遙測標頭）。提供 `deepseek-*` 模型的 `deepseek` 端點則使用 DeepSeek 隨開放權重發布的 `tokenizer.json`，由 Hugging Face 官方的 `tokenizers` 函式庫在事件迴圈之外讀取（每 1,000 字元約 0.5 毫秒）。映像檔建置時會從固定的版本下載這個檔案並檢查其 SHA-256；它絕不提交進版本庫，也絕不在執行時下載。該次呼叫之後加入的每張圖片（貼上的聊天圖片，或代理人開啟的圖片）都依像素大小計算。
+- **沒有官方計數器。** OpenAI 相容閘道或未知模型只對增量沿用確定性的離線估算：非 CJK 文字使用模型的每 token 字元數比例，CJK 文字每 token 以 1.6 個字元計，圖片依像素大小計算，絕不使用其 base64 長度。這類閘道可能只回報未快取的輸入，因此這個總數絕不低於整個請求的估算。官方供應商回報的數字則照原樣採信。
+- **尚無基準**（第一次呼叫、壓縮改寫上下文後的第一次呼叫，或上一次由其他端點或模型回答）：整個請求以官方計數器計算，沒有計數器時則以估算計算。
+
+若計數器失敗（網路、逾時、主要端點無法使用，或在映像檔之外缺少 tokenizer 檔案），該次執行的其餘部分都改用估算，只記錄一則僅寫出錯誤類型的警告，回合照常繼續。計數絕不改變送出的內容，因此只追加的上下文與其快取都不受影響。再次壓縮前所需的增長（見 4.5）也以同樣方式計算，作為邊界之後加入內容的一個片段。單一工具結果的上限為門檻的四分之一（至少 4,000 字元）。
 
 ### 4.2 代理人自己寫交接筆記（自我壓縮）
 
-壓縮由主代理人在自己的模型上親自完成，絕不使用另一個摘要模型（`backend/app/module/agent/domain/self_compaction_domain.py`，`AgentService._self_compaction`）。在供應商步驟之前，當估算超過觸發點時，執行會：
+壓縮由主代理人在自己的模型上親自完成，絕不使用另一個摘要模型（`backend/app/module/agent/domain/self_compaction_domain.py`，`AgentService._self_compaction`）。在供應商步驟之前，當量得的上下文超過觸發點時，執行會：
 
 1. 附加一筆 `pi.compaction-request` 條目，這是系統撰寫、使用者角色的訊息，讀起來就像對話中一個普通的回合。它與代理人看到的其他系統撰寫訊息形狀相同（一個 `<compaction_request>` 元素包著一段平實的第二人稱內文），開頭先說明為什麼現在要寫筆記：「Before we go on: this conversation has nearly filled your context, so please pause here and write yourself a handoff note.」手動壓縮會說是使用者要求的，復原則會說上一步放不下。它會說明這則訊息來自系統、不是來自使用者；如果使用者的訊息正在等待，會請代理人先不要回答。
 2. 讓代理人最多使用四個步驟的工具（`SELF_COMPACTION_MAX_TOOL_STEPS`），例如以 `save_memory` 與 `subject="agent"` 保存持久的事實、以 `history_message` 找出確切的條目編號，或用 `text_edit` 處理已存在於使用者檔案中的工作。超過上限後不再提供工具。

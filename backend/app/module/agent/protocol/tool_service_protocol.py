@@ -31,6 +31,7 @@ from app.module.knowledge.schema.memory_schema import (
     MemoryReadSchema,
     MemorySaveSchema,
     MemorySchema,
+    SummarySchema,
 )
 from app.module.knowledge.schema.search_schema import SearchResponseSchema
 from app.module.knowledge.schema.timeline_schema import TimelineResponseSchema
@@ -191,6 +192,10 @@ class TrashToolServiceProtocol(Protocol):
     async def restore(self, ref: str) -> TrashRestoreResultSchema: ...
 
 
+class SummaryToolServiceProtocol(Protocol):
+    async def get_summary(self, summary_id: int) -> SummarySchema: ...
+
+
 class MemoryToolServiceProtocol(Protocol):
     async def read_memory(
         self,
@@ -228,6 +233,22 @@ class ScoredPoolMemoryProtocol(Protocol):
     def score(self) -> float: ...
 
 
+class ScoredPoolWindowProtocol(Protocol):
+    """One 256-character window of an agent-pool memory with its fused relevance."""
+
+    @property
+    def memory(self) -> MemorySchema: ...
+
+    @property
+    def chunk(self) -> int: ...
+
+    @property
+    def content(self) -> str: ...
+
+    @property
+    def score(self) -> float: ...
+
+
 class AgentMemoryPoolToolProtocol(Protocol):
     """The account's agent memory pool for ``scope="self"`` and ``subject="agent"``.
 
@@ -247,6 +268,10 @@ class AgentMemoryPoolToolProtocol(Protocol):
         limit: int,
         exclude: frozenset[int] = ...,
     ) -> Sequence[ScoredPoolMemoryProtocol]: ...
+
+    async def search_windows(
+        self, query: str, *, limit: int
+    ) -> Sequence[ScoredPoolWindowProtocol]: ...
 
     async def page(self, *, page: int, size: int) -> tuple[list[MemorySchema], int]: ...
 
@@ -341,6 +366,9 @@ class AgentToolServices:
     search_service: SearchToolServiceProtocol
     file_service: FileToolServiceProtocol
     memory_service: MemoryToolServiceProtocol
+    # The owner's periodic summaries (read_summary), the service behind
+    # ``GET /summaries/{id}``.
+    summary_service: SummaryToolServiceProtocol
     timeline_service: TimelineToolServiceProtocol
     history_service: HistoryToolServiceProtocol
     web_research_service: WebResearchServiceProtocol

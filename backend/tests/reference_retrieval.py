@@ -29,11 +29,10 @@ class ReferenceChunkRepository(ChunkRepository):
         embedding: Sequence[float],
         *,
         limit: int,
-        scan_limit: int,
         include_history: bool = False,
         source_kinds: Sequence[str] | None = None,
     ) -> list[VectorCandidate]:
-        """Cosine over every scanned row, in plain SQL."""
+        """Cosine over every row of the owner, in plain SQL."""
         if limit <= 0:
             return []
         query = prepare_query(embedding)
@@ -48,7 +47,7 @@ class ReferenceChunkRepository(ChunkRepository):
                 " THEN -(embedding <#> CAST(:query AS halfvec)) END AS score"
                 " FROM (SELECT id, source_kind, embedding FROM chunk"
                 f" WHERE user_id = :user_id AND embedding IS NOT NULL {kind_filter}"
-                f" {current_filter} ORDER BY id LIMIT :scan_limit) AS scan"
+                f" {current_filter}) AS scan"
                 ") AS scored WHERE score IS NOT NULL"
                 " ORDER BY score DESC, id LIMIT :limit"
             ),
@@ -57,7 +56,6 @@ class ReferenceChunkRepository(ChunkRepository):
                 "query": query.vector,
                 "user_id": self.user_id,
                 "kinds": list(source_kinds or ()),
-                "scan_limit": scan_limit,
                 "limit": limit,
             },
         )

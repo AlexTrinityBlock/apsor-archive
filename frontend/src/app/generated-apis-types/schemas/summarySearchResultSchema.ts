@@ -7,9 +7,15 @@
 import type { SummarySearchResultSchemaMatchedByItem } from './summarySearchResultSchemaMatchedByItem';
 
 /**
- * A summary hit; it is a compressed view, not the original memories.
+ * One summary window hit: ``content`` is the window, not the whole summary.
+ *
+ * A summary is a compressed view, not the original memories. Several windows
+ * of one summary may appear, each with the same ``memory_summary_id``;
+ * ``summary_chars`` is the whole summary's length.
  */
 export interface SummarySearchResultSchema {
+  chunk: number;
+  chunk_id: number;
   content: string;
   matched_by: SummarySearchResultSchemaMatchedByItem[];
   memory_count: number;
@@ -18,6 +24,7 @@ export interface SummarySearchResultSchema {
   period_start: string;
   score: number;
   source_memory_ids: number[];
+  summary_chars: number;
   themes: string[];
   update_time: string;
 }

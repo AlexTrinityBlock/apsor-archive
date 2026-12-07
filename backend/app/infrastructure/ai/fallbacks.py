@@ -29,11 +29,13 @@ slot, and endpoint row without any key, prompt, or response body.
 
 import logging
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from typing import Any, Literal, cast
 
 from app.module.agent.protocol.chat_generator_protocol import (
     ChatGeneratorProtocol,
     ChatResult,
+    ContextTokenCounterProtocol,
     TextDeltaCallback,
 )
 from app.module.knowledge.domain.provider_config_domain import ProviderCapability
@@ -279,6 +281,43 @@ class FallbackTextGenerator:
             return value if isinstance(value, int) else 0
         return 0
 
+    async def count_input_tokens(
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]],
+        *,
+        model: str | None = None,
+    ) -> int | None:
+        """Count with the first usable endpoint's official counter, or ``None``.
+
+        The first usable endpoint is the one ``complete_chat`` tries first and
+        the one ``model_name`` names. A count never fails over: a failure
+        raises, and the caller uses its estimate for the rest of the run (a
+        primary that is down is not asked again).
+        """
+        counter = self._first_counter()
+        if counter is None:
+            return None
+        return await counter.count_input_tokens(messages, tools, model=model)
+
+    async def count_appended_tokens(
+        self,
+        messages: list[dict[str, Any]],
+        *,
+        model: str | None = None,
+    ) -> int | None:
+        """Count an appended slice like ``count_input_tokens``."""
+        counter = self._first_counter()
+        if counter is None:
+            return None
+        return await counter.count_appended_tokens(messages, model=model)
+
+    def _first_counter(self) -> ContextTokenCounterProtocol | None:
+        """The official counter of the endpoint ``complete_chat`` tries first."""
+        for _name, client in self._usable():
+            return client if isinstance(client, ContextTokenCounterProtocol) else None
+        return None
+
     async def complete_text(self, system_prompt: str, user_prompt: str) -> AiCompletion:
         return await self._complete_textual(
             "text",
@@ -414,7 +453,7 @@ class FallbackTextGenerator:
                     await on_reasoning_delta(piece)
 
             try:
-                return await cast(ChatGeneratorProtocol, client).complete_chat(
+                result = await cast(ChatGeneratorProtocol, client).complete_chat(
                     messages,
                     tools,
                     # The primary honours the conversation's model. A backup
@@ -426,6 +465,12 @@ class FallbackTextGenerator:
                         tracked_reasoning if on_reasoning_delta is not None else None
                     ),
                 )
+                # Name the endpoint and model that answered, so a provider
+                # baseline is never reused for another endpoint or model.
+                served_model = (model if chain_index == 0 else None) or str(
+                    getattr(client, "model_name", "")
+                )
+                return replace(result, endpoint=name, endpoint_model=served_model)
             except Exception as exc:
                 failures.append((name, client, exc))
                 if _is_non_failover_chat_error(exc):

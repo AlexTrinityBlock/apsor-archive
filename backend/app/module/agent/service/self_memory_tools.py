@@ -49,9 +49,11 @@ from app.module.agent.protocol.companion_protocol import (
 from app.module.agent.protocol.tool_service_protocol import (
     AgentMemoryPoolToolProtocol,
     AgentToolServices,
+    ScoredPoolWindowProtocol,
 )
 from app.module.knowledge.exception.domain_error import KnowledgeError
 from app.module.knowledge.schema.memory_schema import MemorySchema
+from app.shared.memory_limits import MEMORY_CONTENT_MAX_CHARS
 from app.shared.text.overlap import overlap_scores, rrf_fuse
 from app.shared.text_grep import GREP_MAX_MATCHES
 from app.shared.time import utcnow
@@ -73,7 +75,7 @@ SELF_TIMELINE_MAX_REPLIES = 50
 SELF_TIMELINE_PAGE_SIZE = 60
 SELF_TIMELINE_EXCERPT_CHARS = 320
 SELF_EXCERPT_CHARS = 600
-SELF_MEMORY_MAX_CHARS = 4_000
+SELF_LIFE_STORY_MAX_CHARS = 4_000
 SELF_REPLY_MAX_CHARS = 2_000
 # Her most recent replies scored lexically beside the archive's history lane.
 SELF_REPLY_POOL = 200
@@ -113,8 +115,29 @@ def agent_memory_element(
     focus: bool = False,
     relation: str | None = None,
 ) -> str:
-    """Render one memory of the agent pool (its own, or a story memory)."""
-    values: dict[str, object] = {
+    """Render one whole memory of the agent pool (its own, or a story memory)."""
+    return (
+        _open("agent_memory", _agent_memory_values(memory, focus=focus, relation=relation))
+        + clipped_text(memory.content, limit)
+        + "</agent_memory>"
+    )
+
+
+def agent_memory_window_element(window: ScoredPoolWindowProtocol) -> str:
+    """Render one window of a pool memory, a self search hit."""
+    values = _agent_memory_values(window.memory)
+    values["chunk"] = window.chunk
+    values["memory_chars"] = len(window.memory.content)
+    return _open("agent_memory", values) + xml_text(window.content) + "</agent_memory>"
+
+
+def _agent_memory_values(
+    memory: MemorySchema,
+    *,
+    focus: bool = False,
+    relation: str | None = None,
+) -> dict[str, object]:
+    return {
         "id": memory.memory_id,
         "title": memory.title,
         "kind": "story" if memory.is_story else "own",
@@ -124,7 +147,6 @@ def agent_memory_element(
         "focus": "true" if focus else None,
         "relation": relation,
     }
-    return _open("agent_memory", values) + clipped_text(memory.content, limit) + "</agent_memory>"
 
 
 def life_story_element(
@@ -196,6 +218,10 @@ def _memory_data(memory: MemorySchema) -> dict[str, Any]:
         "time": memory.update_time.isoformat(),
         "text": memory.content,
     }
+
+
+def _window_data(window: ScoredPoolWindowProtocol) -> dict[str, Any]:
+    return {**_memory_data(window.memory), "chunk": window.chunk, "text": window.content}
 
 
 def _story_data(story: OwnMemory) -> dict[str, Any]:
@@ -308,11 +334,15 @@ async def self_search(
         SELF_SEARCH_MAX_RESULTS,
     )
     query = " ".join(args.query.split())
-    found = await pool.search(query, limit=limit)
-    # A linear read: the best matches, listed in timeline order.
-    memories = sorted(
-        (item.memory for item in found),
-        key=lambda memory: (_aware(memory.update_time), memory.memory_id),
+    # Each hit is one window of a memory; a linear read lists the best
+    # windows in timeline order.
+    windows = sorted(
+        await pool.search_windows(query, limit=limit),
+        key=lambda window: (
+            _aware(window.memory.update_time),
+            window.memory.memory_id,
+            window.chunk,
+        ),
     )
     stories = await _matching_life_stories(own, query, limit) if own is not None else []
     replies = await _own_replies_for(services, own, query, limit) if own is not None else []
@@ -324,15 +354,17 @@ async def self_search(
                 "scope": SELF_SCOPE,
                 "owner": owner,
                 "query": query,
-                "memory_count": len(memories),
+                "memory_count": len(windows),
                 "life_story_count": len(stories) if own is not None else None,
                 "own_reply_count": len(replies) if own is not None else None,
             },
         ),
         _preamble(await _guidance(services)),
     ]
-    parts.extend(agent_memory_element(item, limit=SELF_MEMORY_MAX_CHARS) for item in memories)
-    parts.extend(life_story_element(story, owner, limit=SELF_MEMORY_MAX_CHARS) for story in stories)
+    parts.extend(agent_memory_window_element(window) for window in windows)
+    parts.extend(
+        life_story_element(story, owner, limit=SELF_LIFE_STORY_MAX_CHARS) for story in stories
+    )
     if own is not None:
         parts.extend(
             reply_element(message, own.identity.ref, limit=SELF_REPLY_MAX_CHARS)
@@ -343,7 +375,7 @@ async def self_search(
         "scope": SELF_SCOPE,
         "query": query,
         "companion": _companion_data(services),
-        "memories": [_memory_data(item) for item in memories],
+        "memories": [_window_data(window) for window in windows],
         "life_stories": [_story_data(story) for story in stories],
         "said": [_reply_data(message, own.identity.ref) for message in replies]
         if own is not None
@@ -472,7 +504,7 @@ async def _pool_read(
             agent_memory_element(item, limit=SELF_EXCERPT_CHARS, relation="before")
             for item in read.neighbors_before
         )
-        + agent_memory_element(read.target, limit=SELF_MEMORY_MAX_CHARS, focus=True)
+        + agent_memory_element(read.target, limit=MEMORY_CONTENT_MAX_CHARS, focus=True)
         + "".join(
             agent_memory_element(item, limit=SELF_EXCERPT_CHARS, relation="after")
             for item in read.neighbors_after
@@ -505,7 +537,7 @@ async def _life_story_read(
     content = (
         _open("self_memory", {"scope": SELF_SCOPE, "owner": owner, "focus_id": story_id})
         + _preamble(await own.guidance())
-        + life_story_element(story, owner, limit=SELF_MEMORY_MAX_CHARS, focus=True)
+        + life_story_element(story, owner, limit=SELF_LIFE_STORY_MAX_CHARS, focus=True)
         + "</self_memory>"
     )
     data = {

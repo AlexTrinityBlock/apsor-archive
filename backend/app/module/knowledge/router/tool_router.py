@@ -75,6 +75,8 @@ async def search_knowledge_tool(
     for memory_result in result.memory_results:
         lines.append(
             f'<memory_result memory_id="{memory_result.memory_id}" '
+            f'chunk="{memory_result.chunk}" '
+            f'memory_chars="{memory_result.memory_chars}" '
             f'update_time="{memory_result.update_time.isoformat()}" '
             f'status="{memory_result.status}" score="{memory_result.score}" '
             f'matched_by="{",".join(memory_result.matched_by)}">'
@@ -83,6 +85,8 @@ async def search_knowledge_tool(
     for summary_result in result.summary_results:
         lines.append(
             f'<memory_summary_result memory_summary_id="{summary_result.memory_summary_id}" '
+            f'chunk="{summary_result.chunk}" '
+            f'summary_chars="{summary_result.summary_chars}" '
             f'update_time="{summary_result.update_time.isoformat()}" '
             f'period_start="{summary_result.period_start.isoformat()}" '
             f'period_end="{summary_result.period_end.isoformat()}" '

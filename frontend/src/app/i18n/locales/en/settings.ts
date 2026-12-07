@@ -644,12 +644,12 @@ export const settings = {
   fileIndex: {
     title: "Search index",
     lede:
-      "How your files are cut into passages for the assistant to search. Smaller passages help it find the exact sentence you need.",
+      "Every file is cut into short passages of 256 characters for the assistant to search, so it can find the exact sentence you need.",
     statusTitle: "Your file index",
     upToDate: "Your file index is up to date ({files} files).",
-    noFiles: "No files yet. New uploads always use the current settings.",
+    noFiles: "No files yet. New uploads are always cut into the current passages.",
     outdated:
-      "{outdated} of {files} files were indexed with older settings. Rebuild them so the assistant finds things more precisely. Search keeps working while it rebuilds.",
+      "{outdated} of {files} files still use an older passage shape. The background worker rebuilds them on its own; you can also start now. Search keeps working while it rebuilds.",
     rebuildButton: "Rebuild my index",
     queued: "Waiting for the background worker to start…",
     running: "Rebuilding…",
@@ -669,43 +669,21 @@ export const settings = {
     lastCancelled:
       "The last rebuild was stopped. Files already rebuilt keep their new index.",
     lastFailed: "The last rebuild failed. Your old index is still in use.",
-    presetsTitle: "Passage style",
-    presetsReadOnly: "Set by the administrator for every account.",
-    presetsAria: "Passage style",
-    presetPreciseLabel: "Recommended (precise)",
-    presetPreciseHint:
-      "Small passages, more of them per search. Finds answers most accurately; scored best in the family's 24-question test.",
-    presetBalancedLabel: "Balanced",
-    presetBalancedHint:
-      "The same small passages, fewer per search, so each answer costs less. Switching from Recommended needs no rebuild.",
-    presetLegacyLabel: "Legacy",
-    presetLegacyHint:
-      "Large passages, as the archive used before. Files indexed the old way need no rebuild.",
-    presetCustomLabel: "Custom",
-    presetCustomHint: "Your own numbers from Advanced.",
-    advanced: "Advanced",
-    unitLabel: "Unit",
-    unitTokens: "Tokens",
-    unitChars: "Characters",
-    sizeLabel: "Passage size",
-    sizeHint: "Between {min} and {max}.",
-    overlapLabel: "Overlap",
-    overlapHint: "Text repeated from the previous passage: 0 to {max} (half the size).",
+    resultsTitle: "Results per search",
+    resultsReadOnly: "Set by the administrator for every account.",
     topKLabel: "File passages per search",
     topKHint: "Between {min} and {max}. More passages cost more tokens per answer.",
     memoryTopKLabel: "Memories per search",
     memoryTopKHint:
-      "Between {min} and {max}. The top memories after reranking; switching presets keeps this value.",
+      "Between {min} and {max}. Each result is one passage of a memory; the assistant opens the whole memory when it needs it.",
     summaryTopKLabel: "Summaries per search",
-    summaryTopKHint:
-      "Between {min} and {max}. The top summaries after reranking; switching presets keeps this value.",
-    advancedNote:
-      "A new size or overlap applies to new files at once; existing files need a rebuild. Results per search apply at once.",
+    summaryTopKHint: "Between {min} and {max}. The top summaries after reranking.",
+    resultsNote: "Changes apply to the next search. They never require a rebuild.",
     errorRange: "Enter a whole number between {min} and {max}.",
     save: "Save",
-    reset: "Restore recommended",
+    reset: "Restore defaults",
     savedToast: "Search index settings saved.",
-    resetToast: "Search index settings restored to the recommended preset.",
+    resetToast: "Results per search restored to the defaults.",
     confirmEyebrow: "Search index",
     confirmTitle: "Rebuild your file index?",
     estimating: "Estimating the work…",
@@ -735,11 +713,9 @@ export const settings = {
     statusPaused: "Paused",
     statusCancelling: "Stopping",
     loadReadingAria: "Reading the search index status",
-    shapeChangeNote:
-      "Saving this changes how files are cut into passages. Every account's existing files will show as out of date until that account rebuilds its index.",
-    resetConfirmTitle: "Restore the recommended settings?",
+    resetConfirmTitle: "Restore the default result counts?",
     resetConfirmBody:
-      "Every account switches to the Recommended passage style. If the passage size changes, each account's existing files will need a rebuild.",
+      "Every account goes back to 16 file passages, 16 memories, and 16 summaries per search. No rebuild is needed.",
     accountsConfirmTitle: "Queue rebuilds for every account?",
     accountsConfirmBody:
       "Each account with out-of-date files gets its own rebuild. It runs in the background and uses that account's AI allowance. Each account can stop its own rebuild from this tab.",

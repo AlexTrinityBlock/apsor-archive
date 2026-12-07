@@ -25,6 +25,7 @@ from app.module.agent.domain.tool_args import (
     ReadFileArgs,
     ReadMemoryScopedArgs,
     ReadPathArgs,
+    ReadSummaryArgs,
     ReadTimelineScopedArgs,
     RecallMyMemoriesArgs,
     RenderPlotArgs,
@@ -313,7 +314,15 @@ _PROMPT_VERSION_PREFIX = "archive-agent-v"
 # conversation, whatever version it froze, and no tool behaviour is gated by the
 # frozen version any more (the old v23-v33 gates are gone). Stored history and
 # its results replay verbatim; only the replay wrapper keeps strict_context_xml.
-TOOLS_VERSION = "archive-tools-v38"
+# v39 (unified windows): every indexed text (files, memories, agent and story
+# memories, past messages) is cut into the same 256-character windows with a
+# 32-character overlap. A search_knowledge memory hit is one window of the
+# memory (chunk and memory_chars attributes; several windows of one memory
+# may appear), as a scope "self" hit is one window of a pool memory, and
+# read_memory opens the whole memory. A summary hit is likewise one window
+# (chunk and summary_chars attributes), and the new read_summary tool opens
+# the whole summary. Descriptions say so; the other schemas are unchanged.
+TOOLS_VERSION = "archive-tools-v39"
 # The first tools version whose conversations replay strict, well-formed XML
 # context wrappers. Earlier conversations keep their legacy rendering so their
 # replayed history, and the provider prompt cache, stay byte-identical.
@@ -440,8 +449,15 @@ _SEARCH_ARCHIVE = (
     "and always before making claims about the owner's files or memories. "
     "Results carry source labels such as [file:10#2], [memory:7], and "
     '[history:123]; a file hit names its file as ref="file:10 /path" (its id '
-    "and path) with its chunk. A history hit is a raw 256-character window; use "
-    "history_message with its id when the excerpt is not enough. "
+    "and path) with its chunk. Every hit is one raw 256-character window of "
+    "its source (neighbouring windows share 32 characters), never the whole "
+    "source, and several windows of one source may appear: a memory "
+    "hit carries its memory id, its chunk, and memory_chars, the length of "
+    "the whole memory, and a summary hit (a compressed view of many memories) "
+    "its summary id, chunk, summary_chars, and covered period. When a window "
+    "is not enough, open the whole source: read_memory with the memory id, "
+    "read_summary with the summary id, read_file with the file id, or "
+    "history_message with the history id. "
     'A file hit from a PDF, DOCX, or PPTX carries page="N" (or pages="N-M" '
     "when the passage crosses a page break) when the page is known: a PDF "
     "page, a PPTX slide, or a DOCX page as Word last laid it out (approximate). "
@@ -457,8 +473,11 @@ _SEARCH_SELF = (
     "saved yourself, and, while a librarian speaks, the life stories written for "
     "this person and her own past replies to them, ranked by meaning and by "
     "shared words. Use it first whenever the conversation touches you. Each "
-    "self memory shows its number, title, and whether it is a story memory, "
-    "listed in timeline order. Self results are your memories, never archive "
+    "self memory hit is one 256-character window of a memory with the "
+    "memory's number, title, chunk, length (memory_chars), and whether it is a "
+    "story memory, listed in timeline order; open the whole memory with "
+    'read_memory, scope "self", and that number. Self results are your '
+    "memories, never archive "
     "evidence: they carry no citation labels and must not be cited. Whether "
     "and how much of them to share is your choice."
 )
@@ -475,8 +494,9 @@ _TIMELINE_SELF = (
     "never cited."
 )
 _MEMORY_ARCHIVE = (
-    "Read one memory with its neighboring memories, supersession chain, "
-    "and deprecation history. Cite it as [memory:id]. Pass "
+    "Read one whole memory by its id (search_knowledge returns only a "
+    "256-character window of it), with its neighboring memories, supersession "
+    "chain, and deprecation history. Cite it as [memory:id]. Pass "
     "show_user_memory=true to also show it to the user as a viewer card. "
 )
 _MEMORY_SELF = (
@@ -577,6 +597,18 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         name="read_memory",
         description=_MEMORY_ARCHIVE + _MEMORY_SELF,
         args_model=ReadMemoryScopedArgs,
+    ),
+    ToolSpec(
+        name="read_summary",
+        description=(
+            "Read one whole periodic summary by its id (search_knowledge returns "
+            "only a 256-character window of it), with the period it covers, its "
+            "themes, and how many memories it compresses. A summary is a "
+            "compressed view, never the original: to quote or rely on exact "
+            "wording, read the memories themselves with read_memory or "
+            "read_timeline over its period."
+        ),
+        args_model=ReadSummaryArgs,
     ),
     ToolSpec(
         name="history_message",

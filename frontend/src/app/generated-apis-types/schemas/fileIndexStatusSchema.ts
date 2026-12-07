@@ -5,7 +5,6 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { FileIndexRebuildJobSchema } from './fileIndexRebuildJobSchema';
-import type { FileIndexStatusSchemaPreset } from './fileIndexStatusSchemaPreset';
 
 /**
  * The signed-in account's own index status.
@@ -16,6 +15,4 @@ export interface FileIndexStatusSchema {
   files_outdated: number;
   files_total: number;
   last_job: FileIndexRebuildJobSchema | null;
-  preset: FileIndexStatusSchemaPreset;
-  profile_key: string;
 }

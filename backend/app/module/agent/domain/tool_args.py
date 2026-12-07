@@ -16,6 +16,7 @@ from app.shared.file_grep import (
     GREP_MIN_CHARS,
     parse_grep_terms,
 )
+from app.shared.memory_limits import MEMORY_CONTENT_MAX_CHARS
 from app.shared.text_edit_limits import TEXT_EDIT_ARG_MAX_CHARS
 
 
@@ -222,6 +223,12 @@ class ReadMemoryArgs(_ToolArgs):
     )
 
 
+class ReadSummaryArgs(_ToolArgs):
+    """Arguments for reading one whole periodic summary."""
+
+    summary_id: int = Field(gt=0, description="Summary id, as in a summary search hit.")
+
+
 class HistoryMessageArgs(_ToolArgs):
     """Arguments for reading one past message by entry id, or grepping them all."""
 
@@ -279,7 +286,7 @@ class SaveMemoryArgs(_ToolArgs):
     content: str | None = Field(
         default=None,
         min_length=1,
-        max_length=8000,
+        max_length=MEMORY_CONTENT_MAX_CHARS,
         description=(
             "The memory text to save. Omit it when the call only retires the "
             "memories listed in supersedes."

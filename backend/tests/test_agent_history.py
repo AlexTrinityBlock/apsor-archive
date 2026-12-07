@@ -6,11 +6,6 @@ from typing import Any
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine, text
 
-from app.module.agent.domain.history_domain import (
-    HISTORY_WINDOW_CHARS,
-    HISTORY_WINDOW_OVERLAP_CHARS,
-    history_windows,
-)
 from app.module.agent.service.history_indexer import AgentHistoryIndexer
 from app.module.agent.test.fake_chat_generator import (
     FakeChatGenerator,
@@ -19,6 +14,7 @@ from app.module.agent.test.fake_chat_generator import (
 )
 from app.module.knowledge.dependencies import build_history_chunk_store
 from app.shared.retrieval import HISTORY_RESULT_LIMIT
+from app.shared.text.windows import WINDOW_CHARS
 from tests.conftest import UserClient
 
 
@@ -72,27 +68,6 @@ def index_all(client: TestClient) -> int:
     return int(client.portal.call(build_indexer(client).drain))
 
 
-def test_windows_are_256_chars_with_32_char_overlap() -> None:
-    source = "".join(str(index % 10) for index in range(600))
-
-    windows = history_windows(source)
-
-    assert [window.content for window in windows] == [
-        source[0:256],
-        source[224:480],
-        source[448:600],
-    ]
-    assert all(window.char_count <= HISTORY_WINDOW_CHARS for window in windows)
-    assert (
-        windows[0].content[-HISTORY_WINDOW_OVERLAP_CHARS:]
-        == (windows[1].content[:HISTORY_WINDOW_OVERLAP_CHARS])
-    )
-    assert (
-        windows[1].content[-HISTORY_WINDOW_OVERLAP_CHARS:]
-        == (windows[2].content[:HISTORY_WINDOW_OVERLAP_CHARS])
-    )
-
-
 def test_indexer_writes_raw_windows_and_search_finds_history(
     client: TestClient,
     owner_engine: Engine,
@@ -118,7 +93,7 @@ def test_indexer_writes_raw_windows_and_search_finds_history(
         ).all()
     assert len(rows) >= 3
     assert {int(row[0]) for row in rows} == {int(user_entry["id"]), int(assistant_entry["id"])}
-    assert max(int(row[2]) for row in rows) <= HISTORY_WINDOW_CHARS
+    assert max(int(row[2]) for row in rows) <= WINDOW_CHARS
     assert any(int(row[1]) > 1 for row in rows)
 
     search = client.get(
