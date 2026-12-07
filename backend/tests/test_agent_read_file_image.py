@@ -210,7 +210,7 @@ def test_read_file_new_arguments_validate() -> None:
 
 
 def test_read_file_schema_is_extended_only_in_the_new_tools_version() -> None:
-    assert TOOLS_VERSION == "archive-tools-v39"
+    assert TOOLS_VERSION == "archive-tools-v40"
     names = [item["function"]["name"] for item in tool_definitions()]
     assert "view_image" not in names
     function = next(
@@ -544,7 +544,7 @@ def test_default_read_attaches_only_the_stored_thumbnail(client: TestClient) -> 
     url = tool["content"][1]["image_url"]["url"]
     decoded = _decode(base64.b64decode(url.split(",", 1)[1]))
     assert max(decoded.size) <= IMAGE_THUMBNAIL_MAX_EDGE
-    assert tool["content"][0]["text"].count("<chunk ") >= 1
+    assert tool["content"][0]["text"].count("<text>") == 1
     assert 'status="thumbnail_attached"' in tool["content"][0]["text"]
 
 
@@ -630,7 +630,8 @@ def test_read_file_image_never_reads_another_account_or_a_shared_file(
     )
     entry = _tool_entry(body)
     assert entry["data"]["status"] == "error"
-    assert entry["data"]["error_code"] == "file_record_not_found_error"
+    # Shared: no picture crosses accounts.
+    assert entry["data"]["error_code"] == "invalid_chunk_window_error"
     assert "image_ref" not in entry["data"]
     assert "image_url" not in json.dumps(fake.requests[1].messages)
 
@@ -833,31 +834,27 @@ def _read_file_outcome(
     arguments: dict[str, Any] | None = None,
 ) -> Any:
     from contextlib import asynccontextmanager
-    from datetime import UTC, datetime
     from types import SimpleNamespace
 
     from app.module.agent.service.tool_registry import AgentToolRegistry
-    from app.module.knowledge.schema.file_schema import ChunkSchema, FileChunksSchema
+    from tests.helpers import fake_text_read
 
     class _Files:
-        async def read_chunks(self, file_id: int, *, chunk: int, chunk_range: int) -> Any:
-            return FileChunksSchema(
-                file_id=file_id,
-                raw_file_path=f"/photos/{file_name}",
-                file_name=file_name,
-                update_time=datetime(2026, 1, 1, tzinfo=UTC),
-                total_chunks=1,
-                chunk_start=1,
-                chunk_end=1,
-                chunks=[
-                    ChunkSchema(
-                        chunk=1,
-                        content="A red lighthouse.",
-                        char_count=17,
-                        token_count=5,
-                        is_current=True,
-                    )
-                ],
+        async def read_text(
+            self,
+            file_id: int,
+            *,
+            offset: int | None = None,
+            chunk: int | None = None,
+            length: int,
+        ) -> Any:
+            return fake_text_read(
+                file_id,
+                f"/photos/{file_name}",
+                "A red lighthouse.",
+                offset=offset,
+                chunk=chunk,
+                length=length,
             )
 
         async def get_file(self, file_id: int) -> Any:
@@ -976,22 +973,31 @@ def test_grep_validation_errors_are_tool_errors(client: TestClient) -> None:
         assert entry["data"]["error_code"] == "invalid_tool_arguments"
 
 
-def test_grep_never_reads_another_account_or_a_shared_file(
+def test_grep_reads_a_shared_file_but_never_another_accounts(
     user_client_factory: Callable[..., UserClient],
 ) -> None:
     alice = user_client_factory("alice")
     bob = user_client_factory("bob")
     created = create_text(alice.client, "/notes/secret.md", "The vault code is swordfish.")
+    # Not shared: another account's file is not found and nothing leaks.
+    fake, entry = _grep_turn(bob.client, int(created["id"]), "swordfish")
+    assert entry["data"]["status"] == "error"
+    assert entry["data"]["error_code"] == "file_record_not_found_error"
+    tool = _tool_message(fake.requests[1].messages, "call_img")["content"]
+    assert "vault code" not in tool
+
+    # Shared read-only: grep reads its text like an own file, marked shared.
     share = alice.client.post(
         "/api/v1/shares",
         json={"file_id": created["id"], "recipient_user_id": bob.user_id},
     )
     assert share.status_code == 201, share.text
     fake, entry = _grep_turn(bob.client, int(created["id"]), "swordfish")
-    assert entry["data"]["status"] == "error"
-    assert entry["data"]["error_code"] == "file_record_not_found_error"
+    assert entry["data"]["status"] == "ok"
+    assert entry["data"]["shared"]["owner"]["username"] == "alice"
     tool = _tool_message(fake.requests[1].messages, "call_img")["content"]
-    assert "vault code" not in tool
+    assert 'shared="read-only"' in tool
+    assert "vault code" in tool
 
 
 # ---------------------------------------------------------------------------
@@ -1015,11 +1021,12 @@ def test_present_resource_is_retired_but_still_runs_for_frozen_conversations() -
     )
     assert sorted(read_file["parameters"]["properties"]) == [
         "chunk",
-        "chunk_range",
         "file_id",
         "grep",
+        "offset",
         "page",
         "read_image",
+        "show_char_length",
         "show_user_file",
     ]
 

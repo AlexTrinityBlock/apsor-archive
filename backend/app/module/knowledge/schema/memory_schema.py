@@ -11,7 +11,7 @@ MemoryStatus = Literal["active", "deprecated"]
 MemorySource = Literal["manual", "ai", "import"]
 # ``user``: the person's archive. ``agent``: the account's own agent memories.
 # ``story``: a global, read-only story memory of the librarians.
-MemorySubject = Literal["user", "agent", "story"]
+MemorySubject = Literal["user", "agent", "story", "life_story"]
 # The pools the memory API reads and writes; ``agent`` lists the agent's own
 # memories together with the story memories of the account's story language.
 MemoryPool = Literal["user", "agent"]
@@ -39,6 +39,9 @@ class MemorySchema(BaseModel):
     # A story memory is read-only for everyone but root's central story editor;
     # the UI hides edit and retire controls for it.
     is_story: bool = False
+    # A life story a librarian wrote for this account: read-only for the
+    # account and its agent.
+    is_life_story: bool = False
     story_locale: str | None = None
 
 

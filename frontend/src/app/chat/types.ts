@@ -8,9 +8,11 @@ import type {
   AgentConversationDetailSchema,
   AgentEntrySchema,
 } from "../generated-apis-types/schemas";
+import { parentPath } from "../../lib/format";
 import {
   libraryFileUrl,
   libraryMemoryUrl,
+  librarySharedUrl,
   memoryReaderUrl,
   type MemorySubjectView,
 } from "../../lib/library-url";
@@ -815,6 +817,62 @@ export function citationHref(token: CitationToken): string | null {
   // History chips resolve their conversation URL after fetching the message;
   // summary chips have no standalone destination either.
   return null;
+}
+
+/**
+ * Where a file shared with this account opens: its folder in Shared with me.
+ * `shared` is the tool data's share origin (`share_id`, `path` inside the
+ * share); anything else gives `null`. Built here, never taken from a URL.
+ */
+export function sharedFileHref(shared: unknown): string | null {
+  if (!isRecord(shared)) {
+    return null;
+  }
+  const shareId = numberValue(shared.share_id);
+  const path = stringValue(shared.path);
+  if (shareId === null || !Number.isSafeInteger(shareId) || shareId <= 0 || path === null) {
+    return null;
+  }
+  return librarySharedUrl(shareId, parentPath(path));
+}
+
+/**
+ * Shared-file links by file id, from tool results (`search_knowledge` hits
+ * and `read_file` reads carry `file_id` + `shared`). A citation of one of
+ * these ids opens in Shared with me, not the account's own library.
+ */
+export function buildSharedFileLinks(
+  entries: readonly AgentEntrySchema[],
+  liveToolData: readonly unknown[] = [],
+): ReadonlyMap<number, string> {
+  const links = new Map<number, string>();
+  const visit = (value: unknown, depth: number): void => {
+    if (depth > 6) {
+      return;
+    }
+    if (Array.isArray(value)) {
+      value.forEach((item) => visit(item, depth + 1));
+      return;
+    }
+    if (!isRecord(value)) {
+      return;
+    }
+    const fileId = numberValue(value.file_id);
+    const href = sharedFileHref(value.shared);
+    if (fileId !== null && href !== null) {
+      links.set(fileId, href);
+    }
+    for (const child of Object.values(value)) {
+      visit(child, depth + 1);
+    }
+  };
+  for (const entry of entries) {
+    if (entry.kind === "pi.tool-result") {
+      visit(entry.data, 0);
+    }
+  }
+  liveToolData.forEach((data) => visit(data, 0));
+  return links;
 }
 
 /** The in-app destination for a presented file or memory resource. */

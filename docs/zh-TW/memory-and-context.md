@@ -22,17 +22,18 @@
 
 ### 2.1 主體（subject）
 
-`memory.subject` 是三個值之一（`backend/app/module/knowledge/model/memory_model.py`）。
+`memory.subject` 是四個值之一（`backend/app/module/knowledge/model/memory_model.py`）。
 
 | `subject` | 屬於誰 | `user_id` | `locale` | 寫入者 |
 |---|---|---|---|---|
 | `user` | 使用者本人的封存庫 | 擁有者 | `NULL` | 使用者本人（記憶頁面），或代理人在使用者明確要求並經核准後 |
 | `agent` | 該帳號自己的代理人記憶 | 擁有者 | `NULL` | 代理人，透過 `save_memory` 並指定 `subject="agent"`，不需核准 |
 | `story` | 館員們共享的故事 | `NULL`（全域） | `en`、`zh-TW` 或 `zh-CN` | 僅 root，透過中央故事編輯器 |
+| `life_story` | 館員為此帳號寫下的人生故事 | 擁有者 | `en`、`zh-TW` 或 `zh-CN` | 人生故事 worker；root 可在夥伴管理範圍內編輯 |
 
-資料庫約束確保這些規則：`subject_valid`、`story_global`（故事列沒有擁有者，其他列都有）與 `story_locale`（故事列有語系，其他列沒有）。一個部分唯一索引限制每個標題與語系只能有一筆有效的故事記憶。
+資料庫約束確保這些規則：`subject_valid`、`story_global`（故事列沒有擁有者，其他列都有）與 `story_locale`（故事列與人生故事列有語系，其他列沒有）。一個部分唯一索引限制每個標題與語系只能有一筆有效的故事記憶。
 
-列級安全（RLS，資料庫針對每一列的權限過濾機制）照常適用。一般列僅限擁有者存取。故事列是本專案記載的第二種共享讀取：`memory_story_read` 讓每個已登入帳號只能 `SELECT` 無擁有者的故事列，而 `memory_story_root_write` 只允許 root 寫入。帳號讀取的是自己 `app_user.story_locale` 的故事列。完整的帳號邊界請見[安全](./security.md)。
+列級安全（RLS，資料庫針對每一列的權限過濾機制）照常適用。一般列僅限擁有者存取。故事列是本專案記載的第二種共享讀取：`memory_story_read` 讓每個已登入帳號只能 `SELECT` 無擁有者的故事列，而 `memory_story_root_write` 只允許 root 寫入。帳號讀取的是自己 `app_user.story_locale` 的故事列。人生故事是擁有者的列；第三個記載的例外——**夥伴管理範圍，僅限 `subject='life_story'`，只能讀取與更新，並留下紀錄**——讓 root 能讀取與編輯它們的文字（`memory_life_story_admin_read`、`memory_life_story_admin_update`），永遠碰不到它們的視窗，也永遠碰不到其他主體。完整的帳號邊界請見[安全](./security.md)。
 
 ### 2.2 誰能寫什麼
 
@@ -41,6 +42,7 @@
 - **`subject="user"`** 需要使用者的明確要求與確認過的措辭。此工具需要確認：當 `save_memory_requires_approval` 開啟時，執行會暫停（`waiting`）並建立一筆 `agent_approval`；在使用者核准或拒絕之前不會寫入任何內容。模型自行提供的 `user_confirmed` 旗標永遠不能授權寫入。
 - **`subject="agent"`** 不需核准。`AgentToolRegistry.requires_confirmation` 將它排除在外（`_writes_agent_memory`）。預設的 Instructions 告訴代理人，只要學到或決定了什麼就立刻存成自己的記憶，並透過取代或退役來保持記憶最新。
 - **故事記憶**除了 root 之外，對所有人唯讀。使用者或代理人任何寫入或退役故事記憶的嘗試都會失敗，錯誤為 `story_memory_read_only`（`StoryMemoryReadOnlyError`）。root 透過 `StoryMemoryService` 編輯。
+- **人生故事**對本人與代理人唯讀：寫入或退役都會失敗，錯誤為 `life_story_read_only`（`LifeStoryReadOnlyError`），記憶頁面也從不列出它們。worker 在擁有者的工作階段中寫入它們；root 在夥伴管理頁面編輯或刪除人生故事後，worker 會重新切分它的視窗（`sync` 工作）。
 
 ### 2.3 標題
 
@@ -53,7 +55,7 @@
 - **取代（Supersede）。** 以 `supersedes=[3, 5]` 儲存記憶，會建立新列，其 `supersedes_ids = [3, 5]`。記憶 3 與 5 變成 `deprecated`，其 `superseded_by_id` 指向新列，它們的搜尋區塊（chunk）被標示為非現行（`is_current = false`）。舊列的文字仍可閱讀。
 - **不取代的退役。** 呼叫 `save_memory` 時不給 `content`，只給 `supersedes`（可選擇附上 `reason`），會直接讓這些列失效：寫入 `deprecated_at` 與 `deprecated_reason`，不新增任何列。整批會先全部驗證，因此只要有一個 id 過期，所有列都維持有效。
 - **來源規則。** 已失效的列必須有後繼者或 `deprecated_at`（`deprecated_has_provenance`）。
-- **讀取歷史。** 帶 `trace_history` 的 `read_memory` 會雙向走訪取代鏈（最多 20 則記憶），並回傳該記憶在時間上前後各最多 10 則的鄰近記憶（`memory_range`）。已失效的記憶不會出現在一般搜尋結果中，但永遠可以依 id 開啟。
+- **讀取歷史。** 帶 `trace_history` 的 `read_memory` 會雙向走訪取代鏈（最多 20 則記憶），`memory_walk` 另外加上時間上單側最多 10 則的鄰近記憶（負數較早、正數較新）。每則記憶每次最多讀 4,000 字元，要求的那則從 `offset` 開始。已失效的記憶不會出現在一般搜尋結果中，但永遠可以依 id 開啟。
 - **就地編輯**（記憶頁面）會在同一個交易中取代內容、將每個舊視窗標示為非現行，並寫入新文字的視窗。已失效的記憶仍維持失效，也不在搜尋中。
 - `source` 的其他值記錄記憶的來源：`manual`、`ai` 或 `import`。
 
@@ -72,18 +74,19 @@
 | `user` | `memory` | 擁有者 |
 | `agent` | `agent_memory` | 擁有者 |
 | `story` | `story_memory` | 無（無擁有者的視窗，每則故事記憶一組） |
+| `life_story` | `life_story` | 擁有者（僅已發布的故事） |
 
 共用此資料表的其他種類為 `file`、`summary` 與 `history`（`backend/app/module/knowledge/model/chunk_model.py`）。分離在 SQL 中完成，且在任何 limit 之前：
 
 - 每一個封存庫讀取（搜尋、時間軸、摘要、統計、相關記憶）都過濾 `subject = 'user'`，且只列出封存庫的來源種類，因此代理人與故事記憶絕不會出現在使用者的封存庫搜尋中。
-- 代理人的 `scope="self"` 讀取經由 `AgentMemoryPoolService`，它回傳該帳號的 `agent` 列，加上其故事語言的 `story` 列。當館員發言時，還包含她的人生故事與她自己過去的回覆。排序方式與封存庫搜尋相同：精確內積前 256 個候選視窗、對其在記憶體中計算 BM25、倒數排名融合，保留前 `limit` 個視窗，沒有相似度門檻（沒有獨立的詞彙 SQL 通道）。
+- 代理人的 `scope="self"` 讀取經由 `AgentMemoryPoolService`，它回傳該帳號的 `agent` 列，加上其故事語言的 `story` 列。當館員發言時，還包含她為此帳號寫下的已發布人生故事（`life_story` 記憶，`kind="life_story"`）與她自己過去的回覆。排序方式與封存庫搜尋相同：精確內積前 256 個候選視窗、對其在記憶體中計算 BM25、倒數排名融合，保留前 `limit` 個視窗，沒有相似度門檻（沒有獨立的詞彙 SQL 通道）。
 - 搜尋命中（不論在封存庫或 `scope="self"` 中）是一個視窗：同一則記憶的多個視窗可能同時出現，各自標明其記憶與視窗編號。代理人以 `read_memory` 讀取整則記憶。館員的不自主回想則呈現整則記憶，各以其最佳視窗排序。
 - 嵌入回填與供應商重建索引，把無擁有者的故事區塊視為多一位「擁有者」，在 root 系統工作階段中處理。
 
 ### 2.6 摘要、時間軸與相關記憶
 
 - **摘要**（`memory_summary`）是針對一段使用者記憶產生的衍生檢視，並像其他文字一樣以 `summary` 視窗建立索引（搜尋命中是一個視窗；代理以 `read_summary` 讀取整份摘要）。當未摘要的記憶累積到足夠數量（預設門檻 10，即 `auto_summary_threshold` 設定）或依要求時，會建立摘要。它記錄期間、`memory_count`、`source_memory_ids`、`themes` 與 `generator`：`extractive`（確定性的，均勻取樣的節錄）或 AI 模型，以 extractive 作為備援。文字上限為 4,000 字元。只有 `subject="user"` 的儲存會觸發自動摘要。代理人看到摘要時，會以 `view="compressed"` 與 `<compressed_view>` 元素呈現，說明涵蓋範圍與壓縮了多少則記憶；預設的 Instructions 告訴模型不要把它當成原文引用，需要確切措辭時改用 `read_memory` 或 `read_timeline`。
-- **時間軸**（`TimelineService`）合併記憶、摘要與目前的檔案更新。**稀疏**讀取（代理人的 `read_timeline` 工具與預設 API）每種類型最多取樣五個錨點，並回報略過多少項目。**完整**讀取（`complete=true`，供人類使用的時間軸頁面使用）回傳整個視窗，不做取樣。
+- **時間軸**（`TimelineService`）合併記憶、摘要與目前的檔案更新。**稀疏**讀取（代理人的 `read_timeline` 工具在超過一天時，以及預設 API）每種類型最多取樣五個錨點，並回報略過多少項目。代理人的 `read_timeline` 在 `day_range=1` 時則完整讀取那一天，每頁 60 個事件。**完整**讀取（`complete=true`，供人類使用的時間軸頁面使用）回傳整個視窗，不做取樣。
 - **相關記憶**（`RelatedMemoryService`）重用匯入時已儲存的資料，為某則記憶或檔案推薦相關記憶：對儲存的嵌入做向量相似度（「相似」通道：256 個向量候選中的前 40 名，不設相似度過濾），以及以來源最常見的 12 個詞項，對 256 個向量記憶候選在記憶體中計算 BM25（「關鍵字」通道），以倒數排名融合（reciprocal rank fusion）合併，若兩者出現在同一份摘要中還會加分。不會呼叫任何 AI 供應商，也不消耗嵌入額度。來源本身與其取代鏈會被排除。
 
 ## 3. 代理人對話紀錄

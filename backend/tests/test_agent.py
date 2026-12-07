@@ -87,7 +87,7 @@ READ_USAGE = {
     "prompt_cache_miss_tokens": 7,
 }
 PROMPT_VERSION = "archive-agent-v35"
-TOOLS_VERSION = "archive-tools-v39"
+TOOLS_VERSION = "archive-tools-v40"
 PAGE_KEY = "/library"
 PAGE_PATH = "/library"
 PAGE_TITLE = "File Library"
@@ -620,7 +620,7 @@ def test_agent_entry_log_tool_loop_and_cache_usage(
     read_result_entry = entries[5]
     assert read_result_entry["data"]["tool"] == "read_file"
     assert read_result_entry["data"]["viewer_url"] == (f"/viewer/file/{file_id}?chunk=1")
-    assert read_result_entry["data"]["chunks"][0]["excerpt"].startswith("The wrench is a hand tool")
+    assert read_result_entry["data"]["content"].startswith("The wrench is a hand tool")
     assert turn["tool_results"] == [tool_result_entry, read_result_entry]
 
     final_entry = entries[6]

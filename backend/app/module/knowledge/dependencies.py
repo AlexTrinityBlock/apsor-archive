@@ -64,6 +64,7 @@ from app.module.knowledge.domain.ingest_config_domain import (
 from app.module.knowledge.domain.ingest_progress_domain import ProgressTracker
 from app.module.knowledge.domain.provider_runtime_domain import ProviderConfig
 from app.module.knowledge.domain.share_domain import AccountRef
+from app.module.knowledge.domain.vector_search_domain import VectorSearchSettings
 from app.module.knowledge.domain.vision_prompt_domain import (
     DEFAULT_VISION_DOCUMENT_PROMPT,
     DEFAULT_VISION_IMAGE_PROMPT,
@@ -115,6 +116,7 @@ from app.module.knowledge.repository.ingest_config_repository import (
 )
 from app.module.knowledge.repository.ingest_job_repository import IngestJobRepository
 from app.module.knowledge.repository.memory_repository import (
+    LifeStoryMemoryRepository,
     MemoryRepository,
     StoryMemoryRepository,
 )
@@ -131,6 +133,11 @@ from app.module.knowledge.repository.storage_cleanup_repository import (
 )
 from app.module.knowledge.repository.summary_repository import SummaryRepository
 from app.module.knowledge.repository.trash_repository import TrashRepository
+from app.module.knowledge.repository.vector_index_repository import (
+    ChunkMaintenanceRepository,
+    VectorIndexRepository,
+    VectorSearchConfigRepository,
+)
 from app.module.knowledge.schema.memory_schema import MemoryPool, SummarySchema
 from app.module.knowledge.service.agent_memory_pool_service import AgentMemoryPoolService
 from app.module.knowledge.service.ai_service import AiService
@@ -140,6 +147,7 @@ from app.module.knowledge.service.embedding_backfill import EmbeddingBackfill
 from app.module.knowledge.service.embedding_backfill_status import (
     EmbeddingBackfillStatusService,
 )
+from app.module.knowledge.service.embedding_reindexer import EmbeddingReindexer
 from app.module.knowledge.service.file_index_rebuild_worker import (
     FileIndexRebuildWorker,
     RebuildTools,
@@ -161,6 +169,7 @@ from app.module.knowledge.service.indexer_service import IndexerService
 from app.module.knowledge.service.ingest_job_service import IngestJobService, IngestWorker
 from app.module.knowledge.service.ingest_progress_service import IngestProgressService
 from app.module.knowledge.service.ingest_settings_service import IngestSettingsService
+from app.module.knowledge.service.life_story_memory_service import LifeStoryMemoryService
 from app.module.knowledge.service.memory_service import MemoryService
 from app.module.knowledge.service.metered_text_generator import MeteredTextGenerator
 from app.module.knowledge.service.model_assignment_service import (
@@ -180,6 +189,7 @@ from app.module.knowledge.service.recontextualize_service import (
 )
 from app.module.knowledge.service.related_memory_service import RelatedMemoryService
 from app.module.knowledge.service.search_service import SearchService
+from app.module.knowledge.service.shared_search_service import SharedFileSearch
 from app.module.knowledge.service.stats_service import StatsService
 from app.module.knowledge.service.storage_cleanup_service import (
     OwnerScope,
@@ -193,6 +203,8 @@ from app.module.knowledge.service.text_edit_service import TextEditService, Text
 from app.module.knowledge.service.thumbnail_backfill import FileThumbnailBackfill
 from app.module.knowledge.service.timeline_service import TimelineService
 from app.module.knowledge.service.trash_service import TrashPurgeService, TrashService
+from app.module.knowledge.service.vector_maintenance_worker import VectorMaintenanceWorker
+from app.module.knowledge.service.vector_search_service import VectorSearchSettingsService
 from app.module.knowledge.service.window_reindex_worker import (
     WindowReindexTools,
     WindowReindexWorker,
@@ -637,11 +649,13 @@ async def build_memory_service(
     *,
     user_id: int,
     subject: str = MEMORY_SUBJECT_USER,
+    life_story_companion: str | None = None,
 ) -> MemoryService:
     """Compose an owner-scoped memory service, including its auto-summary hook.
 
     ``subject`` selects the pool: the person's archive (``user``) or the
-    account's agent memories with its story memories (``agent``).
+    account's agent memories with its story memories (``agent``), plus the
+    life stories ``life_story_companion`` wrote when a librarian speaks.
     """
     runtime = cast(AiRuntime, state.ai_runtime)
     chunk_repository, indexer = _build_indexer(state, session, user_id=user_id)
@@ -657,7 +671,12 @@ async def build_memory_service(
 
         return MemoryService(
             user_id=user_id,
-            memory_repository=MemoryRepository(session, user_id, subject=subject),
+            memory_repository=MemoryRepository(
+                session,
+                user_id,
+                subject=subject,
+                life_story_companion=life_story_companion,
+            ),
             chunk_repository=chunk_repository,
             indexer=indexer,
             cache=cast(CacheProtocol, state.cache),
@@ -725,8 +744,14 @@ async def build_agent_memory_pool_service(
     session: AsyncSession,
     *,
     user_id: int,
+    life_story_companion: str | None = None,
 ) -> AgentMemoryPoolService:
-    """Compose the agent's own memory pool (its memories and its story memories)."""
+    """Compose the agent's own memory pool (its memories and its story memories).
+
+    ``life_story_companion`` is the librarian who speaks: her life stories for
+    this account join the pool. ``None`` (the plain assistant, or no
+    conversation) leaves every life story out.
+    """
     runtime = cast(AiRuntime, state.ai_runtime)
     return AgentMemoryPoolService(
         user_id=user_id,
@@ -735,8 +760,11 @@ async def build_agent_memory_pool_service(
             session,
             user_id=user_id,
             subject=MEMORY_SUBJECT_AGENT,
+            life_story_companion=life_story_companion,
         ),
-        search=AgentMemorySearchRepository(session, user_id),
+        search=AgentMemorySearchRepository(
+            session, user_id, life_story_companion=life_story_companion
+        ),
         embedder=runtime.embedder,
         quota=AccountQuotaService(cast(Database, state.db), user_id),
     )
@@ -767,6 +795,24 @@ def build_story_memory_service(state: State, session: AsyncSession) -> StoryMemo
     )
 
 
+def build_life_story_memory_service(
+    state: State,
+    session: AsyncSession,
+    *,
+    user_id: int,
+) -> LifeStoryMemoryService:
+    """Compose the companion pipeline's writer of one owner's life story memories.
+
+    ``session`` must be the owner's own ``user_session``.
+    """
+    chunk_repository, indexer = _build_indexer(state, session, user_id=user_id)
+    return LifeStoryMemoryService(
+        repository=LifeStoryMemoryRepository(session, user_id),
+        chunk_repository=chunk_repository,
+        indexer=indexer,
+    )
+
+
 # Process-wide budget of extra connections that concurrent search lanes may
 # hold at once: two searches of four lanes each (one per archive pool plus
 # history). It stays below the engine's default pool overflow (10), and a
@@ -789,12 +835,16 @@ def build_search_service(
     *,
     user_id: int,
     role: str | None = None,
+    include_shared: bool = False,
 ) -> SearchService:
     """Compose an owner-scoped hybrid search service.
 
     With ``role``, independent retrieval stages run concurrently on extra
     short-lived ``user_session`` scopes for the same owner and role. Without
-    it, every stage runs serially on ``session``.
+    it, every stage runs serially on ``session``. ``include_shared`` adds the
+    files other accounts shared with this one to the file pool (the Search
+    page, its tool facade, and the agent's ``search_knowledge``); every other
+    caller searches only the caller's own archive.
     """
     settings = cast(Settings, state.settings)
     runtime = cast(AiRuntime, state.ai_runtime)
@@ -818,8 +868,19 @@ def build_search_service(
         cache=cast(CacheProtocol, state.cache),
         cache_ttl_seconds=settings.cache_ttl_seconds,
         candidate_limit=settings.search_candidate_limit,
+        vector_search=VectorSearchConfigRepository(session),
         quota=AccountQuotaService(cast(Database, state.db), user_id),
         lanes=lanes,
+        shared=(
+            SharedFileSearch(
+                recipient_user_id=user_id,
+                shared_repository=SharedItemRepository(session, user_id),
+                directory=AuthAccountDirectory(session),
+                cache=cast(CacheProtocol, state.cache),
+            )
+            if include_shared
+            else None
+        ),
     )
 
 
@@ -1236,6 +1297,7 @@ def get_search_service(
         session,
         user_id=user.user_id,
         role=user.role,
+        include_shared=True,
     )
 
 
@@ -1298,7 +1360,9 @@ def get_provider_config_service(
         runtime=runtime,
         cipher=get_secret_cipher(request),
         defaults=runtime.defaults,
-        chunk_repository_factory=ChunkRepository,
+        reindexer=build_embedding_reindexer(
+            cast(Database, request.app.state.db), get_cache(request)
+        ),
         cache=get_cache(request),
         tester=cast(ProviderTesterProtocol, tester),
         probe=get_provider_probe(request),
@@ -1335,6 +1399,56 @@ def build_embedding_backfill(state: State, database: Database) -> EmbeddingBackf
         quota_factory=lambda user_id: AccountQuotaService(database, user_id),
         cache=cast(CacheProtocol, state.cache),
         fingerprint=fingerprint,
+    )
+
+
+def build_embedding_reindexer(
+    database: Database,
+    cache: CacheProtocol | None,
+) -> EmbeddingReindexer:
+    """The one re-embed batch path (root's reindex and the automatic re-embed)."""
+    return EmbeddingReindexer(
+        database=database,
+        chunk_repository_factory=lambda session, user_id: ChunkRepository(session, user_id),
+        maintenance_factory=ChunkMaintenanceRepository,
+        cache=cache,
+    )
+
+
+async def load_vector_search_settings(database: Database) -> VectorSearchSettings:
+    """Read the global vector search settings in a short system session."""
+    async with database.system_session() as session:
+        return await VectorSearchConfigRepository(session).get_settings()
+
+
+def build_vector_maintenance_worker(state: State, database: Database) -> VectorMaintenanceWorker:
+    """Compose the worker-only re-embed and HNSW index loop."""
+    runtime = cast(AiRuntime, state.ai_runtime)
+    cache = cast(CacheProtocol, state.cache)
+    return VectorMaintenanceWorker(
+        database=database,
+        embedder_refresh=build_provider_refresh(runtime, database.session_factory),
+        settings_loader=lambda: load_vector_search_settings(database),
+        reindexer=build_embedding_reindexer(database, cache),
+        index_repository=VectorIndexRepository(database.engine),
+        cache=cache,
+    )
+
+
+def get_vector_search_settings_service(
+    request: Request,
+    session: AsyncSession = Depends(get_db_session),
+) -> VectorSearchSettingsService:
+    """Root's vector search settings (RLS: read-all, root-write) and status."""
+    database = cast(Database, request.app.state.db)
+    return VectorSearchSettingsService(
+        repository=VectorSearchConfigRepository(session),
+        embedder=get_ai_runtime(request).embedder,
+        maintenance_scope=database.maintenance_session,
+        maintenance_factory=ChunkMaintenanceRepository,
+        index_repository=VectorIndexRepository(database.engine),
+        cache=get_cache(request),
+        candidate_limit=get_app_settings(request).search_candidate_limit,
     )
 
 
@@ -1591,6 +1705,30 @@ def get_file_share_service(
         folder_repository=FolderRepository(session, user.user_id),
         directory=AuthAccountDirectory(session),
     )
+
+
+def build_shared_file_reader(
+    session: AsyncSession,
+    *,
+    user_id: int,
+    file_service: FileService,
+) -> SharedWithMeService:
+    """The recipient side without copies: the agent's read of shared search hits."""
+    return SharedWithMeService(
+        user_id=user_id,
+        shared_repository=SharedItemRepository(session, user_id),
+        directory=AuthAccountDirectory(session),
+        file_service=file_service,
+    )
+
+
+async def get_shared_file_reader(
+    session: AsyncSession = Depends(get_db_session),
+    user: UserSchema = Depends(require_authenticated),
+    file_service: FileService = Depends(get_file_service),
+) -> SharedWithMeService:
+    """The recipient's read of a shared file's text (the ``/tools/read_file`` fallback)."""
+    return build_shared_file_reader(session, user_id=user.user_id, file_service=file_service)
 
 
 async def get_shared_with_me_service(

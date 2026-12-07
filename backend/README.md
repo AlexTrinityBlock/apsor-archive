@@ -1294,10 +1294,11 @@ supersession chain, timeline, chunks and embeddings, hybrid search, and
 - `search_knowledge`, `read_timeline`, `read_memory`, and `history_message` take
   `scope` in **every** conversation from `archive-tools-v29` (the plain
   assistant has its own memory too). `scope="self"` reads the agent pool
-  (`<agent_memory id title kind="story|own" status time>`), and while a
-  librarian speaks also the life stories written for this person and her own
-  past replies. `read_memory` scope self opens a pool memory by its number with
-  neighbours and its supersession chain (a life story by its `g-<id>`);
+  (`<agent_memory id title kind status time>`, `kind` being `memory`, `story`,
+  or `life_story`), and while a librarian speaks also the published life
+  stories written for this person (pool memories) and her own past replies.
+  `read_memory` scope self opens a pool memory by its number with neighbours
+  and its supersession chain (a retired `g-<id>` answers `legacy_ref_unmapped`);
   `history_message` scope self opens her own past replies. Self results carry
   no citation labels and are never archive evidence.
 - **Involuntary recall.** While a librarian speaks, the context contributor may
@@ -1375,10 +1376,11 @@ this.
      the chat allowance.
   3. *Save*: cancel check; the output is judged (title line, citation markup
      stripped, length clipped to `max_chars`, banned forms of address such as
-     Keeper or 館主 rejected) and stored in `companion_generated_story` as
-     life story `g-<id>` (`draft` when `require_review`, else `published`), with
+     Keeper or 館主 rejected) and stored as a `memory` row of the owner
+     (`subject = 'life_story'`) with its metadata in `companion_generated_story`
+     (`memory_id`; `draft` when `require_review`, else `published`), with
      tier, locale, model, token counts, and `source_refs` holding ids and counts
-     only. The bond's `last_life_story_conversations` is stamped.
+     only; a published story's windows are cut at once. The bond's `last_life_story_conversations` is stamped.
 - **Outcomes.** `skipped` with `disabled`, `companion_not_found`,
   `no_material`, `model_not_assigned`, or `quota`; `failed` with
   `provider_rejected`, `template_invalid`, `internal_error`, or a judging code
@@ -1386,9 +1388,10 @@ this.
   provider errors and judging failures requeue with exponential backoff
   (60 s doubling, capped at one hour). Logs carry ids and codes, never prompt,
   memory, or story text.
-- **Surfacing.** Published stories are part of the librarian's `scope="self"`
-  look-ups (`life_story` elements, any locale) and are opened by their
-  `g-<id>`; they are not part of the agent memory pool.
+- **Surfacing.** Published stories are memories of the agent pool while the
+  librarian who wrote them speaks (`kind="life_story"`, any locale, read-only)
+  and are opened with `read_memory` by their memory id. Root's edits and
+  deletions queue a `sync` job that re-cuts the windows in the owner's session.
 - **Configuration.** All knobs live in `LifeStoryConfig` on the runtime config
   (enabled, every_conversations, weight, max_per_30d, memory_limit,
   memory_chars, canon_chars, max_output_tokens, max_chars, require_review,

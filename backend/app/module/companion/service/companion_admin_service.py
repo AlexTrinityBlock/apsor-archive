@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 from typing import Any
+from uuid import uuid4
 
 from app.module.companion.domain.companion_policy_domain import (
     AccountCompanionPolicy,
@@ -20,6 +21,7 @@ from app.module.companion.domain.companion_policy_domain import (
     resolve_active_companion,
     resolve_persona,
 )
+from app.module.companion.domain.life_story_domain import TRIGGER_SYNC, sync_trigger_key
 from app.module.companion.domain.story_domain import (
     TEMPLATE_CUSTOM_PERSONA_DEFAULT,
     TEMPLATE_KEYS,
@@ -1329,7 +1331,7 @@ class CompanionAdminService:
     # --- generated stories and jobs ----------------------------------------------------------
 
     async def _story_summary(
-        self, user_id: int, story: CompanionGeneratedStoryModel
+        self, user_id: int, story: CompanionGeneratedStoryModel, chars: int
     ) -> CompanionGeneratedStorySummarySchema:
         return CompanionGeneratedStorySummarySchema(
             id=story.id,
@@ -1338,7 +1340,7 @@ class CompanionAdminService:
             title=story.title,
             status=story.status,  # type: ignore[arg-type]
             weight=normalize_weight(story.weight),
-            chars=len(story.text),
+            chars=chars,
             model=story.model,
             source_counts=_source_counts(story.source_refs),
             admin_edited_at=story.admin_edited_at,
@@ -1347,9 +1349,14 @@ class CompanionAdminService:
 
     async def list_stories(self, user_id: int) -> list[CompanionGeneratedStorySummarySchema]:
         await self._account(user_id)
+        stories = await self.store.list_generated(user_id)
+        # Lengths only: a list never carries story text.
+        lengths = await self.store.life_story_lengths(
+            user_id, [story.memory_id for story in stories]
+        )
         return [
-            await self._story_summary(user_id, story)
-            for story in await self.store.list_generated(user_id)
+            await self._story_summary(user_id, story, lengths.get(story.memory_id, 0))
+            for story in stories
         ]
 
     async def _require_story(self, user_id: int, story_id: int) -> CompanionGeneratedStoryModel:
@@ -1361,10 +1368,13 @@ class CompanionAdminService:
     async def _story_full(
         self, user_id: int, story: CompanionGeneratedStoryModel
     ) -> CompanionGeneratedStorySchema:
-        summary = await self._story_summary(user_id, story)
+        # The text is the life story memory, read under the companion scope
+        # (memory_life_story_admin_read); callers log the read or the edit.
+        text = await self.store.life_story_text(user_id, story.memory_id) or ""
+        summary = await self._story_summary(user_id, story, len(text))
         return CompanionGeneratedStorySchema(
             **summary.model_dump(),
-            text=story.text,
+            text=text,
             themes=list(story.themes),
             prompt_tokens=story.prompt_tokens,
             completion_tokens=story.completion_tokens,
@@ -1382,24 +1392,55 @@ class CompanionAdminService:
         self, user_id: int, story_id: int, payload: CompanionGeneratedStoryUpdateSchema
     ) -> CompanionGeneratedStorySchema:
         story = await self._require_story(user_id, story_id)
-        if payload.title is not None:
-            story.title = payload.title.strip()
-        if payload.text is not None:
-            story.text = payload.text.strip()
+        now = self.clock()
+        title = payload.title.strip() if payload.title is not None else None
+        text = payload.text.strip() if payload.text is not None else None
+        status_changed = payload.status is not None and payload.status != story.status
+        if title is not None:
+            story.title = title
         if payload.weight is not None:
             story.weight = payload.weight
         if payload.status is not None:
             story.status = payload.status
-        story.admin_edited_at = self.clock()
+        story.admin_edited_at = now
         await self.store.flush()
+        if title is not None or text is not None:
+            # memory_life_story_admin_update: the text and title of this
+            # life story only; its windows are re-cut by a sync job.
+            await self.store.update_life_story(
+                user_id, story.memory_id, now=now, title=title, content=text
+            )
+        if text is not None or status_changed:
+            await self._queue_sync(user_id, story.companion_ref, story.locale)
         await self._log(user_id, "edit", story_id=story.id, companion_ref=story.companion_ref)
         return await self._story_full(user_id, story)
 
     async def delete_story(self, user_id: int, story_id: int) -> None:
         story = await self._require_story(user_id, story_id)
-        companion_ref = story.companion_ref
+        companion_ref, locale, memory_id = story.companion_ref, story.locale, story.memory_id
         await self.store.delete(story)
+        # The admin scope soft-deletes the memory row (deleted_at): it marks the text
+        # deleted, and a sync job in the owner's session removes it and its
+        # windows.
+        await self.store.update_life_story(user_id, memory_id, now=self.clock(), deleted=True)
+        await self._queue_sync(user_id, companion_ref, locale)
         await self._log(user_id, "delete", story_id=story_id, companion_ref=companion_ref)
+
+    async def _queue_sync(self, user_id: int, companion_ref: str, locale: str) -> None:
+        """Queue the worker's re-cut of this account's life story windows."""
+        now = self.clock()
+        await self.store.add(
+            CompanionStoryJobModel(
+                user_id=user_id,
+                companion_ref=companion_ref,
+                locale=locale,
+                trigger=TRIGGER_SYNC,
+                trigger_key=sync_trigger_key(companion_ref, f"{now.isoformat()}:{uuid4().hex}"),
+                status="queued",
+                attempts=0,
+                not_before=now,
+            )
+        )
 
     async def _queue_job(
         self,

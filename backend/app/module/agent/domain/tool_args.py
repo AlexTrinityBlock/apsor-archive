@@ -7,6 +7,7 @@ from typing import Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 from pydantic.json_schema import SkipJsonSchema
+from pydantic_core import PydanticCustomError
 
 from app.module.agent.domain.calculation_domain import MAX_EXPRESSION_CHARS
 from app.shared.companion_action import CompanionAction
@@ -17,6 +18,11 @@ from app.shared.file_grep import (
     parse_grep_terms,
 )
 from app.shared.memory_limits import MEMORY_CONTENT_MAX_CHARS
+from app.shared.text.read_slice import (
+    MEMORY_WALK_MAX,
+    OFFSET_CHUNK_CONFLICT,
+    READ_MAX_CHARS,
+)
 from app.shared.text_edit_limits import TEXT_EDIT_ARG_MAX_CHARS
 
 
@@ -78,21 +84,41 @@ class SearchKnowledgeArgs(_SupersededArgs):
 
 
 class ReadFileArgs(_ToolArgs):
-    """Arguments for a bounded file chunk window."""
+    """Arguments for reading one file's text, or grepping it.
+
+    The read is one contiguous slice of the file's text: from ``offset``,
+    from the first character of ``chunk``, or from the first chunk of
+    ``page``, at most ``show_char_length`` characters. At most one place is
+    given (none means chunk 1); ``grep`` lists matches instead and takes no
+    place and no length. Every conflict is an error with its own code, never
+    a silent preference.
+    """
 
     file_id: int = Field(gt=0, description="File id from search_knowledge or read_path.")
-    chunk: int = Field(
-        default=1,
-        ge=1,
-        description="1-based number of the chunk at the center of the window.",
-    )
-    chunk_range: int = Field(
-        default=1,
-        ge=0,
-        le=25,
+    offset: int | None = Field(
+        default=None,
         description=(
-            "How many neighbouring chunks to read before and after chunk; 0 reads "
-            "only chunk. Use 2 to check the text around a hit before answering."
+            "0-based character index into the file's text to start reading at "
+            "(characters, not bytes); a negative value reads from 0. Every read "
+            "returns offset_start, offset_end, and next_offset, so continue with "
+            "offset=next_offset. Not with chunk, page, or grep."
+        ),
+    )
+    chunk: int | None = Field(
+        default=None,
+        ge=1,
+        description=(
+            "1-based chunk number, as in [file:id#chunk]: start reading at that "
+            "chunk's first character. Omit offset, chunk, and page to read from "
+            "chunk 1. Not with offset, page, or grep."
+        ),
+    )
+    show_char_length: int | None = Field(
+        default=None,
+        ge=1,
+        description=(
+            f"How many characters to return, {READ_MAX_CHARS} by default and at "
+            f"most {READ_MAX_CHARS} (a larger value is clamped). Not with grep."
         ),
     )
     grep: str | None = Field(
@@ -100,11 +126,12 @@ class ReadFileArgs(_ToolArgs):
         min_length=GREP_MIN_CHARS,
         max_length=GREP_MAX_CHARS,
         description=(
-            "Text to find inside this file instead of reading a window: literal, "
+            "Text to find inside this file instead of reading: literal, "
             "case-insensitive terms (no wildcards or regex). Space-separated terms "
             "are OR'd (at most 8); quote a phrase to keep it whole, as in \"plum "
-            'tree". Returns the matching chunk numbers with the terms that hit and '
-            f"a short snippet, at most {GREP_MAX_MATCHES}."
+            'tree". Returns the matching chunks with the terms that hit, a short '
+            "snippet, and where each chunk sits in the text (offset_start), at most "
+            f"{GREP_MAX_MATCHES}. Not with offset, chunk, page, or show_char_length."
         ),
     )
     read_image: bool = Field(
@@ -123,23 +150,52 @@ class ReadFileArgs(_ToolArgs):
         ge=1,
         description=(
             "1-based page of the original document (PDF page, PPTX slide, DOCX "
-            "page) to open instead of chunk: the window starts at that page's "
-            "first chunk and reads chunk_range chunks after it. With "
-            "show_user_file=true the user's viewer opens at that page. Not with grep."
+            "page): start reading at the first chunk of that page. With "
+            "show_user_file=true the user's viewer opens at that page. Not with "
+            "offset, chunk, or grep."
         ),
     )
     show_user_file: bool = Field(
         default=False,
         description=(
-            "Also show the file to the user as a viewer card (opening at chunk), "
-            "so they can open it."
+            "Also show the file to the user as a viewer card (opening where this "
+            "read starts), so they can open it."
         ),
     )
 
     @model_validator(mode="after")
-    def _page_or_grep(self) -> Self:
-        if self.page is not None and self.grep is not None:
-            raise ValueError("Pass page or grep, not both.")
+    def _one_place(self) -> Self:
+        if self.grep is not None:
+            if self.offset is not None or self.chunk is not None or self.page is not None:
+                raise PydanticCustomError(
+                    "grep_place_conflict",
+                    "grep lists matches and takes no offset, chunk, or page. Grep "
+                    "first, then read a match with offset (its offset_start).",
+                )
+            if self.show_char_length is not None:
+                raise PydanticCustomError(
+                    "grep_show_char_length_conflict",
+                    "grep returns match snippets, not a read, so show_char_length "
+                    "does not apply. Drop it, or read a match with offset and "
+                    "show_char_length.",
+                )
+        if self.offset is not None and self.chunk is not None:
+            raise PydanticCustomError(
+                "offset_chunk_conflict",
+                OFFSET_CHUNK_CONFLICT,
+            )
+        if self.page is not None and self.offset is not None:
+            raise PydanticCustomError(
+                "page_offset_conflict",
+                "Pass page or offset, not both. page starts at that page's first "
+                "chunk; the result gives its offset_start, so read on with offset "
+                "alone.",
+            )
+        if self.page is not None and self.chunk is not None:
+            raise PydanticCustomError(
+                "page_chunk_conflict",
+                "Pass page or chunk, not both: each one says where the read starts.",
+            )
         return self
 
     @field_validator("grep")
@@ -151,9 +207,14 @@ class ReadFileArgs(_ToolArgs):
             )
         return value
 
+    @property
+    def read_length(self) -> int:
+        """The requested length, ``READ_MAX_CHARS`` when omitted."""
+        return self.show_char_length if self.show_char_length is not None else READ_MAX_CHARS
+
 
 class ReadTimelineArgs(_SupersededArgs):
-    """Arguments for the sparse timeline."""
+    """Arguments for the timeline: one whole day, or a sampled range."""
 
     year: int = Field(ge=1970, le=2100, description="Year of the last day of the window.")
     month: int = Field(ge=1, le=12, description="Month (1-12) of the last day of the window.")
@@ -197,17 +258,58 @@ class ReadPathArgs(_ToolArgs):
     )
 
 
+# The retired life story id (g-12). Life stories are memories now, read by
+# their memory id; an old ref is answered, never translated at runtime.
+LIFE_STORY_REF = re.compile(r"g-[0-9]+")
+LEGACY_REF_HINT = (
+    "{ref} is a retired life story id. Life stories are memories now, with "
+    "integer ids (kind life_story): find it with search_knowledge or "
+    "read_timeline (scope self) and read it with read_memory."
+)
+
+
+def legacy_ref_error(value: object) -> PydanticCustomError | None:
+    """Return the ``legacy_ref_unmapped`` error for a retired ``g-N`` id, else ``None``."""
+    if isinstance(value, str) and LIFE_STORY_REF.fullmatch(value.strip()):
+        return PydanticCustomError(
+            "legacy_ref_unmapped",
+            "{detail}",
+            {"detail": LEGACY_REF_HINT.format(ref=json.dumps(value.strip()))},
+        )
+    return None
+
+
 class ReadMemoryArgs(_ToolArgs):
-    """Arguments for reading a memory and its chain."""
+    """Arguments for reading a memory, its neighbours, and its chain."""
 
     memory_id: int = Field(gt=0, description="Memory id, as in [memory:id].")
-    memory_range: int = Field(
-        default=2,
-        ge=0,
-        le=10,
+    offset: int = Field(
+        default=0,
         description=(
-            "How many memories to include on each side of this one in time order; "
-            "0 reads only this memory."
+            "0-based character index into this memory's text to start reading at "
+            "(characters, not bytes); a negative value reads from 0. Only this "
+            "memory: neighbours always start at 0. Continue a truncated read with "
+            "offset=next_offset."
+        ),
+    )
+    show_char_length: int = Field(
+        default=READ_MAX_CHARS,
+        ge=1,
+        description=(
+            f"How many characters of each memory to return, {READ_MAX_CHARS} by "
+            f"default and at most {READ_MAX_CHARS} (a larger value is clamped). "
+            "Each memory says its own total_chars and whether it was truncated."
+        ),
+    )
+    memory_walk: int = Field(
+        default=0,
+        ge=-MEMORY_WALK_MAX,
+        le=MEMORY_WALK_MAX,
+        description=(
+            "Neighbouring memories in time order: a negative number reads that "
+            "many earlier memories, a positive number that many newer ones, 0 "
+            f"(the default) none; -{MEMORY_WALK_MAX} to {MEMORY_WALK_MAX}. Both "
+            "sides take two calls."
         ),
     )
     trace_history: bool = Field(
@@ -221,6 +323,44 @@ class ReadMemoryArgs(_ToolArgs):
         default=False,
         description="Also show this memory to the user as a viewer card.",
     )
+
+    @field_validator("memory_id", mode="before")
+    @classmethod
+    def _memory_id_is_an_integer(cls, value: object) -> object:
+        # Refused before coercion: "12" or true would otherwise read memory 12
+        # or memory 1.
+        legacy = legacy_ref_error(value)
+        if legacy is not None:
+            raise legacy
+        if type(value) is not int:
+            raise PydanticCustomError(
+                "memory_id_type_error",
+                "{detail}",
+                {"detail": memory_id_type_detail(value)},
+            )
+        return value
+
+    @property
+    def walk_before(self) -> int:
+        """How many earlier neighbours ``memory_walk`` asks for."""
+        return max(0, -self.memory_walk)
+
+    @property
+    def walk_after(self) -> int:
+        """How many newer neighbours ``memory_walk`` asks for."""
+        return max(0, self.memory_walk)
+
+
+def memory_id_type_detail(value: object) -> str:
+    """Why ``value`` is not a memory id, and what to pass instead."""
+    shown = json.dumps(value, ensure_ascii=False, default=str)[:80]
+    if isinstance(value, str):
+        text = value.strip()
+        if text.isdigit():
+            return f"must be a JSON integer, not the string {shown}: pass memory_id={int(text)}."
+    if isinstance(value, bool):
+        return f"must be an integer memory id, not the boolean {shown}."
+    return f"must be an integer memory id, not {shown}."
 
 
 class ReadSummaryArgs(_ToolArgs):
@@ -261,6 +401,27 @@ class HistoryMessageArgs(_ToolArgs):
             f"first, at most {GREP_MAX_MATCHES}."
         ),
     )
+
+    @model_validator(mode="before")
+    @classmethod
+    def _message_id_is_an_integer(cls, data: object) -> object:
+        # Refused before coercion in every scope, as read_memory's memory_id
+        # is: "12" or true would otherwise read entry 12 or entry 1.
+        if not isinstance(data, dict):
+            return data
+        value = data.get("message_id")
+        if value is None:
+            return data
+        legacy = legacy_ref_error(value)
+        if legacy is not None:
+            raise legacy
+        if type(value) is not int:
+            shown = json.dumps(value, ensure_ascii=False, default=str)[:80]
+            raise ValueError(
+                "message_id must be a JSON integer (an entry id, or with scope self "
+                f"the number of one of your own past replies), not {shown}."
+            )
+        return data
 
     @field_validator("grep")
     @classmethod
@@ -479,20 +640,11 @@ SCOPE_DESCRIPTION = (
 # lamp is Year 0; the present is Year 212; older years are negative).
 ARCHIVE_YEAR_MIN = -5000
 ARCHIVE_YEAR_MAX = 5000
-SELF_MEMORY_ID_PATTERN = r"^[a-z0-9][a-z0-9-]{0,63}$"
 SELF_TIMELINE_MAX_PAGE = 100
 
 
 def _scope_field() -> Any:
     return Field(default="archive", description=SCOPE_DESCRIPTION)
-
-
-def _self_memory_id(value: int | str) -> str:
-    """Return a self-scope id (a memory id or a past reply's number) as text."""
-    text = str(value).strip()
-    if not re.fullmatch(SELF_MEMORY_ID_PATTERN, text):
-        raise ValueError("With scope self, the id is one shown in a self result.")
-    return text
 
 
 class SearchKnowledgeScopedArgs(SearchKnowledgeArgs):
@@ -509,7 +661,7 @@ class SearchKnowledgeScopedArgs(SearchKnowledgeArgs):
 
 
 class ReadTimelineScopedArgs(ReadTimelineArgs):
-    """Arguments for the sparse timeline of the archive, or of your own memories."""
+    """Arguments for the timeline of the archive, or of your own memories."""
 
     scope: MemoryScope = _scope_field()
     include_superseded: bool = Field(
@@ -521,9 +673,10 @@ class ReadTimelineScopedArgs(ReadTimelineArgs):
         ge=1,
         le=SELF_TIMELINE_MAX_PAGE,
         description=(
-            "Only with scope self: which page of your memories to read in timeline "
-            "order; 1 (the default) is the first. A result that continues names "
-            "its next page."
+            "Which page to read; 1 (the default) is the first. A result that "
+            "continues names its next_page. With scope archive only together "
+            "with day_range 1 (a whole day); with scope self, the page of your "
+            "memories in timeline order."
         ),
     )
     # The archive-tools-v24 self timeline paged by Archive year. It is no longer
@@ -536,77 +689,43 @@ class ReadTimelineScopedArgs(ReadTimelineArgs):
 
     @model_validator(mode="after")
     def _self_only_fields(self) -> "ReadTimelineScopedArgs":
-        if self.scope != "self" and (self.archive_year_start is not None or self.page is not None):
-            raise ValueError("page and archive_year_start are only valid with scope self.")
+        if self.scope != "self" and self.archive_year_start is not None:
+            raise ValueError("archive_year_start is only valid with scope self.")
+        if self.scope != "self" and self.page is not None and self.day_range != 1:
+            raise ValueError(
+                "page with scope archive reads a whole day: pass day_range=1. A longer "
+                "range is a sampled overview with no pages."
+            )
         return self
 
 
 class ReadMemoryScopedArgs(ReadMemoryArgs):
     """Arguments for reading one archive memory, or one of your own memories."""
 
-    memory_id: int | str = Field(  # type: ignore[assignment]
+    memory_id: int = Field(
+        gt=0,
         description=(
             "With scope archive: the memory number, as in [memory:id]. With scope "
-            "self: the number of one of your own memories as a self result shows "
-            "it (or the id of a life story, such as g-12)."
+            "self: the number of one of your own memories (or a story memory) as a "
+            "self result shows it."
         ),
     )
     scope: MemoryScope = _scope_field()
-
-    @model_validator(mode="after")
-    def _memory_id_matches_scope(self) -> "ReadMemoryScopedArgs":
-        value = self.memory_id
-        if self.scope == "archive":
-            if isinstance(value, str):
-                if not value.strip().isdigit():
-                    raise ValueError(
-                        "With scope archive, memory_id is a memory number; use scope "
-                        "self for one of your own memories."
-                    )
-                value = int(value.strip())
-            if value <= 0:
-                raise ValueError("memory_id must be greater than 0.")
-            self.memory_id = value
-            return self
-        self.memory_id = _self_memory_id(value)
-        return self
 
 
 class HistoryMessageScopedArgs(HistoryMessageArgs):
     """Arguments for reading one past message, or anything of your own."""
 
-    message_id: int | str | None = Field(  # type: ignore[assignment]
+    message_id: int | None = Field(
         default=None,
+        gt=0,
         description=(
             "With scope archive: the entry id from a history hit or a grep match, "
             "as in [history:id]. With scope self: the number of one of your own "
-            "past replies (or the id of a life story, such as g-12). Omit it when "
-            "passing grep."
+            "past replies. Omit it when passing grep."
         ),
     )
     scope: MemoryScope = _scope_field()
-
-    @model_validator(mode="after")
-    def _message_id_matches_scope(self) -> "HistoryMessageScopedArgs":
-        value = self.message_id
-        if value is None:
-            return self
-        if self.scope == "archive" or isinstance(value, int):
-            if isinstance(value, str):
-                if not value.strip().isdigit():
-                    raise ValueError(
-                        "With scope archive, message_id is an entry number; use scope "
-                        "self for one of your own memories."
-                    )
-                value = int(value.strip())
-            if value <= 0:
-                raise ValueError("message_id must be greater than 0.")
-            self.message_id = value
-            return self
-        text = _self_memory_id(value)
-        # A number is one of her past replies; anything else is a memory id.
-        self.message_id = int(text) if text.isdigit() and int(text) > 0 else text
-        return self
 
 
 class CompanionActionArgs(_ToolArgs):

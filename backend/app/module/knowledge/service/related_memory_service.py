@@ -17,6 +17,7 @@ supersession chain are excluded because Lineage and Chain already show them.
 
 import math
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from datetime import datetime
 from typing import cast
 
@@ -63,18 +64,39 @@ RELATED_CACHE_NAMESPACE = "related_v3"
 REASON_ORDER: tuple[RelatedReason, ...] = ("similar", "keyword", "summary", "nearby")
 
 
-def _mean_vector(vectors: Sequence[Sequence[float]]) -> list[float] | None:
-    """Average same-length vectors and normalize the result."""
-    usable = [list(vector) for vector in vectors if vector]
-    if not usable:
+@dataclass(frozen=True)
+class _SourceVector:
+    """The normalized mean of a source's vectors and the model that wrote them."""
+
+    vector: list[float]
+    model: str
+
+
+def _mean_vector(chunks: Sequence[ChunkModel]) -> _SourceVector | None:
+    """Average the vectors of one embedding space and normalize the result.
+
+    The space is the first embedded chunk's model and dimension; vectors of
+    another model (a re-embed in progress) are left out, never mixed.
+    """
+    usable: list[list[float]] = []
+    model: str | None = None
+    for chunk in chunks:
+        embedding = chunk.embedding_as_list()
+        if not embedding or chunk.embedding_model is None:
+            continue
+        if model is None:
+            model = chunk.embedding_model
+        if chunk.embedding_model != model or (usable and len(embedding) != len(usable[0])):
+            continue
+        usable.append(list(embedding))
+    if model is None or not usable:
         return None
     size = len(usable[0])
-    usable = [vector for vector in usable if len(vector) == size]
     total = [sum(vector[index] for vector in usable) for index in range(size)]
     norm = math.sqrt(sum(value * value for value in total))
     if norm == 0:
         return None
-    return [value / norm for value in total]
+    return _SourceVector(vector=[value / norm for value in total], model=model)
 
 
 def _top_terms(frequencies: Sequence[Mapping[str, int]], limit: int) -> list[str]:
@@ -169,7 +191,7 @@ class RelatedMemoryService:
     async def _lane_rankings(
         self,
         chunks: Sequence[ChunkModel],
-        vector: list[float] | None,
+        vector: _SourceVector | None,
         *,
         include_history: bool,
     ) -> tuple[dict[int, int], dict[int, int]]:
@@ -185,7 +207,8 @@ class RelatedMemoryService:
         if vector is None:
             return vector_rank, keyword_rank
         hits = await self.chunk_repository.vector_candidates(
-            vector,
+            vector.vector,
+            model=vector.model,
             limit=KEYWORD_CANDIDATES,
             include_history=include_history,
             source_kinds=(SOURCE_MEMORY,),
@@ -224,7 +247,7 @@ class RelatedMemoryService:
         source_kind: str,
         source_id: int,
         chunks: Sequence[ChunkModel],
-        vector: list[float] | None,
+        vector: _SourceVector | None,
         anchor_time: datetime | None,
         excluded: set[int],
         summary_members: dict[int, list[int]],
@@ -302,9 +325,7 @@ class RelatedMemoryService:
             for chunk in await self.chunk_repository.get_source_chunks(SOURCE_MEMORY, memory_id)
             if chunk.is_current
         ]
-        vector = _mean_vector(
-            [embedding for chunk in chunks if (embedding := chunk.embedding_as_list())]
-        )
+        vector = _mean_vector(chunks)
         summary_members: dict[int, list[int]] = {}
         for summary in await self.summary_repository.list_containing_memory(memory_id):
             for member_id in summary.source_memory_ids:
@@ -349,13 +370,7 @@ class RelatedMemoryService:
             ),
             key=lambda chunk: chunk.chunk_index,
         )
-        vector = _mean_vector(
-            [
-                embedding
-                for chunk in chunks[:FILE_VECTOR_CHUNKS]
-                if (embedding := chunk.embedding_as_list())
-            ]
-        )
+        vector = _mean_vector(chunks[:FILE_VECTOR_CHUNKS])
         result = await self._rank(
             source_kind=SOURCE_FILE,
             source_id=file_id,

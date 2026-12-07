@@ -2,9 +2,13 @@
 
 The session must already carry ``app.user_role = 'root'`` and
 ``app.admin_scope = 'companion'`` (see ``apply_admin_scope``). Row-level
-security then exposes companion tables across accounts — and nothing else: the
-archive (``memory``, ``file``, ``chunk``) stays owner-only. Every per-account
-statement still filters by ``user_id`` explicitly.
+security then exposes companion tables across accounts — and, through the
+owner-approved ``memory_life_story_admin_read`` / ``_update`` policies, the
+text of life stories (``memory`` rows with ``subject = 'life_story'``; read and
+update only). Every other archive row (``user``, ``agent`` and ``story``
+memories, ``file``, ``chunk``) stays owner-only. Every per-account statement
+still filters by ``user_id`` explicitly, and the life story statements also by
+``subject``.
 
 ``app_user`` sits outside RLS and belongs to the auth slice, so it is read with
 plain SQL rather than by importing that slice's model.
@@ -12,9 +16,10 @@ plain SQL rather than by importing that slice's model.
 
 from datetime import datetime
 
-from sqlalchemy import Select, func, select, text
+from sqlalchemy import Select, column, func, select, table, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.module.companion.domain.life_story_domain import TRIGGER_SYNC
 from app.module.companion.model.companion_admin_model import (
     CompanionAccountPolicyModel,
     CompanionAdminAccessLogModel,
@@ -52,6 +57,21 @@ _SEED_TRACKED = (
     CompanionWorldDocModel,
     CompanionPromptTemplateModel,
 )
+
+
+# A life story's text is a knowledge-slice ``memory`` row; only these columns
+# are read or written here, and only on ``subject = 'life_story'`` rows.
+_MEMORY = table(
+    "memory",
+    column("id"),
+    column("user_id"),
+    column("subject"),
+    column("title"),
+    column("content"),
+    column("updated_at"),
+    column("deleted_at"),
+)
+_LIFE_STORY = "life_story"
 
 
 class CompanionAdminRepository:
@@ -278,9 +298,13 @@ class CompanionAdminRepository:
         return story if story is not None and story.user_id == user_id else None
 
     async def list_jobs(self, user_id: int, limit: int = 50) -> list[CompanionStoryJobModel]:
+        # Sync jobs re-cut windows; they are not story jobs root manages.
         return await self._all(
             select(CompanionStoryJobModel)
-            .where(CompanionStoryJobModel.user_id == user_id)
+            .where(
+                CompanionStoryJobModel.user_id == user_id,
+                CompanionStoryJobModel.trigger != TRIGGER_SYNC,
+            )
             .order_by(CompanionStoryJobModel.id.desc())
             .limit(limit)
         )
@@ -289,6 +313,61 @@ class CompanionAdminRepository:
         job = await self.session.get(CompanionStoryJobModel, job_id)
         return job if job is not None and job.user_id == user_id else None
 
+    # --- life story text (memory rows, subject 'life_story') ---------------
+
+    async def life_story_lengths(self, user_id: int, memory_ids: list[int]) -> dict[int, int]:
+        """Return each life story's length in characters (never its text)."""
+        if not memory_ids:
+            return {}
+        rows = await self.session.execute(
+            select(_MEMORY.c.id, func.char_length(_MEMORY.c.content)).where(
+                _MEMORY.c.user_id == user_id,
+                _MEMORY.c.subject == _LIFE_STORY,
+                _MEMORY.c.id.in_(memory_ids),
+            )
+        )
+        return {int(memory_id): int(length) for memory_id, length in rows.all()}
+
+    async def life_story_text(self, user_id: int, memory_id: int) -> str | None:
+        """Return one life story's full text (the caller logs the read)."""
+        return (
+            await self.session.execute(
+                select(_MEMORY.c.content).where(
+                    _MEMORY.c.id == memory_id,
+                    _MEMORY.c.user_id == user_id,
+                    _MEMORY.c.subject == _LIFE_STORY,
+                )
+            )
+        ).scalar_one_or_none()
+
+    async def update_life_story(
+        self,
+        user_id: int,
+        memory_id: int,
+        *,
+        now: datetime,
+        title: str | None = None,
+        content: str | None = None,
+        deleted: bool = False,
+    ) -> None:
+        """Change one life story's title, text, or deletion mark (the caller logs it)."""
+        values: dict[str, object] = {"updated_at": now}
+        if title is not None:
+            values["title"] = title
+        if content is not None:
+            values["content"] = content
+        if deleted:
+            values["deleted_at"] = now
+        await self.session.execute(
+            update(_MEMORY)
+            .where(
+                _MEMORY.c.id == memory_id,
+                _MEMORY.c.user_id == user_id,
+                _MEMORY.c.subject == _LIFE_STORY,
+            )
+            .values(**values)
+        )
+
     async def active_job(self, user_id: int, companion_ref: str) -> CompanionStoryJobModel | None:
         return (
             await self.session.execute(
@@ -296,6 +375,7 @@ class CompanionAdminRepository:
                 .where(
                     CompanionStoryJobModel.user_id == user_id,
                     CompanionStoryJobModel.companion_ref == companion_ref,
+                    CompanionStoryJobModel.trigger != TRIGGER_SYNC,
                     CompanionStoryJobModel.status.in_(("queued", "running", "cancel_requested")),
                 )
                 .limit(1)

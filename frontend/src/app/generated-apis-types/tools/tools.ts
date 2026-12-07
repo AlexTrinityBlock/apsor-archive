@@ -71,7 +71,11 @@ export const getToolReadFileUrl = (params: ToolReadFileParams,) => {
 }
 
 /**
- * Return one chunk window as XML.
+ * Return one contiguous slice of a file's text as XML, as the read_file tool does.
+ *
+ * Like the agent's tool, a file another account shared with the caller
+ * falls back to the shared-with-me reader: the same slice of its text,
+ * marked ``shared="read-only"`` with the owner and the share.
  * @summary Read File Tool
  */
 export const toolReadFile = async (params: ToolReadFileParams, options?: Parameters<typeof apiFetch>[1]): Promise<unknown> => {
@@ -179,7 +183,7 @@ export const getToolReadMemoryUrl = (params: ToolReadMemoryParams,) => {
 }
 
 /**
- * Render a memory, its neighbours, and its chain as XML.
+ * Render a memory, its neighbours, and its chain as XML, as the read_memory tool does.
  * @summary Read Memory Tool
  */
 export const toolReadMemory = async (params: ToolReadMemoryParams, options?: Parameters<typeof apiFetch>[1]): Promise<unknown> => {

@@ -92,6 +92,7 @@ def render_contributions(contributions: Sequence[ContextContribution]) -> str:
             "title": item.title,
             "weight": item.weight,
             "story": "true" if item.story else None,
+            "life_story": "true" if item.life_story else None,
             "moment": item.moment,
         }
         values = {key: value for key, value in values.items() if value is not None}

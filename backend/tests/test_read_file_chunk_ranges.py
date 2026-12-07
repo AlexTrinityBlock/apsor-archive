@@ -28,7 +28,7 @@ from sqlalchemy import Engine, text
 from app.infrastructure.database.session import maintenance_session, user_session
 from app.module.agent.domain.tool_catalog import tool_definitions
 from app.module.agent.domain.xml_domain import cdata_text
-from app.module.agent.service.tool_registry import AgentToolRegistry, chunk_position
+from app.module.agent.service.tool_registry import AgentToolRegistry
 from app.module.knowledge.dependencies import (
     build_chunk_range_backfill,
     build_file_service,
@@ -44,6 +44,7 @@ from app.module.knowledge.domain.chunking_domain import (
     chunk_text,
     locate_chunks,
 )
+from app.module.knowledge.domain.file_text_domain import ChunkSpan, FileText
 from app.module.knowledge.exception.domain_error import (
     FileRecordNotFoundError,
     TextEditNoMatchError,
@@ -51,13 +52,13 @@ from app.module.knowledge.exception.domain_error import (
 from app.module.knowledge.repository.ingest_job_repository import IngestJobRepository
 from app.module.knowledge.schema.file_schema import (
     ChunkGrepHitSchema,
-    ChunkSchema,
-    FileChunksSchema,
     FileGrepSchema,
     FilePageLocationSchema,
     FileSchema,
+    FileTextReadSchema,
 )
 from app.module.knowledge.service.chunk_range_backfill import ChunkRangeBackfill
+from app.module.knowledge.service.file_service import file_text_read
 from app.shared.text.windows import WINDOW_CHARS, WINDOW_SHAPE, WINDOW_STRIDE_CHARS
 from tests.conftest import UserClient
 from tests.helpers import create_text
@@ -157,27 +158,95 @@ def test_grep_on_drafts_is_literal_and_case_insensitive() -> None:
     assert grep_drafts(drafts, ["pl.m"]) == []
 
 
-def test_chunk_position_shape() -> None:
-    assert chunk_position(3, 12, 4_000, 6_000, 23_456) == (
-        "chunk 3/12 · chars 4,001–6,000 of 23,456"
-    )
-    assert chunk_position(1, 1, 0, 17, None) == "chunk 1/1 · chars 1–17"
-    assert chunk_position(2, 5, None, None, 900) == "chunk 2/5"
-
-
-def test_read_file_description_mentions_ranges_and_latest_text() -> None:
+def test_read_file_description_mentions_offsets_and_latest_text() -> None:
     description = next(
         item["function"]["description"]
         for item in tool_definitions()
         if item["function"]["name"] == "read_file"
     )
-    assert "chunk 3/12 · chars 4,001–6,000 of 23,456" in description
+    assert "offset_start" in description and "next_offset" in description
     assert 'verbatim="true"' in description and "CDATA" in description
     assert "text_edit" in description and "its own version" in description
     assert 'indexed="false"' in description
+    assert "chunk_range" not in description
 
 
-# --- the rendered tool result (window, page, grep) --------------------------------------
+# --- the rendered tool result (chunk, page, offset, grep) -------------------------------
+
+# Twelve chunks of 2,000 characters, each starting 1,950 after the previous one
+# (a 50-character overlap), on pages 1-12; the text is 23,456 characters long.
+_TOTAL = 23_456
+_TEXT = "".join(chr(ord("a") + (index // 100) % 26) for index in range(_TOTAL))
+_SPANS = tuple(
+    ChunkSpan(
+        number,
+        (number - 1) * 1_950,
+        _TOTAL if number == 12 else (number - 1) * 1_950 + 2_000,
+        number,
+        number,
+    )
+    for number in range(1, 13)
+)
+
+
+class _Files:
+    """A fake file service over one known text and its chunk spans."""
+
+    def __init__(self, *, indexed: bool = True) -> None:
+        self.indexed = indexed
+
+    async def read_text(
+        self,
+        file_id: int,
+        *,
+        offset: int | None = None,
+        chunk: int | None = None,
+        length: int,
+    ) -> FileTextReadSchema:
+        return file_text_read(
+            file_id=file_id,
+            raw_file_path="/papers/report.pdf",
+            file_name="report.pdf",
+            file_text=FileText(_TEXT, _SPANS, verbatim=False),
+            total_chunks=12,
+            indexed=self.indexed,
+            offset=offset,
+            chunk=chunk,
+            length=length,
+        )
+
+    async def locate_page(self, file_id: int, page: int) -> FilePageLocationSchema:
+        return FilePageLocationSchema(
+            file_id=file_id, page=page, chunk=page, first_page=1, last_page=12
+        )
+
+    async def grep_text(self, file_id: int, *, query: str, limit: int) -> FileGrepSchema:
+        return FileGrepSchema(
+            file_id=file_id,
+            raw_file_path="/papers/report.pdf",
+            file_name="report.pdf",
+            total_chunks=12,
+            query=query,
+            terms=[query],
+            matches=[
+                ChunkGrepHitSchema(
+                    chunk=3,
+                    snippet="the plum tree",
+                    match_count=1,
+                    terms=[query],
+                    char_start=3_900,
+                    char_end=5_900,
+                    snippet_char_start=4_010,
+                    snippet_char_end=4_023,
+                )
+            ],
+            has_more=False,
+            total_chars=_TOTAL,
+            indexed=self.indexed,
+        )
+
+    async def get_file(self, file_id: int) -> FileSchema:
+        return _file_schema()
 
 
 def _file_schema() -> FileSchema:
@@ -207,75 +276,6 @@ def _file_schema() -> FileSchema:
     )
 
 
-class _Files:
-    """Twelve chunks of 2,000 characters each; the file's text is 23,456 long."""
-
-    def __init__(self, *, indexed: bool = True) -> None:
-        self.indexed = indexed
-
-    def _chunk(self, number: int) -> ChunkSchema:
-        return ChunkSchema(
-            chunk=number,
-            content=f"Chunk {number} text.",
-            char_count=2_000,
-            token_count=4,
-            is_current=True,
-            page_start=number,
-            page_end=number,
-            char_start=(number - 1) * 2_000,
-            char_end=number * 2_000,
-        )
-
-    async def read_chunks(
-        self, file_id: int, *, chunk: int, chunk_range: int, from_chunk: bool = False
-    ) -> FileChunksSchema:
-        start = chunk if from_chunk else max(1, chunk - chunk_range)
-        end = min(12, chunk + chunk_range)
-        return FileChunksSchema(
-            file_id=file_id,
-            raw_file_path="/papers/report.pdf",
-            file_name="report.pdf",
-            update_time=datetime(2026, 1, 1, tzinfo=UTC),
-            total_chunks=12,
-            chunk_start=start,
-            chunk_end=end,
-            total_chars=23_456,
-            indexed=self.indexed,
-            chunks=[self._chunk(number) for number in range(start, end + 1)],
-        )
-
-    async def locate_page(self, file_id: int, page: int) -> FilePageLocationSchema:
-        return FilePageLocationSchema(
-            file_id=file_id, page=page, chunk=page, first_page=1, last_page=12
-        )
-
-    async def grep_chunks(self, file_id: int, *, query: str, limit: int) -> FileGrepSchema:
-        return FileGrepSchema(
-            file_id=file_id,
-            raw_file_path="/papers/report.pdf",
-            file_name="report.pdf",
-            total_chunks=12,
-            query=query,
-            terms=[query],
-            matches=[
-                ChunkGrepHitSchema(
-                    chunk=3,
-                    snippet="the plum tree",
-                    match_count=1,
-                    terms=[query],
-                    char_start=4_000,
-                    char_end=6_000,
-                )
-            ],
-            has_more=False,
-            total_chars=23_456,
-            indexed=self.indexed,
-        )
-
-    async def get_file(self, file_id: int) -> FileSchema:
-        return _file_schema()
-
-
 def _run(arguments: dict[str, Any], files: _Files | None = None) -> Any:
     @asynccontextmanager
     async def scope() -> Any:
@@ -286,32 +286,108 @@ def _run(arguments: dict[str, Any], files: _Files | None = None) -> Any:
             "read_file",
             {"file_id": 9, **arguments},
             call_id="call-1",
-            max_chars=8000,
+            max_chars=20_000,
         )
     )
 
 
-def test_window_page_and_grep_results_state_the_ranges() -> None:
-    window = _run({"chunk": 3, "chunk_range": 1})
-    assert window.status == "ok", window.content
-    assert 'total_chars="23456"' in window.content
-    assert 'range="chunk 3/12 · chars 4,001–6,000 of 23,456"' in window.content
-    assert 'range="chunk 2/12 · chars 2,001–4,000 of 23,456"' in window.content
-    assert "indexed=" not in window.content
-    assert window.data["total_chars"] == 23_456
-    assert window.data["chunks"][1]["char_start"] == 4_000
+def _text_of(content: str) -> str:
+    return html.unescape(re.search(r"<text>(.*)</text>", content, re.S).group(1))  # type: ignore[union-attr]
 
-    page = _run({"page": 5, "chunk_range": 0})
+
+def test_a_chunk_read_is_a_contiguous_slice_from_the_chunk_start() -> None:
+    read = _run({"chunk": 3})
+    assert read.status == "ok", read.content
+    assert 'mode="chunk" unit="chars" total_chars="23456"' in read.content
+    assert 'offset_start="3900" offset_end="7900"' in read.content
+    assert 'show_char_length="4000" requested_char_length="4000"' in read.content
+    assert 'truncated="true" next_offset="7900"' in read.content
+    assert _text_of(read.content) == _TEXT[3_900:7_900]
+    # Chunk 2 also holds the first 50 characters; chunk 3 starts the read.
+    assert read.data["chunk_span"] == {
+        "chunk": 3,
+        "offset_start": 3_900,
+        "offset_end": 5_900,
+        "page_start": 3,
+        "page_end": 3,
+    }
+    assert [span["chunk"] for span in read.data["spans"]] == [2, 3, 4, 5]
+    assert read.data["seam_offsets"] == [5_850, 7_800]
+    assert read.data["overlap_prev_chars"] == 50
+    assert read.data["overlap_next_chars"] == 100
+    assert 'spans="2:1950-3950@p2 3:3900-5900@p3 4:5850-7850@p4 5:7800-9800@p5"' in (read.content)
+    assert "indexed=" not in read.content
+
+
+def test_an_offset_read_continues_exactly_where_the_last_one_ended() -> None:
+    first = _run({"offset": 0, "show_char_length": 1_000})
+    second = _run({"offset": first.data["next_offset"], "show_char_length": 1_000})
+    assert first.data["mode"] == "offset"
+    assert _text_of(first.content) + _text_of(second.content) == _TEXT[:2_000]
+    assert second.data["offset_start"] == first.data["offset_end"] == 1_000
+
+
+def test_a_page_read_starts_at_the_pages_first_chunk() -> None:
+    page = _run({"page": 5, "show_char_length": 300})
     assert page.status == "ok", page.content
-    assert 'range="chunk 5/12 · chars 8,001–10,000 of 23,456"' in page.content
+    assert page.data["mode"] == "page"
+    assert page.data["offset_start"] == 4 * 1_950
+    assert page.data["show_char_length"] == 300
+    assert 'page="5"' in page.content and 'read_pages="4-5"' in page.content
 
+
+def test_read_edge_cases_follow_the_spec() -> None:
+    past = _run({"offset": 30_000})
+    assert past.status == "ok"
+    assert past.data["notes"] == ["offset_past_end"]
+    assert past.data["truncated"] is False and past.data["next_offset"] is None
+    assert _text_of(past.content) == ""
+
+    clamped = _run({"offset": -5, "show_char_length": 9_000})
+    assert clamped.data["notes"] == ["offset_clamped"]
+    assert clamped.data["offset_start"] == 0
+    assert clamped.data["show_char_length"] == 4_000
+    assert clamped.data["requested_char_length"] == 9_000
+
+    tail = _run({"offset": _TOTAL - 10})
+    assert tail.data["truncated"] is False and tail.data["next_offset"] is None
+    assert tail.data["overlap_next_chars"] == 0
+
+
+def test_conflicting_places_are_errors_with_their_own_codes() -> None:
+    cases = {
+        "offset_chunk_conflict": {"offset": 0, "chunk": 2},
+        "page_offset_conflict": {"page": 2, "offset": 0},
+        "page_chunk_conflict": {"page": 2, "chunk": 2},
+        "grep_place_conflict": {"grep": "plum", "offset": 0},
+        "grep_show_char_length_conflict": {"grep": "plum", "show_char_length": 100},
+    }
+    for code, arguments in cases.items():
+        result = _run(arguments)
+        assert result.status == "error"
+        assert result.error_code == code, result.content
+    zero = _run({"show_char_length": 0})
+    assert zero.error_code == "invalid_tool_arguments"
+    removed = _run({"chunk": 2, "chunk_range": 1})
+    assert removed.error_code == "invalid_tool_arguments"
+    assert "chunk_range: was removed" in removed.content
+
+
+def test_grep_matches_carry_their_chunk_offsets() -> None:
     grep = _run({"grep": "plum"})
     assert grep.status == "ok", grep.content
-    assert '<match chunk="3" range="chunk 3/12 · chars 4,001–6,000 of 23,456"' in grep.content
-    assert 'total_chars="23456"' in grep.content
-    assert grep.data["matches"][0]["char_end"] == 6_000
+    assert '<match chunk="3" offset_start="3900" offset_end="5900"' in grep.content
+    assert 'mode="grep" unit="chars" total_chars="23456"' in grep.content
+    assert grep.data["matches"][0]["offset_end"] == 5_900
+    # The snippet is placed in the same text and unit; no 1-based chars.
+    assert '<snippet offset_start="4010" offset_end="4023">' in grep.content
+    assert ' chars="' not in grep.content
+    hit = grep.data["matches"][0]
+    assert (hit["snippet_offset_start"], hit["snippet_offset_end"]) == (4_010, 4_023)
 
-    unindexed = _run({"chunk": 1, "chunk_range": 0}, _Files(indexed=False))
+
+def test_an_unindexed_read_says_so() -> None:
+    unindexed = _run({"chunk": 1}, _Files(indexed=False))
     assert 'indexed="false"' in unindexed.content
     assert unindexed.data["indexed"] is False
 
@@ -405,11 +481,9 @@ def test_files_indexed_before_ranges_read_unchanged(
     assert client.portal.call(backfill.drain) == 0  # idempotent
     first, filled = _all_chunks(client, file_id)
     assert _shape(filled) == _shape(before) and first["verbatim"] is True
-    plain = client.get(
-        "/api/v1/tools/read_file", params={"file_id": file_id, "chunk": 2, "chunk_range": 0}
-    )
+    plain = client.get("/api/v1/tools/read_file", params={"file_id": file_id, "chunk": 2})
     assert plain.status_code == 200, plain.text
-    assert f'char_start="{before[1]["char_start"]}"' in plain.text
+    assert f'offset_start="{before[1]["char_start"]}"' in plain.text
 
 
 def test_a_queued_text_job_is_read_now_with_the_indexers_numbering(
@@ -498,23 +572,23 @@ def test_read_file_right_after_text_edit_sees_the_new_text(
     reserved = result.file_id
     assert reserved is not None and reserved != old_id
 
-    window = _agent_read(client, root_account, {"file_id": reserved, "chunk": 1, "chunk_range": 0})
+    window = _agent_read(client, root_account, {"file_id": reserved, "chunk": 1})
     assert window.status == "ok", window.content
     assert 'indexed="false"' in window.content and 'verbatim="true"' in window.content
     total = window.data["total_chunks"]
     assert total > 100 and window.data["total_chars"] == len(svg)
-    assert f'range="chunk 1/{total} · chars 1–' in window.content
+    assert window.data["offset_start"] == 0 and window.data["content"] == svg[:4_000]
     # The SVG is shown as written: unescaped, inside CDATA.
     assert "<![CDATA[<svg><rect x=" in window.content
-    old = _agent_read(client, root_account, {"file_id": old_id, "chunk": 1, "chunk_range": 0})
+    old = _agent_read(client, root_account, {"file_id": old_id, "chunk": 1})
     assert "<rect" not in old.content
 
     tail = _agent_read(client, root_account, {"file_id": reserved, "grep": 'id="quince"'})
     assert tail.status == "ok", tail.content
     assert tail.data["matches"], tail.content
     hit = tail.data["matches"][0]
-    assert hit["chunk"] >= total - 2 and hit["char_end"] is not None
-    assert f"of {len(svg):,}" in tail.content
+    assert hit["chunk"] >= total - 2 and hit["offset_end"] is not None
+    assert f'total_chars="{len(svg)}"' in tail.content
 
     live_first, live = _all_chunks(client, reserved)
     _run_worker(client)
@@ -529,30 +603,6 @@ def test_read_file_right_after_text_edit_sees_the_new_text(
 
 
 # --- overlapping neighbours and live windows ---------------------------------------
-
-
-def test_overlapping_neighbours_are_stated() -> None:
-    assert chunk_position(4, 9, 5_200, 7_000, 9_000, overlap=120) == (
-        "chunk 4/9 · chars 5,201–7,000 of 9,000 (overlaps the previous chunk by 120 chars)"
-    )
-
-    class _Overlapping(_Files):
-        def _chunk(self, number: int) -> ChunkSchema:
-            chunk = super()._chunk(number)
-            start = max(0, (number - 1) * 2_000 - 150)
-            return chunk.model_copy(update={"char_start": start})
-
-    window = _run({"chunk": 3, "chunk_range": 1}, _Overlapping())
-    assert window.status == "ok", window.content
-    assert "<range_note>Neighbouring chunks overlap" in window.content
-    # The first chunk of the window has no previous chunk in it to compare with.
-    assert 'range="chunk 2/12 · chars 1,851–4,000 of 23,456"' in window.content
-    assert (
-        'range="chunk 3/12 · chars 3,851–6,000 of 23,456 '
-        '(overlaps the previous chunk by 150 chars)"'
-    ) in window.content
-    grep = _run({"grep": "plum"}, _Overlapping())
-    assert "<range_note>" in grep.content
 
 
 def test_live_chunks_match_the_stored_windows(client: TestClient) -> None:
@@ -612,15 +662,15 @@ def test_text_edit_create_returns_an_id_read_file_opens_at_once(
     assert "read_file with this file_id" in rendered
 
     # Before the worker runs, read_file on that id reads the new text.
-    window = _agent_read(client, root_account, {"file_id": file_id, "chunk": 1, "chunk_range": 0})
+    window = _agent_read(client, root_account, {"file_id": file_id, "chunk": 1})
     assert window.status == "ok", window.content
     assert 'indexed="false"' in window.content and "Sentence 1 of the manuscript" in window.content
     total = window.data["total_chunks"]
     assert total > 3 and window.data["total_chars"] == len(content)
-    assert f'range="chunk 1/{total} · chars 1–' in window.content
-    tail = _agent_read(client, root_account, {"file_id": file_id, "chunk": total, "chunk_range": 0})
+    assert window.data["offset_start"] == 0 and window.data["truncated"] is True
+    tail = _agent_read(client, root_account, {"file_id": file_id, "chunk": total})
     assert "names the quince" in tail.content
-    assert f"of {len(content):,}" in tail.content
+    assert tail.data["offset_end"] == len(content) and tail.data["next_offset"] is None
     grep = _agent_read(client, root_account, {"file_id": file_id, "grep": "quince"})
     assert grep.data["matches"][0]["chunk"] == total
     shown = _agent_read(
@@ -707,24 +757,28 @@ def test_text_copied_from_read_file_and_grep_works_as_old_str(
     )
     created = create_text(client, "/Notes/verbatim.md", content)
     file_id = int(created["id"])  # type: ignore[call-overload]
-    window = _agent_read(client, root_account, {"file_id": file_id, "chunk": 1, "chunk_range": 2})
+    window = _agent_read(client, root_account, {"file_id": file_id, "chunk": 1})
     assert window.status == "ok", window.content
     assert 'verbatim="true"' in window.content
-    bodies = _element_text(window.content, "chunk")
-    assert len(bodies) == len(window.data["chunks"]) >= 2
-    for body, item in zip(bodies, window.data["chunks"], strict=True):
-        assert body == content[item["char_start"] : item["char_end"]]
+    (body,) = _element_text(window.content, "text")
+    assert body == content[window.data["offset_start"] : window.data["offset_end"]]
+    assert len(window.data["spans"]) >= 2
     # The long single line spans chunks; its double spaces survive.
-    assert "w0007   w0008" in "".join(bodies)
+    assert "w0007   w0008" in body
     # The old cleaned chunk text would not have matched.
-    assert "<b>bold</b> & more ]]> tail" in bodies[0]
+    assert "<b>bold</b> & more ]]> tail" in body
+    # The next read continues exactly where this one ended.
+    after = _agent_read(
+        client, root_account, {"file_id": file_id, "offset": window.data["next_offset"]}
+    )
+    (rest,) = _element_text(after.content, "text")
+    assert body + rest == content[: after.data["offset_end"]]
 
     writer = _indexing_writer(client, root_account)
     assert client.portal is not None
-    second = bodies[1]
-    edited = client.portal.call(
-        partial(writer.edit, None, second, second + "!", file_id=file_id)
-    )
+    second = body[300:460]
+    assert content.count(second) == 1
+    edited = client.portal.call(partial(writer.edit, None, second, second + "!", file_id=file_id))
     assert edited.status == "indexing"
     _run_worker(client)
 
@@ -734,7 +788,14 @@ def test_text_copied_from_read_file_and_grep_works_as_old_str(
     snippets = _element_text(grep.content, "snippet")
     assert snippets and "<b>bold</b> & more ]]>" in snippets[0]
     hit = grep.data["matches"][0]
-    assert hit["snippet_char_start"] is not None
+    # A snippet's offsets slice exactly the same text an offset read returns.
+    start, end = hit["snippet_offset_start"], hit["snippet_offset_end"]
+    sliced = _agent_read(
+        client,
+        root_account,
+        {"file_id": current, "offset": start, "show_char_length": end - start},
+    )
+    assert _element_text(sliced.content, "text") == [snippets[0]]
     edited = client.portal.call(
         partial(writer.edit, None, snippets[0], "replaced", file_id=current)
     )

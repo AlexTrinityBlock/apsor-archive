@@ -140,6 +140,11 @@ def _cooling_down(server: McpServerModel) -> bool:
     )
 
 
+def _refreshed_since(server: McpServerModel, moment: datetime | None) -> bool:
+    refreshed = server.tools_refreshed_at
+    return moment is not None and refreshed is not None and refreshed >= moment
+
+
 def _unchanged(server: McpServerModel, target: _RefreshTarget) -> bool:
     """Whether the server is still enabled with the configuration that was probed."""
     return server.enabled and server.url == target.url and server.updated_at == target.updated_at
@@ -186,8 +191,12 @@ class McpAgentService:
         self.secrets = secrets
         self.rate_limiter = rate_limiter
 
-    async def catalog(self) -> list[McpAgentServer]:
-        """Enabled servers with their usable (approved, not off) tools."""
+    async def catalog(self, *, refreshed_since: datetime | None = None) -> list[McpAgentServer]:
+        """Enabled servers with their usable (approved, not off) tools.
+
+        A server whose tools were listed from it at or after
+        ``refreshed_since`` is marked ``refresh="refreshed"``.
+        """
         async with self.store() as repo:
             servers = [server for server in await repo.list_servers() if server.enabled]
             tools = await repo.list_tools([server.id for server in servers])
@@ -216,6 +225,9 @@ class McpAgentService:
                         pending_count=len(waiting),
                         server_id=server.id,
                         pending_tools=tuple(waiting),
+                        refresh=(
+                            "refreshed" if _refreshed_since(server, refreshed_since) else "stored"
+                        ),
                     )
                 )
             return result
@@ -237,7 +249,14 @@ class McpAgentService:
         ``refresh="failed"``; a failure or timeout is recorded so the next
         listings do not wait on it again. Sessions are opened only between
         the network calls.
+
+        A server is reported ``refreshed`` when its tools were listed from it
+        after this listing began, whichever listing did it. Concurrent
+        listings of one stale server therefore agree: a listing that reads
+        its targets only after another listing's refresh committed finds the
+        server fresh, serves the same new catalog, and says so.
         """
+        started = utcnow()
         due, cooling = await self._refresh_targets(server_slug)
         outcome: dict[int, Literal["refreshed", "failed"]] = dict.fromkeys(cooling, "failed")
         allowed: list[_RefreshTarget] = []
@@ -248,12 +267,12 @@ class McpAgentService:
                 outcome[target.server_id] = "failed"
         if allowed:
             outcome.update(await self._refresh_concurrently(allowed, timeout_seconds))
-        servers = await self.catalog()
+        servers = await self.catalog(refreshed_since=started)
         if server_slug is not None:
             servers = [server for server in servers if server.slug == server_slug]
         return [
-            replace(server, refresh=outcome[server.server_id])
-            if server.server_id in outcome
+            replace(server, refresh="failed")
+            if server.refresh != "refreshed" and outcome.get(server.server_id) == "failed"
             else server
             for server in servers
         ]

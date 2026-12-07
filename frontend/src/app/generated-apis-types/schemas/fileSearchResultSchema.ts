@@ -5,7 +5,15 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { FileSearchResultSchemaMatchedByItem } from './fileSearchResultSchemaMatchedByItem';
+import type { SharedSearchOriginSchema } from './sharedSearchOriginSchema';
 
+/**
+ * One file chunk hit.
+ *
+ * ``shared`` is set only for a chunk of a file another account shared with
+ * the caller (read-only); ``raw_file_path`` is then the recipient-visible
+ * path ``/<shared name>/<path inside the share>``, never the owner's path.
+ */
 export interface FileSearchResultSchema {
   chunk: number;
   chunk_id: number;
@@ -18,5 +26,6 @@ export interface FileSearchResultSchema {
   page_start?: number | null;
   raw_file_path: string;
   score: number;
+  shared?: SharedSearchOriginSchema | null;
   update_time: string;
 }

@@ -116,7 +116,7 @@ def _model_text(body: dict[str, Any], tool: str) -> str:
 
 
 def test_move_tool_is_in_the_catalog_and_always_the_latest() -> None:
-    assert TOOLS_VERSION == "archive-tools-v39"
+    assert TOOLS_VERSION == "archive-tools-v40"
     spec = next(spec for spec in TOOL_SPECS if spec.name == "move_file_directory")
     assert spec.requires_confirmation is False and not spec.retired
     for needle in ("complete new path", "file:<id> <new path>", "merges", "approval"):

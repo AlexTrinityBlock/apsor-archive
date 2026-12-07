@@ -2,8 +2,10 @@
 
 Her memories are the account's agent memory pool: the account's own agent
 memories (``memory.subject = 'agent'``) and the central story memories of its
-story language (``memory.subject = 'story'``). All librarians of the account
-and the plain assistant share that one pool; ranking happens in SQL in the
+story language (``memory.subject = 'story'``), plus the life stories she wrote
+for this account (``memory.subject = 'life_story'``, only hers, only while she
+speaks). All librarians of the account and the plain assistant share the rest
+of that pool; ranking happens in SQL in the
 knowledge slice (:class:`AgentMemoryRecallProtocol`). There are three ways a
 memory reaches the model involuntarily, and none needs a keyword:
 
@@ -32,7 +34,6 @@ from app.module.companion.domain.story_domain import (
     CompanionRuntimeConfig,
     CompanionStoryConfig,
     Relationship,
-    StoryItem,
     StoryLocale,
     relationship,
 )
@@ -79,7 +80,7 @@ class RecalledLore:
     guidance: str = ""
     moment: RecallMoment = "topical"
     # ``story`` (a central story memory), ``agent`` (one of the account's own
-    # agent memories), or ``generated`` (a life story written for this account).
+    # agent memories), or ``life_story`` (a life story she wrote for this account).
     origin: str = "agent"
     title: str | None = None
     era: str | None = None
@@ -100,21 +101,8 @@ def _from_pool(
         score=memory.score,
         guidance=guidance,
         moment=moment,
-        origin="story" if memory.is_story else "agent",
+        origin="story" if memory.is_story else "life_story" if memory.is_life_story else "agent",
         title=memory.title,
-    )
-
-
-def _from_life_story(item: StoryItem, guidance: str) -> RecalledLore:
-    return RecalledLore(
-        id=item.key,
-        text=item.text,
-        weight=item.weight,
-        score=0.0,
-        guidance=guidance,
-        moment="self",
-        origin="generated",
-        written_at=item.written_at,
     )
 
 
@@ -226,18 +214,6 @@ class CompanionLoreRecall:
         if target is None:
             return None
         return relationship(await self.stories.bond(target.ref), utcnow())
-
-    async def life_stories_own(self) -> list[RecalledLore]:
-        """Return the published life stories written for this account, oldest first."""
-        target = await self._target()
-        if target is None:
-            return []
-        guidance = await self.guidance()
-        items = sorted(
-            await self.stories.life_stories(target),
-            key=lambda item: (item.written_at or utcnow(), item.key),
-        )
-        return [_from_life_story(item, guidance) for item in items]
 
     async def _names(self, target: StoryTarget) -> list[str]:
         """Return the librarian's own name and every preset librarian's name."""

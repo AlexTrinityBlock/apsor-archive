@@ -154,14 +154,17 @@ for an LLM to use in sequence.
 
 | Tool | Endpoint | What it returns |
 |---|---|---|
-| `search_knowledge` | `GET /api/v1/search?query=&result_number=2` | Top results per archive source kind: exact dot-product top-256 candidates, in-memory BM25 over them, fused with RRF; plus the top 16 past-conversation windows |
+| `search_knowledge` | `GET /api/v1/search?query=&result_number=2` | Top results per archive source kind: dot-product top-256 candidates (exact by default, or pgvector HNSW), in-memory BM25 over them, fused with RRF; plus the top 16 past-conversation windows |
 | `read_file` | `GET /api/v1/files/{file_id}/chunks/{chunk}?chunk_range=1` | A 1-based chunk window |
 | `read_timeline` | `GET /api/v1/timeline?year=&month=&day=&day_range=1` | Sparse by default: up to five sampled events per kind, density, and skip counts; `complete=true` returns the whole window |
 | `read_path` | `GET /api/v1/paths?path=/history&path_depth=1&fuzzy_search=` | Directories and files, or fuzzy path matches |
 | `save_memory` | `POST /api/v1/memories` | A new memory with an auto-generated title, the deprecated memories it replaced, and any new summary; omit `content` to deprecate `supersedes` ids without a replacement |
 | `read_memory` | `GET /api/v1/memories/{memory_id}?memory_range=1&trace_history=true` | Target, neighbours, supersedes, successor, and chain |
 
-The agent tool and `/api/v1/tools/read_timeline` keep the sparse default; the
+`/api/v1/tools/read_timeline` keeps the sparse default. The agent tool keeps it
+for a range longer than one day; with `day_range=1` it lists the whole day in
+time order, 60 events per page with 320-character excerpts (`page`,
+`next_page`). The
 Timeline page adds `complete=true` for the selected window and auto-loads the
 previous window when you scroll. Complete responses report `mode="complete"`,
 `sampled == total == len(events)`, `skipped=0`, empty `skips`, and an
@@ -193,7 +196,9 @@ file links into the File Library preview modal and memory links into the memory
 reader.
 
 From `archive-tools-v26` the agent's `read_file` takes three more optional
-arguments beside `file_id`, `chunk`, and `chunk_range`:
+arguments beside `file_id` and its reading arguments (`offset`, `chunk`,
+`page`, and `show_char_length`; `chunk_range` was removed in
+`archive-tools-v40`):
 
 - `grep` finds words inside that one file instead of reading a window
   (at most 200 characters). Space-separated terms are OR'd, a double-quoted
@@ -205,7 +210,8 @@ arguments beside `file_id`, `chunk`, and `chunk_range`:
   lists at most 20 matching chunks in chunk order, each with its chunk number,
   the terms that hit, a match count, and a snippet around the first hit, plus
   `has_more` when more chunks match. The model cites a match as
-  `[file:id#chunk]` and opens it with `chunk` and `chunk_range`.
+  `[file:id#chunk]` and opens it with `chunk`, or reads around it with
+  `offset` (each match carries its chunk's `offset_start` and `offset_end`).
 - `read_image` applies to the account's own image files (`.jpg`, `.jpeg`,
   `.png`, `.webp`). By default (`false`) an image file returns its usual text
   window (vision description and OCR) plus a small thumbnail of at most 256
@@ -263,29 +269,31 @@ arguments beside `file_id`, `chunk`, and `chunk_range`:
   text** (the default, the whole file) and **Citations** (the passage the
   agent cited).
 
-Every `read_file` chunk window, page window, and grep match says where it is:
-each `<chunk>` and `<match>` carries a `range` such as
-`chunk 3/12 · chars 4,001–6,000 of 23,456`, the chunk's number out of the
-file's chunks and its characters (1-based, inclusive), and the result header
-carries `total_chars`. Neighbouring chunks overlap (each repeats the end of
-the one before), so their ranges overlap; inside one window a chunk says by
-how many characters it overlaps the previous one, and a one-line
-`<range_note>` says that no text is duplicated or missing.
+Every `read_file` read is one contiguous slice of the file's text, at most
+4,000 characters (`show_char_length`), and says where it is: `offset_start` and
+`offset_end` (0-based character offsets, the end exclusive), `total_chars`,
+`truncated`, and `next_offset` to continue from. A read starts at an `offset`, at
+a chunk's first character (`chunk`), or at a page's first chunk (`page`). The
+text is never repeated at a chunk boundary: neighbouring windows overlap by
+exactly 32 characters, and a `<seams>` element states that as coordinates only
+(the chunks the read touches with their offsets and pages, the chunk starts
+inside it, and how many of its characters the chunk before and after also
+hold). Every grep match carries its chunk's `offset_start` and `offset_end` in
+the same text.
 
 For a plain-text file (txt, md, html, svg, json, csv, code, and the other text
-formats) the range is an offset into the decoded stored original, and the
-result is `verbatim="true"`: every chunk and every grep snippet is the exact
-slice of the original at its range, with every space, line break, and long
-line as written. Text containing `<`, `&`, or `]]>` is wrapped in
-`<![CDATA[ ... ]]>` instead of being escaped (a literal `]]>` is split across
-two sections), so text copied from a read or a grep snippet works as
-`text_edit` `old_str`. A grep snippet is a fixed-width window cut from the
-original around the first hit and names its own `chars`. The index keeps its
-cleaned chunk text for embeddings and search. PDF, DOCX, PPTX, spreadsheets,
-and images keep showing their extracted text. Chunks indexed before ranges
-were recorded show only their numbers and stored text until the worker's
-background backfill records their ranges once (a plain-text file's chunks are
-located in its original); no range is ever rebuilt on a read.
+formats) the text is the decoded stored original, and the result is
+`verbatim="true"`: the read and every grep snippet are exact slices of the
+original, with every space, line break, and long line as written. Text
+containing `<`, `&`, or `]]>` is wrapped in `<![CDATA[ ... ]]>` instead of being
+escaped (a literal `]]>` is split across two sections), so text copied from a
+read or a grep snippet works as `text_edit` `old_str`. A grep snippet is a
+fixed-width window cut exactly from the file's text around the first hit and
+names its own `offset_start` and `offset_end`, in the same unit as a read. The index keeps its cleaned chunk text for embeddings and search. PDF,
+DOCX, PPTX, spreadsheets, and images read their extracted text, rebuilt from the
+file's windows on every read. A read places every chunk again (in the original,
+or in the rebuilt text) rather than trusting stored ranges, so chunks indexed
+before ranges were recorded read the same way.
 
 A file id always reads its own version, so a citation to it stays valid after
 the file changes. A text job reserves the `file.id` of the version it will
@@ -319,12 +327,14 @@ every later provider request re-renders the same rendition from the same
 immutable file version, so the replayed context is byte-identical and the
 prompt cache survives. If the file can no longer be read, or the account
 switches to a model that cannot see images, only the image part becomes a fixed
-text note. Shared-with-me files are never visible to the agent: `read_file`
-reads through the owner's row-level-security session. Images count toward the
+text note. Files shared with the person appear in `search_knowledge`
+results, marked as shared with the owner's name, and `read_file` reads their
+indexed text through the shared-with-me service; their pictures are never
+attached. Images count toward the
 context estimate by pixel area (about one token per 750 pixels).
 The seeded Instructions (`archive-agent-v29`, new conversations
 only) also tell the model not to answer from the first hit: it reads the
-neighbouring chunks (`read_file` with `chunk_range`) or messages
+text around the passage (`read_file` with `offset`) or messages
 (`history_message` with `message_range`) and answers only after checking that
 conditions, exceptions, continuing paragraphs, lists, tables, or footnotes
 around the passage do not change the answer. The chat shows a small thumbnail chip on the tool step that says
@@ -418,7 +428,8 @@ request and no approval (the tool description tells the model so), and the
 agent may supersede or retire only the agent memories it added itself. The
 librarians' **story memories** (the central story every account reads in its
 story language) are read-only to everyone but root: a `save_memory` that
-targets one returns the tool error `story_memory_read_only`. A call without
+targets one returns the tool error `story_memory_read_only`. A life story a
+librarian wrote for you is read-only too (`life_story_read_only`). A call without
 `subject` always means `"user"`.
 
 A `"user"` save is a write action. The `save_memory_requires_approval` runtime
@@ -604,10 +615,15 @@ in the same place on both tabs. Because shared items are read-only, those
 controls are disabled on Shared with me rather than removed, so switching tabs
 never moves the page.
 
-Shared items are for browsing and downloading only. They never appear in the
-recipient's search, timeline, dashboard counts, related memories, or the
-agent's retrieval and AI answers; only a copy pasted into the recipient's own
-archive is indexed there.
+Shared files are also **searchable** by the recipient. Search and the
+agent's `search_knowledge` rank the current text of every file a share covers
+together with the recipient's own files; such a hit carries a **Shared** badge
+and "Shared by <owner> · read-only", shows the path inside the share, and
+opens Shared with me at the file's folder. Revoking a share removes its files
+from search at once. Shared items never appear in the recipient's timeline,
+dashboard counts, or related memories, and nothing else of the owner's
+(memories, summaries, conversations, other files) is ever searchable; a copy
+pasted into the recipient's own archive is indexed there as their own.
 
 | Method | Path | Purpose |
 |---|---|---|

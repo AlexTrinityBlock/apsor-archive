@@ -80,7 +80,9 @@ class ContextContribution:
 
     ``id`` is the memory's id in the account's agent memory pool. ``title``
     names it ("Vellum — ..."); ``story`` says it is one of the central story
-    memories (read-only) rather than one the agent wrote itself. ``owner`` names
+    memories (read-only) rather than one the agent wrote itself, and
+    ``life_story`` that it is a life story she wrote for this person
+    (read-only too). ``owner`` names
     the librarian who is speaking; the pool is shared by every librarian.
     ``weight`` is kept only for life stories and older callers (``None`` now).
     """
@@ -93,14 +95,14 @@ class ContextContribution:
     owner: str | None = None
     title: str | None = None
     story: bool = False
+    life_story: bool = False
 
 
 @dataclass(frozen=True)
 class OwnMemory:
-    """A life story written for this person, for the librarian's own look-ups.
+    """One of her memories as ``recall_my_memories`` lists it (a pool memory).
 
-    ``written_at`` dates it. (Her other memories are the account's agent
-    memory pool, read through the memory tools.)
+    ``written_at`` dates it when known.
     """
 
     id: str
@@ -120,13 +122,13 @@ class CompanionIdentity:
 
 
 class CompanionOwnMemoriesProtocol(Protocol):
-    """What only the current librarian has: identity, life stories, guidance."""
+    """What only the current librarian has: identity and guidance.
+
+    The life stories she wrote for this person are memories of the account's
+    agent memory pool while she speaks (``kind`` ``life_story``).
+    """
 
     identity: CompanionIdentity
-
-    async def life_stories(self) -> list[OwnMemory]:
-        """Return the life stories written for this person, oldest first."""
-        ...
 
     async def guidance(self) -> str: ...
 

@@ -24,6 +24,7 @@ class AgentMemorySearchRepositoryProtocol(Protocol):
         self,
         embedding: list[float],
         *,
+        model: str,
         limit: int,
         min_similarity: float,
     ) -> list[PoolHit]: ...
@@ -55,8 +56,19 @@ class StoryMemoryRepositoryProtocol(Protocol):
     async def save(self, memory: MemoryModel) -> MemoryModel: ...
 
 
+class LifeStoryMemoryRepositoryProtocol(Protocol):
+    """One owner's life story rows, written by the companion pipeline."""
+
+    async def add(self, memory: MemoryModel, *, locale: str) -> MemoryModel: ...
+
+    async def list_all(self) -> list[MemoryModel]: ...
+
+    async def delete(self, memory: MemoryModel) -> None: ...
+
+
 __all__ = [
     "AgentMemorySearchRepositoryProtocol",
+    "LifeStoryMemoryRepositoryProtocol",
     "PoolHit",
     "StoryMemoryRepositoryProtocol",
 ]

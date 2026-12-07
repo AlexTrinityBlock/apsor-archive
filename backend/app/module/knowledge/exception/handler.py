@@ -37,13 +37,16 @@ from app.module.knowledge.exception.domain_error import (
     InvalidStorageCleanupError,
     InvalidTimelineRangeError,
     InvalidTrashRequestError,
+    InvalidVectorSearchConfigError,
     InvalidVisionPromptError,
     KnowledgeError,
+    LifeStoryReadOnlyError,
     MemoryAlreadyDeprecatedError,
     MemoryNotFoundError,
     MemorySupersedeTargetError,
     ModelProbeFailedError,
     MoveBusyError,
+    OffsetChunkConflictError,
     PathNotFoundError,
     ProviderNotFoundError,
     ProviderNoticeNotFoundError,
@@ -117,11 +120,14 @@ def register_exceptions() -> None:
     ExceptionRegistry.register(TooManyChunksError, 422, "too_many_chunks")
     ExceptionRegistry.register(InvalidQueryError, 422, "invalid_query")
     ExceptionRegistry.register(SearchTopKAbovePoolError, 400, "invalid_request")
+    ExceptionRegistry.register(InvalidVectorSearchConfigError, 400, "invalid_request")
     ExceptionRegistry.register(InvalidChunkWindowError, 422, "invalid_chunk_window")
+    ExceptionRegistry.register(OffsetChunkConflictError, 422, "offset_chunk_conflict")
     ExceptionRegistry.register(InvalidTimelineRangeError, 422, "invalid_timeline_range")
     ExceptionRegistry.register(MemoryAlreadyDeprecatedError, 409, "memory_already_deprecated")
     ExceptionRegistry.register(MemorySupersedeTargetError, 409, "memory_supersede_target_invalid")
     ExceptionRegistry.register(StoryMemoryReadOnlyError, 403, "story_memory_read_only")
+    ExceptionRegistry.register(LifeStoryReadOnlyError, 403, "life_story_read_only")
     ExceptionRegistry.register(StoryMemoryTitleTakenError, 409, "story_memory_title_taken")
     ExceptionRegistry.register(SummaryNotEnoughMemoriesError, 422, "not_enough_memories")
     ExceptionRegistry.register(AiNotConfiguredError, 503, "ai_not_configured")

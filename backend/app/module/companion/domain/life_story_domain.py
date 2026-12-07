@@ -11,6 +11,7 @@ import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from typing import NamedTuple
 
 # Placeholders every life-story prompt may use. Rendering replaces only these
 # names, so braces inside memories or canon never act as format fields.
@@ -253,8 +254,30 @@ def cadence_trigger_key(companion_ref: str, conversations: int) -> str:
     return f"cadence:{companion_ref}:{conversations}"[:128]
 
 
+# A sync job re-cuts one companion's life story windows in the owner's
+# session after root edits, deletes, or the migration moved the text.
+TRIGGER_SYNC = "sync"
+
+
+class ClaimedStoryJob(NamedTuple):
+    """A leased story job: whose it is, and what queued it (so a sync needs no look-up)."""
+
+    job_id: int
+    user_id: int
+    role: str
+    trigger: str
+
+
+def sync_trigger_key(companion_ref: str, token: str) -> str:
+    """Return the key of one sync job (``token`` makes it unique)."""
+    return f"sync:{companion_ref}:{token}"[:128]
+
+
 def generated_fragment_key(story_id: int) -> str:
-    """Return the lore key of a generated story (``g-<id>``)."""
+    """Return the internal key of a generated story (``g-<id>``).
+
+    Internal only: the agent reads a life story by its memory id.
+    """
     return f"g-{story_id}"
 
 
@@ -302,6 +325,7 @@ __all__ = [
     "STORY_MIN_CHARS",
     "STORY_TEXT_HARD_MAX",
     "SYSTEM_REQUIRED_PLACEHOLDERS",
+    "TRIGGER_SYNC",
     "USER_REQUIRED_PLACEHOLDERS",
     "LifeStoryGenerationError",
     "LifeStoryRejectedError",
@@ -320,5 +344,6 @@ __all__ = [
     "render_prompt",
     "retry_delay",
     "strip_citations",
+    "sync_trigger_key",
     "window_start",
 ]

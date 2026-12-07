@@ -6312,6 +6312,7 @@
         "type": "object"
       },
       "FileSearchResultSchema": {
+        "description": "One file chunk hit.\n\n``shared`` is set only for a chunk of a file another account shared with\nthe caller (read-only); ``raw_file_path`` is then the recipient-visible\npath ``/<shared name>/<path inside the share>``, never the owner's path.",
         "properties": {
           "chunk": {
             "title": "Chunk",
@@ -6377,6 +6378,16 @@
           "score": {
             "title": "Score",
             "type": "number"
+          },
+          "shared": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SharedSearchOriginSchema"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "update_time": {
             "format": "date-time",
@@ -9018,6 +9029,11 @@
             ],
             "title": "Deprecated Reason"
           },
+          "is_life_story": {
+            "default": false,
+            "title": "Is Life Story",
+            "type": "boolean"
+          },
           "is_story": {
             "default": false,
             "title": "Is Story",
@@ -9060,7 +9076,8 @@
             "enum": [
               "user",
               "agent",
-              "story"
+              "story",
+              "life_story"
             ],
             "title": "Subject",
             "type": "string"
@@ -11587,6 +11604,43 @@
         "title": "SharedListingSchema",
         "type": "object"
       },
+      "SharedSearchOriginSchema": {
+        "description": "Where a shared hit comes from: someone else's file, shared read-only.\n\n``path`` is relative to the shared root (``/name.md`` for a shared file),\nthe same path the Shared with me browser uses; the owner's own folders\nabove the shared root are never named.",
+        "properties": {
+          "item_kind": {
+            "enum": [
+              "file",
+              "folder"
+            ],
+            "title": "Item Kind",
+            "type": "string"
+          },
+          "owner": {
+            "$ref": "#/components/schemas/ShareAccountSchema"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "share_id": {
+            "title": "Share Id",
+            "type": "integer"
+          },
+          "share_name": {
+            "title": "Share Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "share_id",
+          "item_kind",
+          "share_name",
+          "path",
+          "owner"
+        ],
+        "title": "SharedSearchOriginSchema",
+        "type": "object"
+      },
       "StatsSchema": {
         "description": "Library-wide counts shown on the home and settings screens.",
         "properties": {
@@ -13938,6 +13992,341 @@
           "type"
         ],
         "title": "ValidationError",
+        "type": "object"
+      },
+      "VectorIndexStatusSchema": {
+        "description": "One managed HNSW index (catalog facts only).",
+        "properties": {
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          },
+          "valid": {
+            "title": "Valid",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "name",
+          "valid",
+          "size_bytes"
+        ],
+        "title": "VectorIndexStatusSchema",
+        "type": "object"
+      },
+      "VectorSearchSettingsReadSchema": {
+        "description": "The effective settings, their defaults, and the live status.",
+        "properties": {
+          "config": {
+            "$ref": "#/components/schemas/VectorSearchSettingsValuesSchema"
+          },
+          "defaults": {
+            "$ref": "#/components/schemas/VectorSearchSettingsValuesSchema"
+          },
+          "status": {
+            "$ref": "#/components/schemas/VectorSearchStatusSchema"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "config",
+          "defaults",
+          "updated_at",
+          "status"
+        ],
+        "title": "VectorSearchSettingsReadSchema",
+        "type": "object"
+      },
+      "VectorSearchSettingsUpdateSchema": {
+        "additionalProperties": false,
+        "description": "Replace every vector search setting.",
+        "properties": {
+          "ef_construction": {
+            "maximum": 1000.0,
+            "minimum": 4.0,
+            "title": "Ef Construction",
+            "type": "integer"
+          },
+          "ef_search": {
+            "maximum": 1000.0,
+            "minimum": 1.0,
+            "title": "Ef Search",
+            "type": "integer"
+          },
+          "iterative_scan": {
+            "enum": [
+              "off",
+              "relaxed_order",
+              "strict_order"
+            ],
+            "title": "Iterative Scan",
+            "type": "string"
+          },
+          "m": {
+            "maximum": 100.0,
+            "minimum": 2.0,
+            "title": "M",
+            "type": "integer"
+          },
+          "max_scan_tuples": {
+            "maximum": 2147483647.0,
+            "minimum": 1.0,
+            "title": "Max Scan Tuples",
+            "type": "integer"
+          },
+          "mode": {
+            "enum": [
+              "exact",
+              "hnsw"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "scan_mem_multiplier": {
+            "maximum": 1000.0,
+            "minimum": 1.0,
+            "title": "Scan Mem Multiplier",
+            "type": "number"
+          }
+        },
+        "required": [
+          "mode",
+          "m",
+          "ef_construction",
+          "ef_search",
+          "iterative_scan",
+          "max_scan_tuples",
+          "scan_mem_multiplier"
+        ],
+        "title": "VectorSearchSettingsUpdateSchema",
+        "type": "object"
+      },
+      "VectorSearchSettingsValuesSchema": {
+        "additionalProperties": false,
+        "description": "The vector search mode and pgvector's HNSW parameters.\n\n``m`` and ``ef_construction`` shape the index (a change rebuilds it in the\nworker); ``ef_search``, ``iterative_scan``, ``max_scan_tuples``, and\n``scan_mem_multiplier`` apply to the next search.",
+        "properties": {
+          "ef_construction": {
+            "maximum": 1000.0,
+            "minimum": 4.0,
+            "title": "Ef Construction",
+            "type": "integer"
+          },
+          "ef_search": {
+            "maximum": 1000.0,
+            "minimum": 1.0,
+            "title": "Ef Search",
+            "type": "integer"
+          },
+          "iterative_scan": {
+            "enum": [
+              "off",
+              "relaxed_order",
+              "strict_order"
+            ],
+            "title": "Iterative Scan",
+            "type": "string"
+          },
+          "m": {
+            "maximum": 100.0,
+            "minimum": 2.0,
+            "title": "M",
+            "type": "integer"
+          },
+          "max_scan_tuples": {
+            "maximum": 2147483647.0,
+            "minimum": 1.0,
+            "title": "Max Scan Tuples",
+            "type": "integer"
+          },
+          "mode": {
+            "enum": [
+              "exact",
+              "hnsw"
+            ],
+            "title": "Mode",
+            "type": "string"
+          },
+          "scan_mem_multiplier": {
+            "maximum": 1000.0,
+            "minimum": 1.0,
+            "title": "Scan Mem Multiplier",
+            "type": "number"
+          }
+        },
+        "required": [
+          "mode",
+          "m",
+          "ef_construction",
+          "ef_search",
+          "iterative_scan",
+          "max_scan_tuples",
+          "scan_mem_multiplier"
+        ],
+        "title": "VectorSearchSettingsValuesSchema",
+        "type": "object"
+      },
+      "VectorSearchStatusSchema": {
+        "description": "Re-embed progress and HNSW index state; counts only, never content.",
+        "properties": {
+          "build_retry_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Build Retry At"
+          },
+          "current_model_chunks": {
+            "title": "Current Model Chunks",
+            "type": "integer"
+          },
+          "dimension": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Dimension"
+          },
+          "index_ready": {
+            "title": "Index Ready",
+            "type": "boolean"
+          },
+          "indexes": {
+            "items": {
+              "$ref": "#/components/schemas/VectorIndexStatusSchema"
+            },
+            "title": "Indexes",
+            "type": "array"
+          },
+          "last_build_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Build Seconds"
+          },
+          "last_error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error Code"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "resume_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Resume At"
+          },
+          "stale_accounts": {
+            "title": "Stale Accounts",
+            "type": "integer"
+          },
+          "stale_chunks": {
+            "title": "Stale Chunks",
+            "type": "integer"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "wanted_index": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Wanted Index"
+          },
+          "worker_state": {
+            "enum": [
+              "disabled",
+              "idle",
+              "reembedding",
+              "building",
+              "paused",
+              "unknown"
+            ],
+            "title": "Worker State",
+            "type": "string"
+          }
+        },
+        "required": [
+          "model",
+          "dimension",
+          "stale_chunks",
+          "stale_accounts",
+          "current_model_chunks",
+          "wanted_index",
+          "index_ready",
+          "indexes",
+          "worker_state",
+          "last_error_code",
+          "resume_at",
+          "build_retry_at",
+          "last_build_seconds",
+          "updated_at"
+        ],
+        "title": "VectorSearchStatusSchema",
         "type": "object"
       },
       "VisionPromptSettingsReadSchema": {
@@ -23608,6 +23997,90 @@
         ]
       }
     },
+    "/api/v1/settings/vector-search": {
+      "get": {
+        "description": "Return the settings, their defaults, and the re-embed and index status.",
+        "operationId": "getVectorSearchSettings",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VectorSearchSettingsReadSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Vector Search Settings",
+        "tags": [
+          "vector-search"
+        ]
+      },
+      "put": {
+        "description": "Replace the settings; the next search uses them, the worker rebuilds the index.",
+        "operationId": "updateVectorSearchSettings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VectorSearchSettingsUpdateSchema"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VectorSearchSettingsReadSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Vector Search Settings",
+        "tags": [
+          "vector-search"
+        ]
+      }
+    },
+    "/api/v1/settings/vector-search/reset": {
+      "post": {
+        "description": "Restore the default settings.",
+        "operationId": "resetVectorSearchSettings",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VectorSearchSettingsReadSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Reset Vector Search Settings",
+        "tags": [
+          "vector-search"
+        ]
+      }
+    },
     "/api/v1/shared-with-me": {
       "get": {
         "description": "Everything other accounts currently share with the caller.",
@@ -24420,7 +24893,7 @@
     },
     "/api/v1/tools/read_file": {
       "get": {
-        "description": "Return one chunk window as XML.",
+        "description": "Return one contiguous slice of a file's text as XML, as the read_file tool does.\n\nLike the agent's tool, a file another account shared with the caller\nfalls back to the shared-with-me reader: the same slice of its text,\nmarked ``shared=\"read-only\"`` with the owner and the share.",
         "operationId": "toolReadFile",
         "parameters": [
           {
@@ -24433,24 +24906,52 @@
             }
           },
           {
+            "description": "0-based character index into the file's text to start at; continue a truncated read with offset=next_offset. At most one of offset and chunk.",
             "in": "query",
-            "name": "chunk",
-            "required": true,
+            "name": "offset",
+            "required": false,
             "schema": {
-              "minimum": 1,
-              "title": "Chunk",
-              "type": "integer"
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "0-based character index into the file's text to start at; continue a truncated read with offset=next_offset. At most one of offset and chunk.",
+              "title": "Offset"
             }
           },
           {
+            "description": "Start at this chunk's first character (default 1).",
             "in": "query",
-            "name": "chunk_range",
+            "name": "chunk",
             "required": false,
             "schema": {
-              "default": 1,
-              "maximum": 25,
-              "minimum": 0,
-              "title": "Chunk Range",
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Start at this chunk's first character (default 1).",
+              "title": "Chunk"
+            }
+          },
+          {
+            "description": "Characters to return, at most 4000 (a larger value is clamped).",
+            "in": "query",
+            "name": "show_char_length",
+            "required": false,
+            "schema": {
+              "default": 4000,
+              "description": "Characters to return, at most 4000 (a larger value is clamped).",
+              "minimum": 1,
+              "title": "Show Char Length",
               "type": "integer"
             }
           }
@@ -24483,7 +24984,7 @@
     },
     "/api/v1/tools/read_memory": {
       "get": {
-        "description": "Render a memory, its neighbours, and its chain as XML.",
+        "description": "Render a memory, its neighbours, and its chain as XML, as the read_memory tool does.",
         "operationId": "toolReadMemory",
         "parameters": [
           {
@@ -24496,14 +24997,41 @@
             }
           },
           {
+            "description": "0-based character index into this memory's text (not its neighbours'); continue a truncated read with offset=next_offset.",
             "in": "query",
-            "name": "memory_range",
+            "name": "offset",
             "required": false,
             "schema": {
               "default": 0,
+              "description": "0-based character index into this memory's text (not its neighbours'); continue a truncated read with offset=next_offset.",
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Characters of each memory, at most 4000 (clamped).",
+            "in": "query",
+            "name": "show_char_length",
+            "required": false,
+            "schema": {
+              "default": 4000,
+              "description": "Characters of each memory, at most 4000 (clamped).",
+              "minimum": 1,
+              "title": "Show Char Length",
+              "type": "integer"
+            }
+          },
+          {
+            "description": "Neighbours in time order: negative earlier, positive newer, 0 none.",
+            "in": "query",
+            "name": "memory_walk",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "description": "Neighbours in time order: negative earlier, positive newer, 0 none.",
               "maximum": 10,
-              "minimum": 0,
-              "title": "Memory Range",
+              "minimum": -10,
+              "title": "Memory Walk",
               "type": "integer"
             }
           },

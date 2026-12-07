@@ -67,8 +67,11 @@ SOURCE_HISTORY = "history"
 # its owner, from ever seeing either pool.
 SOURCE_AGENT_MEMORY = "agent_memory"
 SOURCE_STORY_MEMORY = "story_memory"
+# A life story (``memory.subject = 'life_story'``, owner rows), read only while
+# the librarian who wrote it speaks.
+SOURCE_LIFE_STORY = "life_story"
 # The agent's own pool; every archive count and search leaves these out.
-AGENT_POOL_SOURCE_KINDS = (SOURCE_AGENT_MEMORY, SOURCE_STORY_MEMORY)
+AGENT_POOL_SOURCE_KINDS = (SOURCE_AGENT_MEMORY, SOURCE_STORY_MEMORY, SOURCE_LIFE_STORY)
 SOURCE_KINDS = (
     SOURCE_FILE,
     SOURCE_MEMORY,
@@ -76,6 +79,7 @@ SOURCE_KINDS = (
     SOURCE_HISTORY,
     SOURCE_AGENT_MEMORY,
     SOURCE_STORY_MEMORY,
+    SOURCE_LIFE_STORY,
 )
 
 
@@ -149,7 +153,7 @@ class ChunkModel(Base):
         ),
         CheckConstraint(
             "source_kind IN ('file', 'memory', 'summary', 'history', 'agent_memory', "
-            "'story_memory')",
+            "'story_memory', 'life_story')",
             name="source_kind_valid",
         ),
         CheckConstraint("(source_kind = 'story_memory') = (user_id IS NULL)", name="story_global"),

@@ -8,6 +8,8 @@ refreshes, and approvals that apply only to the definition the person saw.
 
 import asyncio
 import json
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Any
 
 import httpx
@@ -289,12 +291,9 @@ def test_concurrent_listings_refresh_one_server_without_errors(
         return list(await asyncio.gather(service.listing(), service.listing()))
 
     first, second = client.portal.call(both)
-    outcomes = {first[0].refresh, second[0].refresh}
-    # No listing fails, and at least one refreshes. Which one is a race: when
-    # one listing's refresh commits before the other reads its targets, the
-    # other finds the server fresh and correctly serves the stored catalog.
-    assert outcomes <= {"refreshed", "stored"}
-    assert "refreshed" in outcomes
+    # Both listings began before the refresh committed, so both report it,
+    # whichever of them probed the server.
+    assert {first[0].refresh, second[0].refresh} == {"refreshed"}
     with owner_engine.begin() as connection:
         count = connection.execute(
             text(
@@ -303,6 +302,51 @@ def test_concurrent_listings_refresh_one_server_without_errors(
             {"id": created["id"]},
         ).scalar_one()
     assert count == 1
+
+
+def test_a_listing_that_reads_after_a_concurrent_refresh_reports_it_refreshed(
+    client: TestClient, owner_engine: Engine, root_account: UserClient
+) -> None:
+    """The interleaving behind the old flake, forced.
+
+    The second listing begins before the first listing's refresh commits but
+    reads its targets only after it, so it finds the server fresh. It must
+    still report the refresh, and must not ask the server again.
+    """
+    fake = FakeMcpServer(token=TOKEN)
+    created = connect(client, fake, "Kitchen", "/kitchen")
+    make_stale(owner_engine, created["id"])
+    fake.tools.append(tool("new_tool", "New.", read_only=True))
+    lists_before = tool_lists(fake, "/kitchen")
+    state = client.app.state
+    first = build_mcp_agent_service(state, user_id=root_account.user_id, role=root_account.role)
+    second = build_mcp_agent_service(state, user_id=root_account.user_id, role=root_account.role)
+
+    async def both() -> list[Any]:
+        refreshed = asyncio.Event()
+        open_store = second.store
+
+        @asynccontextmanager
+        async def after_the_refresh() -> AsyncIterator[Any]:
+            await refreshed.wait()
+            async with open_store() as repo:
+                yield repo
+
+        second.store = after_the_refresh
+
+        async def refresh_first() -> Any:
+            try:
+                return await first.listing()
+            finally:
+                refreshed.set()
+
+        return list(await asyncio.gather(refresh_first(), second.listing()))
+
+    by_first, by_second = client.portal.call(both)
+    assert by_first[0].refresh == "refreshed"
+    assert by_second[0].refresh == "refreshed"
+    assert "new_tool" in by_second[0].pending_tools
+    assert tool_lists(fake, "/kitchen") == lists_before + 1
 
 
 # --- approvals ----------------------------------------------------------------------------

@@ -12,4 +12,5 @@ export const MemorySchemaSubject = {
   user: 'user',
   agent: 'agent',
   story: 'story',
+  life_story: 'life_story',
 } as const;

@@ -17,6 +17,7 @@ export interface MemorySchema {
   deleted_at: string | null;
   deprecated_at: string | null;
   deprecated_reason: string | null;
+  is_life_story?: boolean;
   is_story?: boolean;
   memory_id: number;
   source: MemorySchemaSource;

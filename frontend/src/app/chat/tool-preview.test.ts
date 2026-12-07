@@ -24,6 +24,26 @@ describe("buildToolPreview read_file images and grep", () => {
     });
   });
 
+  test("reads an offset read's text from content", () => {
+    const preview = buildToolPreview("read_file", {
+      file_id: 42,
+      file_name: "hills.png",
+      image_status: "thumbnail_attached",
+      mode: "chunk",
+      content: "Rolling hills under a clear sky.",
+    });
+    expect(preview.kind).toBe("image");
+    if (preview.kind === "image") {
+      expect(preview.text).toBe("Rolling hills under a clear sky.");
+    }
+    const text = buildToolPreview("read_file", {
+      file_name: "notes.md",
+      mode: "offset",
+      content: "Plain words.",
+    });
+    expect(text).toEqual({ kind: "text", title: "notes.md", text: "Plain words." });
+  });
+
   test("ignores untrusted thumbnails and non-image statuses", () => {
     const preview = buildToolPreview("read_file", {
       file_id: 42,
