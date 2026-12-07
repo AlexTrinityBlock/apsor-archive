@@ -309,8 +309,8 @@ def test_a_listing_that_reads_after_a_concurrent_refresh_reports_it_refreshed(
 ) -> None:
     """The interleaving behind the old flake, forced.
 
-    The second listing begins first but reads its targets only after the
-    first listing's refresh committed, so it finds the server fresh. It must
+    The second listing begins before the first listing's refresh commits but
+    reads its targets only after it, so it finds the server fresh. It must
     still report the refresh, and must not ask the server again.
     """
     fake = FakeMcpServer(token=TOKEN)
