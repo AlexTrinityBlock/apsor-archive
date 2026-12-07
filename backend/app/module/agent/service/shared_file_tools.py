@@ -5,8 +5,8 @@ files' chunks appear among ``search_knowledge`` file results, marked
 ``shared="read-only"`` with the owner's name and the share; ``read_file`` on
 such a file id falls back to the shared-with-me reader, which returns the
 indexed chunk window of the current version only. Nothing here can change,
-move, or delete a shared file, and every other read (grep, page, picture,
-file card) stays the caller's own.
+move, or delete a shared file; grep, page, and read_image are refused, and
+``show_user_file`` answers ``<not_shown_to_user reason="shared"/>``.
 
 Kept apart from ``tool_registry`` so the registry gains only two small hooks.
 """
@@ -159,4 +159,8 @@ async def read_shared_file(
             for item in window.chunks
         ],
     }
+    if args.show_user_file:
+        # No file card for another account's file: say so instead of
+        # silently showing nothing.
+        content += f"<not_shown_to_user{attributes({'reason': 'shared'})}/>"
     return content, data, None

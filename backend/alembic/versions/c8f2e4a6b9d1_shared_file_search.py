@@ -10,7 +10,8 @@ widens the read-only share exception by exactly one SELECT policy:
 - ``file_share_covers(owner, file_id, path)`` is the one share predicate: an
   active ``file_share`` row addressed to the current account (``app.user_id``)
   names this file, or a folder whose subtree contains its path. It is a plain
-  ``LANGUAGE sql STABLE`` invoker function (no ``SECURITY DEFINER``), so the
+  ``LANGUAGE sql STABLE`` invoker function (no ``SECURITY DEFINER``; its table
+  is schema-qualified and only ``apsor_app`` may execute it), so the
   ``file_share`` rows it reads stay under ``file_share_recipient_read``. In the
   chunk policy it runs once per file row of a hashed subplan, not per chunk.
 - ``file_share_read`` on ``file`` is recreated on that function; its meaning
@@ -45,12 +46,12 @@ CURRENT_USER = "nullif(current_setting('app.user_id', true), '')::bigint"
 SHARE_SCOPE = "current_setting('app.share_scope', true) = 'recipient'"
 
 _COVERS_FUNCTION = f"""
-CREATE FUNCTION file_share_covers(owner_id bigint, target_file_id bigint, target_path text)
+CREATE FUNCTION public.file_share_covers(owner_id bigint, target_file_id bigint, target_path text)
 RETURNS boolean
 LANGUAGE sql STABLE PARALLEL SAFE
 AS $$
     SELECT EXISTS (
-        SELECT 1 FROM file_share s
+        SELECT 1 FROM public.file_share s
         WHERE s.recipient_user_id = {CURRENT_USER}
           AND s.user_id = owner_id
           AND (
@@ -63,6 +64,8 @@ AS $$
     )
 $$
 """
+
+_COVERS_SIGNATURE = "public.file_share_covers(bigint, bigint, text)"
 
 _FILE_SHARE_READ = f"""
 CREATE POLICY file_share_read ON file FOR SELECT TO {APP_ROLE}
@@ -117,6 +120,9 @@ USING (
 
 def upgrade() -> None:
     op.execute(_COVERS_FUNCTION)
+    # Only the application role evaluates the share policies.
+    op.execute(f"REVOKE EXECUTE ON FUNCTION {_COVERS_SIGNATURE} FROM PUBLIC")
+    op.execute(f"GRANT EXECUTE ON FUNCTION {_COVERS_SIGNATURE} TO {APP_ROLE}")
     op.execute("DROP POLICY file_share_read ON file")
     op.execute(_FILE_SHARE_READ)
     op.execute(_CHUNK_SHARE_READ)
@@ -126,4 +132,5 @@ def downgrade() -> None:
     op.execute("DROP POLICY IF EXISTS chunk_share_read ON chunk")
     op.execute("DROP POLICY IF EXISTS file_share_read ON file")
     op.execute(_FILE_SHARE_READ_INLINE)
-    op.execute("DROP FUNCTION IF EXISTS file_share_covers(bigint, bigint, text)")
+    op.execute(f"REVOKE EXECUTE ON FUNCTION {_COVERS_SIGNATURE} FROM {APP_ROLE}")
+    op.execute(f"DROP FUNCTION IF EXISTS {_COVERS_SIGNATURE}")

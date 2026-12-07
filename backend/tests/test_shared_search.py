@@ -343,3 +343,130 @@ def test_chunk_share_policy_is_scoped_file_only_and_read_only(
             text("SELECT count(*) FROM chunk WHERE user_id = :owner"), {"owner": alice.user_id}
         ).scalar_one()
         assert count == 0
+
+
+def test_disabled_owner_hides_shared_hits(
+    user_client_factory: Callable[..., UserClient],
+    owner_engine: Engine,
+) -> None:
+    alice = user_client_factory("alice")
+    bob = user_client_factory("bob")
+    shared = create_text(alice.client, "/Box/a.md", f"{MARKER} box note")
+    _share(alice, bob, folder_path="/Box")
+    assert _file_ids(_search(bob)) == {shared["id"]}
+
+    with owner_engine.begin() as connection:
+        connection.execute(
+            text("UPDATE app_user SET is_active = false, disabled_at = now() WHERE id = :id"),
+            {"id": alice.user_id},
+        )
+    # The same query, so the cached response would answer if the key allowed it.
+    assert _file_ids(_search(bob)) == set()
+    gone = _tool(bob, "search_knowledge", {"query": MARKER, "result_number": 10})
+    assert gone.data["file_results"] == []
+
+
+def test_file_moved_out_of_a_shared_folder_leaves_the_warm_cache(
+    user_client_factory: Callable[..., UserClient],
+) -> None:
+    alice = user_client_factory("alice")
+    bob = user_client_factory("bob")
+    bob.client.app.state.cache = alice.client.app.state.cache
+    stays = create_text(alice.client, "/Box/stays.md", f"{MARKER} stays inside")
+    leaves = create_text(alice.client, "/Box/leaves.md", f"{MARKER} moves away")
+    _share(alice, bob, folder_path="/Box")
+    assert _file_ids(_search(bob)) == {stays["id"], leaves["id"]}
+    # Warm: the second identical search is a cache hit.
+    assert _file_ids(_search(bob)) == {stays["id"], leaves["id"]}
+
+    moved = alice.client.post(
+        f"/api/v1/files/{leaves['id']}/move", json={"path": "/Elsewhere/leaves.md"}
+    )
+    assert moved.status_code == 200, moved.text
+    assert _file_ids(_search(bob)) == {stays["id"]}
+    unread = _tool(bob, "read_file", {"file_id": leaves["id"], "chunk": 1})
+    assert unread.error_code == "file_record_not_found_error", unread.error_code
+
+
+def test_new_version_of_a_shared_file_shows_only_the_new_text(
+    user_client_factory: Callable[..., UserClient],
+) -> None:
+    alice = user_client_factory("alice")
+    bob = user_client_factory("bob")
+    bob.client.app.state.cache = alice.client.app.state.cache
+    original = create_text(alice.client, "/notes/plan.md", f"{MARKER} version one heron")
+    _share(alice, bob, file_id=original["id"])
+    first = _search(bob)
+    assert _file_ids(first) == {original["id"]}
+    assert "heron" in first["file_results"][0]["content"]
+
+    updated = alice.client.put(
+        f"/api/v1/files/{original['id']}/content",
+        json={"content": f"{MARKER} version two osprey", "expected_version": 1},
+    )
+    assert updated.status_code == 200, updated.text
+    new_id = int(updated.json()["id"])
+
+    after = _search(bob)
+    assert _file_ids(after) == {new_id}
+    assert "osprey" in after["file_results"][0]["content"]
+    assert "heron" not in str(after)
+    stale = _tool(bob, "read_file", {"file_id": original["id"], "chunk": 1})
+    assert stale.status != "ok"
+    fresh = _tool(bob, "read_file", {"file_id": new_id, "chunk": 1})
+    assert "osprey" in fresh.content
+    assert "heron" not in fresh.content
+
+
+def test_read_file_says_a_shared_file_is_not_shown(
+    user_client_factory: Callable[..., UserClient],
+) -> None:
+    alice = user_client_factory("alice")
+    bob = user_client_factory("bob")
+    shared = create_text(alice.client, "/Box/a.md", f"{MARKER} box note")
+    _share(alice, bob, file_id=shared["id"])
+    read = _tool(bob, "read_file", {"file_id": shared["id"], "chunk": 1, "show_user_file": True})
+    assert read.status == "ok", read.content
+    assert '<not_shown_to_user reason="shared"/>' in read.content
+    assert read.resource is None
+
+
+def test_history_only_searches_never_read_shared_files(
+    user_client_factory: Callable[..., UserClient],
+) -> None:
+    """A search that keeps no file results skips the shared recall entirely."""
+    from app.module.knowledge.dependencies import build_search_service
+
+    alice = user_client_factory("alice")
+    bob = user_client_factory("bob")
+    shared = create_text(alice.client, "/Box/a.md", f"{MARKER} box note")
+    _share(alice, bob, file_id=shared["id"])
+    database = bob.client.app.state.db
+    calls: list[str] = []
+
+    async def run() -> list[int]:
+        async with database.user_session(bob.user_id, "user") as session:
+            service = build_search_service(
+                bob.client.app.state, session, user_id=bob.user_id, include_shared=True
+            )
+            assert service.shared is not None
+            source = service.shared
+            real_recall, real_fingerprint = source.recall, source.cache_fingerprint
+
+            async def recall(*args: Any, **kwargs: Any) -> Any:
+                calls.append("recall")
+                return await real_recall(*args, **kwargs)
+
+            async def fingerprint() -> str:
+                calls.append("fingerprint")
+                return await real_fingerprint()
+
+            source.recall = recall  # type: ignore[method-assign]
+            source.cache_fingerprint = fingerprint  # type: ignore[method-assign]
+            response = await service.search(
+                MARKER, result_number=10, include_history=True, file_result_number=0
+            )
+        return [item.file_id for item in response.file_results]
+
+    assert bob.client.portal.call(run) == []
+    assert calls == []

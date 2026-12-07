@@ -247,6 +247,8 @@ async def _own_replies_for(
             query,
             result_number=max(limit * 2, 4),
             include_history=False,
+            # Only history windows are used: no file results, no shared recall.
+            file_result_number=0,
         )
         history_ids = list(dict.fromkeys(item.entry_id for item in result.history_results))
     except KnowledgeError:

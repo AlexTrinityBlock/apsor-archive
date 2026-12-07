@@ -26,6 +26,7 @@ Mid-workflow checkpoints inside a scoped session must use
 transaction-local role and RLS settings.
 """
 
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
 
@@ -214,8 +215,11 @@ async def share_recipient_scope(session: AsyncSession) -> AsyncIterator[AsyncSes
 
     Requires an authenticated account context: the policies match share rows
     addressed to ``app.user_id``, so without it nothing becomes visible. The
-    marker is cleared on exit (also on error), so later statements in the same
-    request transaction see only the caller's own archive again.
+    marker is cleared on every exit, so later statements in the same request
+    transaction see only the caller's own archive again. When it cannot be
+    cleared (an aborted transaction, a cancellation during the reset), the
+    session is invalidated: its connection is discarded and the transaction
+    holding the marker goes with it, so no later statement can run under it.
     """
     user_id = (
         await session.execute(
@@ -226,16 +230,25 @@ async def share_recipient_scope(session: AsyncSession) -> AsyncIterator[AsyncSes
     if not user_id:
         raise PermissionError("share scope requires an account context")
     await _set_local_setting(session, SHARE_SCOPE_SETTING, SHARE_SCOPE_RECIPIENT)
+    completed = False
     try:
         yield session
-    except BaseException:
-        # A failed statement aborts the transaction, which then rolls back and
-        # takes the transaction-local marker with it; resetting could only add
-        # a second error on top of the real one.
-        with suppress(Exception):
+        completed = True
+    finally:
+        try:
             await _set_local_setting(session, SHARE_SCOPE_SETTING, "")
-        raise
-    await _set_local_setting(session, SHARE_SCOPE_SETTING, "")
+        except BaseException:
+            await _discard_session(session)
+            # After a failure in the block its own error keeps propagating;
+            # a reset that fails after a clean block is the error.
+            if completed:
+                raise
+
+
+async def _discard_session(session: AsyncSession) -> None:
+    """Drop the session's connection so a lingering share marker dies with it."""
+    with suppress(Exception):
+        await asyncio.shield(session.invalidate())
 
 
 async def commit_and_reapply(session: AsyncSession, user_id: int, role: str) -> None:

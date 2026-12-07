@@ -538,6 +538,22 @@ def _verify_share_function(connection: Connection) -> None:
         "recipient_user_id" in source and "app.user_id" in source,
         "file_share_covers must match only shares addressed to app.user_id",
     )
+    _require("public.file_share" in source, "file_share_covers must name public.file_share")
+    grants = (
+        connection.execute(
+            text(
+                "SELECT has_function_privilege('apsor_app', p.oid, 'EXECUTE') AS app, "
+                # A NULL acl is the default, which lets PUBLIC execute.
+                "p.proacl IS NULL OR EXISTS (SELECT 1 FROM aclexplode(p.proacl) a "
+                "WHERE a.grantee = 0 AND a.privilege_type = 'EXECUTE') AS public "
+                "FROM pg_proc p WHERE p.proname = 'file_share_covers'"
+            )
+        )
+        .mappings()
+        .one()
+    )
+    _require(grants["app"], "apsor_app must execute file_share_covers")
+    _require(not grants["public"], "PUBLIC must not execute file_share_covers")
 
 
 def _verify_chunk_share_policy(entry: Any) -> None:

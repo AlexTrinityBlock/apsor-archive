@@ -348,6 +348,7 @@ class SearchService:
         terms: list[str],
         *,
         include_history: bool,
+        include_shared: bool,
     ) -> tuple[_Ranked, list[HistorySearchResultSchema], int, int]:
         """Embed once, then run one pool per archive kind and the history pool.
 
@@ -373,7 +374,7 @@ class SearchService:
         async def count_then_shared() -> tuple[int, SharedRecall]:
             # One session, one statement at a time: the count, then the recall.
             scanned = await self.chunk_repository.count_current()
-            if self.shared is None or embedding is None:
+            if self.shared is None or embedding is None or not include_shared:
                 return scanned, SharedRecall([], {})
             return scanned, await self.shared.recall(embedding, limit=self.candidate_limit)
 
@@ -470,8 +471,13 @@ class SearchService:
         # index version and name. A revoked share or any owner change is a new
         # key, so no cached shared hit outlives its share. The key stays in
         # the caller's own namespace, so it is never served to another account.
+        # A search that keeps no file results (history-only callers) never
+        # reads shared files at all.
+        include_shared = self.shared is not None and file_limit > 0
         shared_fingerprint = (
-            await self.shared.cache_fingerprint() if self.shared is not None else "-"
+            await self.shared.cache_fingerprint()
+            if self.shared is not None and include_shared
+            else "-"
         )
         key = user_cache_key(
             self.user_id,
@@ -502,7 +508,13 @@ class SearchService:
                 history_results,
                 history_vector_candidates,
                 chunks_scanned,
-            ) = await self._retrieve(lanes, cleaned, terms, include_history=include_history)
+            ) = await self._retrieve(
+                lanes,
+                cleaned,
+                terms,
+                include_history=include_history,
+                include_shared=include_shared,
+            )
 
         grouped: dict[str, list[tuple[RecalledChunk, float, set[str]]]] = defaultdict(list)
         for chunk_id in archive.ordered_ids():

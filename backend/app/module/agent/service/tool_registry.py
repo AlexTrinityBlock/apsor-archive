@@ -2392,6 +2392,8 @@ async def _past_replies(
             query,
             result_number=max(limit * 2, 4),
             include_history=True,
+            # Only history windows are used: no file results, no shared recall.
+            file_result_number=0,
         )
     except KnowledgeError:
         return []
