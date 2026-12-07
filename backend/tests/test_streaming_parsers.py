@@ -265,44 +265,21 @@ def test_copy_file_copies_the_object_as_a_stream(
     assert list(spool_dir.iterdir()) == []
 
 
-# ----------------------------------------------------- chat images, frames
+# ----------------------------------------------------- chat uploads, frames
 
 
-def test_chat_image_upload_and_content_stream(
-    client: TestClient,
-    spool_dir: Path,
-    no_whole_reads: LocalFileStorage,
-) -> None:
-    uploaded = client.post(
-        "/api/v1/agent/attachments",
-        files={"file": ("pasted.png", _png_bytes(64, 48), "image/png")},
-    )
-    assert uploaded.status_code == 201, uploaded.text
-    attachment = uploaded.json()
-    assert (attachment["width"], attachment["height"]) == (64, 48)
-    assert list(spool_dir.iterdir()) == []
-
-    content = client.get(attachment["content_url"])
-    assert content.status_code == 200
-    assert content.headers["content-length"] == str(attachment["size_bytes"])
-    assert len(content.content) == attachment["size_bytes"]
-    with Image.open(io.BytesIO(content.content)) as image:
-        assert image.size == (64, 48)
-
-
-def test_chat_image_limit_is_enforced_while_streaming(
+def test_chat_upload_limit_is_enforced_while_streaming(
     client: TestClient,
     settings: Any,
     spool_dir: Path,
 ) -> None:
-    limit = settings.chat_attachment_max_bytes
+    limit = settings.max_upload_bytes
     oversized = client.post(
-        "/api/v1/agent/attachments",
+        "/api/v1/files/chat-uploads",
         files={"file": ("big.png", b"\x89PNG" + b"0" * (limit + 10), "image/png")},
     )
     assert oversized.status_code == 413, oversized.text
-    assert oversized.json()["error"] == "agent_chat_attachment_too_large"
-    assert str(limit + 1) in oversized.json()["detail"]
+    assert oversized.json()["error"] == "file_too_large"
     assert list(spool_dir.iterdir()) == []
 
 

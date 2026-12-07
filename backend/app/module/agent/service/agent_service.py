@@ -193,9 +193,7 @@ from app.module.agent.model.agent_model import (
     AgentRunModel,
 )
 from app.module.agent.protocol.agent_repository_protocol import AgentRepositoryProtocol
-from app.module.agent.protocol.chat_attachment_service_protocol import (
-    ChatAttachmentServiceProtocol,
-)
+from app.module.agent.protocol.chat_file_protocol import ChatFilesProtocol
 from app.module.agent.protocol.chat_generator_protocol import (
     ChatGeneratorProtocol,
     ChatResult,
@@ -379,7 +377,7 @@ class AgentService:
         default_model: str,
         config: AgentRuntimeConfig,
         system_prompt_service: SystemPromptService,
-        chat_attachments: ChatAttachmentServiceProtocol,
+        chat_files: ChatFilesProtocol,
         server_timezone: str = "Asia/Taipei",
         active_provider: str = "",
         web_search_provider: str = "none",
@@ -420,7 +418,7 @@ class AgentService:
         self.default_model = default_model
         self.config = config
         self.system_prompt_service = system_prompt_service
-        self.chat_attachments = chat_attachments
+        self.chat_files = chat_files
         self.server_timezone = server_timezone
         self.companion_runs = companion_runs
         self.companion_context = companion_context
@@ -854,12 +852,12 @@ class AgentService:
         if conversation.status != "active":
             raise AgentConversationArchivedError(conversation_id)
         content = payload.content.strip()
-        attachment_ids = tuple(payload.attachment_ids)
-        attachments = await self.chat_attachments.prepare_for_message(attachment_ids)
+        attachments = await self.chat_files.prepare(
+            tuple(payload.file_ids),
+            vision_enabled=self._vision_enabled(),
+        )
         if not content and not attachments:
-            raise AgentInvalidEntryError(
-                "A message needs text or at least one temporary chat image."
-            )
+            raise AgentInvalidEntryError("A message needs text or at least one file.")
         await self._ensure_chat_allowed()
         now = utcnow()
         time_context = current_time_block(
@@ -925,7 +923,6 @@ class AgentService:
             page_context_draft=page_context_draft,
             page_context_key=page_context_key,
             request_id=payload.request_id,
-            attachment_ids=attachment_ids,
             now=now,
         )
         return AgentTurnState(
@@ -1248,6 +1245,7 @@ class AgentService:
             keep_plot_run_id=run_id,
             use_baseline=not fitted,
             offered_tools=lambda context: self._offered_tool_list(context, run_id),
+            vision_enabled=self._vision_enabled(),
         )
 
     async def _offered_tool_list(
@@ -1329,6 +1327,7 @@ class AgentService:
             model=self._current_model or None,
             chars_per_token=self._chars_per_token(),
             keep_plot_run_id=run_id,
+            vision_enabled=self._vision_enabled(),
         )
         if joined is None:
             joined = current - (await self._measure_transcript(boundary, run_id=run_id)).tokens
@@ -4132,18 +4131,22 @@ class AgentService:
         self,
         entries: Sequence[TranscriptEntry],
     ) -> list[TranscriptEntry]:
-        """Attach pasted chat images and earlier read_file image renditions.
+        """Attach the files sent with messages and earlier read_file image renditions.
 
         Both are materialized from stored references at provider-call time, so
-        the stored transcript never holds image bytes and a replayed request
-        carries the same bytes as the first one.
+        the stored transcript never holds image bytes or extracted text, and a
+        replayed request carries the same bytes as the first one.
         """
-        enriched = await self.chat_attachments.enrich_transcript(entries)
+        vision_enabled = self._vision_enabled()
+        enriched = await self.chat_files.enrich_transcript(
+            entries,
+            vision_enabled=vision_enabled,
+        )
         if self.tool_images is None:
             return enriched
         return await self.tool_images.enrich_transcript(
             enriched,
-            vision_enabled=self._vision_enabled(),
+            vision_enabled=vision_enabled,
         )
 
     async def _append_failure_assistant(

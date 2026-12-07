@@ -56,8 +56,6 @@ class AgentSettingsValuesSchema(BaseModel):
     auto_compaction_enabled: bool
     parallel_tools_enabled: bool
     save_memory_requires_approval: bool
-    chat_attachment_staged_ttl_hours: int = Field(ge=1, le=168)
-    chat_attachment_cleanup_interval_seconds: int = Field(ge=60, le=86_400)
     max_plot_points: int = Field(ge=100, le=50_000)
     max_plot_bytes: int = Field(ge=10_000, le=2_000_000)
     max_plot_nodes: int = Field(ge=1_000, le=500_000)

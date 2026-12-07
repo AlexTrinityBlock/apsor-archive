@@ -41,7 +41,7 @@ from tests.helpers import (
     create_text,
     use_keyword_embedder,
 )
-from tests.test_chat_attachments import upload_image
+from tests.test_chat_uploads import upload_chat_file
 
 DEFAULT_RUNTIME_CONFIG = seed_runtime_config()
 PERSONA_RULES = DEFAULT_RUNTIME_CONFIG.template(TEMPLATE_PERSONA_RULES)
@@ -232,12 +232,12 @@ def test_attachment_names_offer_topical_lore(
     seeded_story: tuple[KeywordEmbedder, int],
 ) -> None:
     """Only attachment display names are read (never bytes) to find a memory."""
-    attachment = upload_image(client, "seed-packets.png")
+    uploaded = upload_chat_file(client, "seed-packets.png")
     client.app.state.agent_chat_generator = FakeChatGenerator([text_result("ok.")])
     turn = _send(
         client,
         _conversation(client),
-        {"content": "Look at this.", "attachment_ids": [attachment["id"]]},
+        {"content": "Look at this.", "file_ids": [uploaded["file_id"]]},
     )
     assert _user(turn)["data"]["companion_context_ids"][0] == str(seeded_story[1])
 

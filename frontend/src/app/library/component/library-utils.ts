@@ -25,6 +25,12 @@ import type {
   PathListingSchema,
 } from "../../generated-apis-types/schemas";
 
+export {
+  ACCEPTED_FILE_HINT,
+  ACCEPTED_FILE_TYPES,
+  isAcceptedFileName,
+} from "../../../lib/archive-file-types";
+
 /** Upload ceiling enforced by the API, mirrored here for a faster hint. */
 export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
 
@@ -413,41 +419,6 @@ export async function waitForIngestedFile(
   return getFile(job.file_id, { signal: options.signal });
 }
 
-export const ACCEPTED_FILE_TYPES =
-  ".md,.markdown,.txt,.csv,.json,.jsonl,.toml,.ini,.env,.log,.html,.htm,.svg,.xml,.css,.js,.yaml,.yml,.pdf,.docx,.pptx,.xlsx,.xls,.xlsm,.ods,.jpg,.jpeg,.png,.webp";
-
-const ALLOWED_EXTENSIONS = [
-  ".md",
-  ".markdown",
-  ".txt",
-  ".csv",
-  ".json",
-  ".jsonl",
-  ".toml",
-  ".ini",
-  ".env",
-  ".log",
-  ".html",
-  ".htm",
-  ".svg",
-  ".xml",
-  ".css",
-  ".js",
-  ".yaml",
-  ".yml",
-  ".pdf",
-  ".docx",
-  ".pptx",
-  ".xlsx",
-  ".xls",
-  ".xlsm",
-  ".ods",
-  ".jpg",
-  ".jpeg",
-  ".png",
-  ".webp",
-] as const;
-
 /** Reads a positive integer from a query parameter without accepting prefixes. */
 export function parsePositiveInt(raw: string | null): number | null {
   if (!raw || !/^\d+$/.test(raw)) {
@@ -487,12 +458,6 @@ export function normalizeArchivePath(value: string): string {
 export function hasFileName(path: string): boolean {
   const segments = path.split("/").filter(Boolean);
   return segments.length > 0;
-}
-
-/** Returns true when the browser-selected file carries a supported suffix. */
-export function isAcceptedFileName(name: string): boolean {
-  const lower = name.toLowerCase();
-  return ALLOWED_EXTENSIONS.some((extension) => lower.endsWith(extension));
 }
 
 /** Whether a stored path is a Markdown document the editor can open. */
@@ -675,10 +640,6 @@ export function remapArchivePath(
   }
   return `${target}${path.slice(source.length)}`;
 }
-
-/** The allowed-type hint shared by the intake dialog and the drag-and-drop tray. */
-export const ACCEPTED_FILE_HINT =
-  ".md, .markdown, .txt, .csv, .json, .jsonl, .toml, .ini, .env, .log, .html, .htm, .svg, .xml, .css, .js, .yaml, .yml, .pdf, .docx, .pptx, .xlsx, .xls, .xlsm, .ods, .jpg, .jpeg, .png, .webp";
 
 /** The compact type pill shown on file cards. */
 export function fileKindLabel(rawPath: string): string {

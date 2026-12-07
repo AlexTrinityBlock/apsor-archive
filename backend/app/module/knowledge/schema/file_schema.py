@@ -215,6 +215,49 @@ class DirectorySchema(BaseModel):
     depth: int
 
 
+class FileBriefSchema(BaseModel):
+    """Name, type, and size of one readable file id (a chat upload's reference).
+
+    ``indexed`` is false while the id is reserved by a queued upload whose
+    version the worker has not published yet.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    id: int
+    file_name: str
+    raw_file_path: str
+    mime_type: str
+    size_bytes: int
+    indexed: bool
+
+
+class ChatUploadSchema(BaseModel):
+    """One file uploaded from the chat composer into the chat-upload folder.
+
+    ``file_id`` is reserved at once, so the message can name the file while
+    ``job_id`` is still being ingested.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    file_id: int
+    job_id: int
+    folder: DirectorySchema
+    path: str
+    file_name: str
+    mime_type: str
+    size_bytes: int
+
+
+class ChatUploadFolderSchema(BaseModel):
+    """The account's chat-upload folder, or ``null`` before the first upload."""
+
+    model_config = ConfigDict(frozen=True)
+
+    folder: DirectorySchema | None
+
+
 class FolderRenameSchema(BaseModel):
     """Rename one folder in place; the parent folder never changes."""
 

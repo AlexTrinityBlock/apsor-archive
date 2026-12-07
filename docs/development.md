@@ -193,7 +193,7 @@ the filename caption, stored original, path listing, and search result; its R2
 case exercises the adapter with a fake client and checks missing-object
 translation without network access.
 
-The latest migration is `a7d3e9c1f5b2`. The migrations after `agent_config` on
+The latest migration is `e3c9a7d1f5b8`. The migrations after `agent_config` on
 this branch are:
 
 - `f3c8d5a1b7e2` drops the turn-wide tool-result budget;
@@ -421,7 +421,7 @@ this branch are:
   downgrade restores the columns with the former `precise` shape (256 estimated
   tokens, 32 overlap), maps a file top-k of 16 to `precise`, 8 to `balanced`,
   and anything else to `custom`, and turns `system` jobs into `root` jobs;
-- `a7d3e9c1f5b2` (current head, "life stories in memory") moves every life
+- `a7d3e9c1f5b2` ("life stories in memory") moves every life
   story, drafts included, into an owner `memory` row (`subject =
   'life_story'`), links `companion_generated_story.memory_id` with an
   owner-safe composite foreign key, drops its `text` column, and adds the two
@@ -434,7 +434,28 @@ this branch are:
   ref left), and adds the `memory_identity_fixed` and
   `memory_life_story_guard` triggers last. The downgrade drops the triggers
   first and restores the text and every rewritten value; the result is
-  data-identical (column order and sequence values may differ).
+  data-identical (column order and sequence values may differ);
+- `c8f2e4a6b9d1` ("shared file search") adds the invoker function
+  `file_share_covers(owner, file_id, path)`, recreates `file_share_read` on
+  it, and adds the SELECT-only `chunk_share_read` policy so a recipient's
+  shared-with-me search reads the current file chunks of files shared with
+  it, only under `app.share_scope = 'recipient'`. The downgrade drops the
+  chunk policy and the function and restores the inline predicate;
+- `bff9e9e9f736` ("vector search settings") adds the global
+  `vector_search_config` table (read-all, root-write) for the recall mode
+  (`exact` or `hnsw`) and pgvector's HNSW build and query parameters,
+  seeded with the defaults. The worker builds the HNSW index itself
+  (`CREATE INDEX CONCURRENTLY` cannot run in a migration); the downgrade
+  drops every managed HNSW index;
+- `e3c9a7d1f5b8` (current head, "chat uploads as files") adds
+  `folder.system_role` (`chat_upload`, unique per owner), copies every
+  still-stored `agent_chat_attachment` row into the owner-only
+  `chat_upload_backfill` ledger, and drops that table and the two
+  chat-image lifetime columns of `agent_config`. Moving bytes needs storage
+  and an ingest job, so the worker's backfill does it after the upgrade. The
+  downgrade recreates the old schema, restores the rows not moved yet as live
+  attachments and the moved ones as soft-deleted rows with their transcript
+  items in the old shape; moved images stay archive files.
 
 Earlier, `e7a1c4b9d2f6` created the singleton `agent_config` table and seeded
 row `1`. The integration suite runs the migration chain on a disposable

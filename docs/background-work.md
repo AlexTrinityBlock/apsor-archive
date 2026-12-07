@@ -11,7 +11,7 @@ That row is called a **job**. The set of jobs is the work queue, and it lives in
 - **RabbitMQ** is an optional doorbell. It rings the worker the moment a job is queued so the worker does not have to wait for its next poll. If the doorbell is broken or missing, the worker simply checks the database every second.
 - **Valkey** (a Redis-compatible in-memory store) is a disposable notebook. It holds caches and live progress messages. If it is wiped or unreachable, nothing is lost; things are just a little slower until it fills up again.
 
-Besides ingestion, the worker runs a handful of small housekeeping loops (cleaning temporary chat images, indexing conversation history, drawing thumbnails for old files, filling in missing embeddings, and so on). Each one is described below, together with how it stays inside one account's privacy boundary and what happens if the worker is killed in the middle.
+Besides ingestion, the worker runs a handful of small housekeeping loops (indexing conversation history, drawing thumbnails for old files, filling in missing embeddings, and so on). Each one is described below, together with how it stays inside one account's privacy boundary and what happens if the worker is killed in the middle.
 
 Related documents: [architecture](./architecture.md), [configuration](./configuration.md), [features](./features.md), [security](./security.md), [chunks and retrieval](./chunks-and-retrieval.md), [storage](./storage.md).
 
@@ -46,7 +46,7 @@ Related documents: [architecture](./architecture.md), [configuration](./configur
 
 `backend/app/bootstrap.py` builds the same resources (database, cache, progress bus, storage, secret cipher, AI runtime) for both processes. The worker then adds `BackgroundServices`, the set of loops.
 
-**Single-process development mode.** With `APSOR_INGEST_WORKER_ENABLED=true` (default `false`) the API also runs the ingest loop, the RabbitMQ consumer, the chat-image cleanup, the history indexer, and the storage cleanup worker inside its own process (`backend/app/main.py`). The thumbnail, embedding, life-story, file-index-rebuild, window re-index, chunk-range, and vector maintenance loops are started only by the dedicated worker. Both modes use the same PostgreSQL queue and the same lease, so either one can finish a queue the other left behind.
+**Single-process development mode.** With `APSOR_INGEST_WORKER_ENABLED=true` (default `false`) the API also runs the ingest loop, the RabbitMQ consumer, the chat-upload backfill, the history indexer, and the storage cleanup worker inside its own process (`backend/app/main.py`). The thumbnail, embedding, life-story, file-index-rebuild, window re-index, chunk-range, and vector maintenance loops are started only by the dedicated worker. Both modes use the same PostgreSQL queue and the same lease, so either one can finish a queue the other left behind.
 
 `apsor-archive worker --once` runs each loop exactly once (a drain for the loops that have one) and exits; it is meant for tests and debugging.
 
@@ -133,7 +133,7 @@ All three `source_kind` values go through the same worker pipeline and the same 
 | --- | --- | --- | --- |
 | Ingestion | `ingest-worker` | continuous; `poll_seconds` (1 s) when idle | worker; API dev mode |
 | RabbitMQ consumer | `ingest-rabbitmq-consumer` | event driven | worker; API dev mode |
-| Chat attachment cleanup | `chat-attachment-cleanup` | 900 s, configurable | worker; API dev mode |
+| Chat upload backfill | `chat-upload-backfill` | at start; retried every 300 s only while a row waits, then stops | worker; API dev mode |
 | Conversation history indexer | `conversation-history-indexer` | batches of 100 back to back; 30 s when idle | worker; API dev mode |
 | Thumbnail backfill | `file-thumbnail-backfill` | batches of 50 back to back; 60 s when idle | worker only |
 | Embedding backfill | `embedding-backfill` | batches of 32 back to back; 30 s when idle or breaker open | worker only |
@@ -154,9 +154,9 @@ Described in section 2. After a crash: leases expire, startup recovery requeues 
 
 See [section 7](#7-rabbitmq). After a crash the unacknowledged message is redelivered, and the job is re-read from the database either way.
 
-### 4.3 Chat attachment cleanup
+### 4.3 Chat upload backfill
 
-*What it does.* When someone pastes an image into the chat but never sends the message, the picture sits in temporary storage (`users/{user_id}/chat-temp/...`). This loop deletes staged images older than `chat_attachment_staged_ttl_hours` (default 1 hour, stored in `agent_config`; images attached to a sent message are durable and never selected). *Cadence.* Immediately, then every `chat_attachment_cleanup_interval_seconds` (default 900); both values are reread each cycle. *RLS.* The maintenance session returns attachment references only; each row is claimed and soft-deleted inside its owner's session, and the stored object is removed only after that claim succeeds. *Crash.* Nothing is lost: an expired row is simply found again next cycle.
+*What it does.* Earlier releases kept pasted chat images in a temporary area (`agent_chat_attachment`). Migration `e3c9a7d1f5b8` copied every image still stored into the `chat_upload_backfill` ledger and dropped that table; this loop moves each one into its owner's chat-upload folder as an ordinary file. For each row it reads the old object (a missing object marks the row `missing`, and the transcript keeps a "no longer available" note), uploads the bytes through the normal chat-upload path (staged original, durable ingest job, reserved file id), rewrites every transcript item that named the image to name the file, and marks the row `moved`, all in one transaction. Only after that commit is the old object deleted and the row marked `done`. *Cadence.* Once at start; it repeats every 300 seconds only while a row is still `pending` or `moved`, and stops when the ledger is settled (a fresh install has nothing to do). *RLS.* The maintenance session returns row and owner ids only; every read, upload, and rewrite happens in the owner's session. *Crash.* Idempotent: a crash before the commit leaves the row `pending` (at worst an unreferenced copy in storage); after it, the row is `moved` and only the deletion repeats. A row whose read or upload fails five times is `failed`; so is a `moved` row whose old object could not be deleted after five attempts (the attempt count restarts when a row is moved, and its file id is kept). Either way the row stays in the ledger as the record.
 
 ### 4.4 Conversation history indexer
 
@@ -203,7 +203,7 @@ These never start by themselves; an operator runs them. Inside Docker, run them 
 | `apsor-archive reindex-pages [--user ID] [--limit N] [--dry-run]` | Queues one `reingest` job with `reingest_mode = 'pages'` for each current PDF, DOCX, and PPTX file whose `file.page_index_version` is NULL, so its chunks gain page numbers. Owner ids come from a maintenance session; candidates and job writes happen in each owner's session. A file that ever had a page re-index job (any status) is never queued twice. The worker does the actual work, under the account's usual allowances. |
 | `apsor-archive reset-root-password`, `init-root`, `show-initial-root-password` | Host-side root-account recovery (`backend/app/root_cli.py`). |
 | `python -m script.backfill_thumbnails --dry-run` or `--apply [--user-id N] [--regenerate]` | One-off equivalent of the thumbnail loop, to finish the work immediately or redraw after a renderer change. Counts only in the output. |
-| `script/migrate_storage_to_r2.py`, `migrate_storage_user_prefix.py`, `migrate_chat_attachments_durable.py` | One-off storage migrations (`--dry-run` / `--apply`): move originals to R2, move keys under `users/{user_id}/...`, and make chat attachments durable. |
+| `script/migrate_storage_to_r2.py`, `migrate_storage_user_prefix.py` | One-off storage migrations (`--dry-run` / `--apply`): move originals to R2 and move keys under `users/{user_id}/...`. |
 | `script/export_openapi.py`, `script/ingest_wikipedia.py` | Developer tools: export the OpenAPI document; load sample Wikipedia articles through the API. |
 
 ## 6. Valkey

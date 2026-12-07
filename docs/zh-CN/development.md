@@ -179,7 +179,7 @@ root/user 生命周期、强制更改密码、一次性临时密码、禁用/重
 文字、已存储原始文件、路径列表和搜索结果；其 R2 用例使用假客户端
 演练适配器，并在无网络访问的情况下检查缺失对象的转换。
 
-最新的迁移是 `a7d3e9c1f5b2`。此分支上
+最新的迁移是 `e3c9a7d1f5b8`。此分支上
 `agent_config` 之后的迁移是：
 
 - `f3c8d5a1b7e2` 删除轮次范围的工具结果预算；
@@ -352,7 +352,10 @@ root/user 生命周期、强制更改密码、一次性临时密码、禁用/重
 - `c5f2a8d1e7b3`（“默认搜索 top-k 16”；它接在 `b8e1d4a6c2f9` 之后）把仍保有旧默认值的已存储数据行（文件段落数为 30 的 `precise`，以及记忆与摘要的 top-k 30）改为 16，并把 `memory_search_top_k` 与 `summary_search_top_k` 的服务器默认值设为 16。降级会反向还原；
 - `e3a7c9b5d2f1`（“top-k 以候选池为上限”；它接在 `c5f2a8d1e7b3` 之后）把 `file_index_config` 上三个 `*_search_top_k_range` 检查约束放宽为只要求 `>= 1`，因为上限现在是搜索候选池，由 API 强制执行。降级会把大于 30 的值夹到 30，并还原 `BETWEEN 1 AND 30`；
 - `b4e8d2a6c9f3`（“统一窗口分块”；它接在 `e3a7c9b5d2f1` 之后）从 `file_index_config` 删除分块形状列 `preset`、`chunk_unit`、`chunk_size` 与 `chunk_overlap`（及其检查约束），从 `file_index_rebuild_job` 删除 `target_profile`，从 `file_ingest_job` 删除 `chunk_profile`，并允许 `requested_by = 'system'`。不会改动任何分块：之后由 worker 的窗口重新索引重新切分较旧的文件与记忆。降级会以原先的 `precise` 形状（256 个估算词元、32 重叠）还原这些列，把文件 top-k 为 16 映射为 `precise`、8 映射为 `balanced`、其他值映射为 `custom`，并把 `system` 任务改为 `root` 任务；
-- `a7d3e9c1f5b2`（当前 head，“人生故事移入记忆”）把每则人生故事（包括草稿）移入所有者的 `memory` 行（`subject = 'life_story'`），以所有者安全的复合外键关联 `companion_generated_story.memory_id`，删除其 `text` 列，并在 `memory` 上新增两条伙伴管理策略（仅限人生故事，SELECT 与 UPDATE）。它在精确的 JSON 路径上改写对话记录中的结构性 `g-<id>` 引用，把改写前内容保存在 `life_story_ref_rewrite`、引用映射保存在 `life_story_ref_map`（两者都仅限所有者），为每个账号与馆员排入一个 `sync` 任务让 worker 切分窗口，并自我检查（第二次改写不改变任何值；没有无所有者或孤立的人生故事；没有残留的已映射引用），最后新增 `memory_identity_fixed` 与 `memory_life_story_guard` 触发器。降级会先删除触发器，再还原文本与每个被改写的值；结果在数据上完全相同（列顺序与序列值可能不同）。
+- `a7d3e9c1f5b2`（“人生故事移入记忆”）把每则人生故事（包括草稿）移入所有者的 `memory` 行（`subject = 'life_story'`），以所有者安全的复合外键关联 `companion_generated_story.memory_id`，删除其 `text` 列，并在 `memory` 上新增两条伙伴管理策略（仅限人生故事，SELECT 与 UPDATE）。它在精确的 JSON 路径上改写对话记录中的结构性 `g-<id>` 引用，把改写前内容保存在 `life_story_ref_rewrite`、引用映射保存在 `life_story_ref_map`（两者都仅限所有者），为每个账号与馆员排入一个 `sync` 任务让 worker 切分窗口，并自我检查（第二次改写不改变任何值；没有无所有者或孤立的人生故事；没有残留的已映射引用），最后新增 `memory_identity_fixed` 与 `memory_life_story_guard` 触发器。降级会先删除触发器，再还原文本与每个被改写的值；结果在数据上完全相同（列顺序与序列值可能不同）；
+- `c8f2e4a6b9d1`（“共享文件搜索”）新增 invoker 函数 `file_share_covers(owner, file_id, path)`，以它重建 `file_share_read`，并新增仅 SELECT 的 `chunk_share_read` 策略，让接收者的“与我共享”搜索只在 `app.share_scope = 'recipient'` 下读取共享给它的文件的当前分块。降级会删除分块策略与函数，并还原内联的条件；
+- `bff9e9e9f736`（“向量搜索设置”）新增全局的 `vector_search_config` 数据表（所有人可读、仅 root 可写），保存召回模式（`exact` 或 `hnsw`）与 pgvector 的 HNSW 构建及查询参数，并以默认值初始化。HNSW 索引由 worker 自行构建（`CREATE INDEX CONCURRENTLY` 无法在迁移中运行）；降级会删除每个受管理的 HNSW 索引；
+- `e3c9a7d1f5b8`（当前 head，“聊天上传成为文件”）新增 `folder.system_role`（`chat_upload`，每个所有者唯一），把每个仍有存储的 `agent_chat_attachment` 行复制到仅限所有者的 `chat_upload_backfill` 账本，并删除该数据表以及 `agent_config` 的两个聊天图片存活时间列。移动字节需要存储与摄取任务，因此由 worker 的回填在升级之后完成。降级会重建旧的 schema，把尚未移动的行还原为有效的附件，把已移动的行还原为软删除的行，并把它们的对话记录项目还原为旧形式；已移动的图片仍是档案文件。
 
 更早的时候，`e7a1c4b9d2f6` 创建了单例 `agent_config` 表并预置了
 第 `1` 行。集成测试套件在一次性 PostgreSQL 数据库上运行迁移链，

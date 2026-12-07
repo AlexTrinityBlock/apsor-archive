@@ -10,12 +10,15 @@ import type { AgentPageContextSchema } from './agentPageContextSchema';
  * Append one user entry and start a run.
  */
 export interface AgentMessageCreateSchema {
-  /** Staged temporary chat image ids; at most four per message. */
-  attachment_ids?: number[];
   client_timezone?: string | null;
   client_utc_offset_minutes?: number | null;
   /** @maxLength 32000 */
   content?: string;
+  /**
+     * Archive file ids sent with the message (chat uploads); at most 8.
+     * @maxItems 8
+     */
+  file_ids?: number[];
   page_context?: AgentPageContextSchema | null;
   request_id?: string | null;
 }

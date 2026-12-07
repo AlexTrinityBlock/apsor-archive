@@ -86,11 +86,7 @@ export const settings = {
     groupToolsTitle: "Tool execution",
     groupToolsDescription:
       "How many tools may run at once. One tool result may use up to a quarter of the compaction threshold; calls that run at once split it evenly.",
-    groupAttachmentsSlot: "Group 03",
-    groupAttachmentsTitle: "Chat image lifetime",
-    groupAttachmentsDescription:
-      "Unsent images are discarded from the composer immediately; this TTL is the backend sweep for abandoned uploads. Sent images move to durable storage and are not swept.",
-    groupCompactionSlot: "Group 04",
+    groupCompactionSlot: "Group 03",
     groupCompactionTitle: "Compaction detail",
     groupCompactionDescription:
       "How much material your librarian keeps in the handoff note it writes for itself when older turns are folded away.",
@@ -118,14 +114,6 @@ export const settings = {
     fieldPlotNodesUnit: "nodes",
     fieldPlotNodesHint:
       "Maximum JSON nodes walked in one figure; must be at least the data point limit. Default 100,000.",
-    fieldStagedTtlLabel: "Staged image TTL",
-    fieldStagedTtlUnit: "hours",
-    fieldStagedTtlHint:
-      "Unsent composer images older than this are removed. Default 1 hour; maximum 168.",
-    fieldCleanupIntervalLabel: "Cleanup interval",
-    fieldCleanupIntervalUnit: "seconds",
-    fieldCleanupIntervalHint:
-      "How often the worker checks for expired staged images. Default 900 seconds.",
     compactionBudgetLabel: "Room for carried requests",
     compactionBudgetValue: "{chars} characters",
     compactionBudgetHint:

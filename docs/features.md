@@ -96,19 +96,22 @@ result carries its source, chunk number, and time.
   answer, ask it later, and keep the answer, its citations, the run status, and
   a link to the conversation on the same row. Editing the question clears the
   stale answer instead of leaving a mismatched pair on screen.
-- **Chat images are temporary.** A screenshot pasted into the chat composer is
-  uploaded immediately, with per-image byte progress, to the signed-in account's
-  `users/{user_id}/chat-temp/` object-storage area, downscaled, re-encoded, and
-  listed in a removable temporary-image manager. Sending stays disabled until
-  every selected image is stored. Removing an unsent image or leaving the chat
-  aborts its upload and discards the staged row immediately; staged images left
-  behind by a closed tab expire after the database-configured lifetime (one hour
-  by default). Sending a message promotes
-  the object to `users/{user_id}/chat-images/` before claiming the row, so sent
-  images are durable until the owner deletes them. The provider receives an
-  OpenAI-compatible `image_url` part. Deleting a chat image removes the object
-  and leaves an honest placeholder in the transcript. Chat images are not
-  archive files and are not searchable.
+- **Chat uploads are archive files.** A file added in the chat composer
+  (picked, dropped, or a pasted screenshot; any type the Library accepts, up
+  to 8 per message) is uploaded at once, with byte progress and cancel, into
+  the account's **chat-upload folder** ("Chat uploads", named in the reader's
+  language when it is first created) and ingested like any other upload:
+  stored original, durable ingest job, versions, search. The folder is marked
+  by a flag, not by its name, so it can be renamed; if it is deleted, the next
+  chat upload creates a fresh one. A taken file name gets a numbered suffix.
+  The message names each file by its archive id; the agent sees one line per
+  file (`[file:123 name="screenshot.png" type="image/png" size=...]`) and reads
+  the contents itself with `read_file`, in segments. A vision-capable model
+  also sees an image inline (downscaled to 2,048 px). The transcript links
+  each file to the Library. The file lines the agent saw never change
+  afterwards; if a file is deleted later, `read_file` says so, and an image
+  the model saw becomes a short note. Removing a chip from the composer
+  never deletes the file.
 - **Images live in the File Library.** An image is a normal file record with its
   original bytes, path, and chunks. A vision-capable chat provider adds OCR,
   GitHub-Flavored Markdown tables, and a complete visual description; the OCR
@@ -759,13 +762,11 @@ The tables are:
 - `agent_approval` — one durable pending/approved/rejected/expired human decision
   for a confirmation-required tool call, including validated arguments, a safe
   preview, and the loop snapshot used to resume the waiting run.
-- `agent_chat_attachment` — chat images owned by one account, with the
-  object-storage key, sanitized metadata, and an optional link to the user entry
-  that sent them. Unsent images live under `users/{user_id}/chat-temp/`; sending
-  promotes them to `users/{user_id}/chat-images/`. Rows are soft-deleted.
+- `chat_upload_backfill` — the owner-only ledger of the one-time move of the
+  retired temporary chat images into each owner's chat-upload folder (old
+  attachment id to new file id).
 - `agent_config` — the singleton runtime configuration (`id=1`) holding the
-  validated token, step, tool, page-context, compaction, and chat-image lifetime
-  limits.
+  validated token, step, tool, page-context, and compaction limits.
 
 User and assistant entries are also copied into the shared flat chunk index as
 `source_kind='history'`, with one row per 256-character window. The background
@@ -851,11 +852,8 @@ grep, `read_timeline`, the `trash` list and search, and move results).
 | `POST` | `/api/v1/agent/conversations/{conversation_id}/compact` | Append a manual compaction boundary |
 | `POST` | `/api/v1/agent/conversations/{conversation_id}/clear` | Append a reset boundary; transcript is preserved |
 | `POST` | `/api/v1/agent/conversations/{conversation_id}/fork` | Copy entries through an inclusive cutoff into a new thread |
-| `POST` | `/api/v1/agent/attachments` | Upload one temporary chat image (`multipart/form-data`, optional `client_token`) |
-| `POST` | `/api/v1/agent/attachments/cancel` | Idempotently discard a staged upload by `client_token` (`204`) |
-| `GET` | `/api/v1/agent/attachments?status=&limit=&offset=` | List the account's temporary chat images |
-| `GET` | `/api/v1/agent/attachments/{attachment_id}/content` | Stream one live temporary image |
-| `DELETE` | `/api/v1/agent/attachments/{attachment_id}` | Delete the object and soft-delete its row (`204`) |
+| `POST` | `/api/v1/files/chat-uploads` | Upload one chat file into the chat-upload folder (`multipart/form-data`: `file`, optional `folder_name`); `202` with the reserved `file_id` and the ingest `job_id` |
+| `GET` | `/api/v1/files/chat-uploads/folder` | The account's chat-upload folder, or `null` before the first chat upload |
 | `POST` | `/api/v1/agent/conversations/{conversation_id}/messages` | Append a user entry and run the loop |
 | `POST` | `/api/v1/agent/conversations/{conversation_id}/retry` | Retry the latest failed/cancelled run |
 | `GET` | `/api/v1/agent/conversations/{conversation_id}/approvals?status=` | Durable approvals, oldest first (default `pending`) |
@@ -870,9 +868,11 @@ grep, `read_timeline`, the `trash` list and search, and move results).
 | `POST` | `/api/v1/agent/settings/system-prompt/reset` | Replace every section with the four seeded defaults |
 
 `POST /api/v1/agent/conversations/{conversation_id}/messages` accepts
-`{content, attachment_ids?, request_id?, page_context?, client_timezone?,
-client_utc_offset_minutes?}` and `.../retry` accepts `{request_id?}`. Up to four
-staged chat images may be attached; text may be empty when an image is present.
+`{content, file_ids?, request_id?, page_context?, client_timezone?,
+client_utc_offset_minutes?}` and `.../retry` accepts `{request_id?}`. Up to eight
+of the account's own files may be sent (usually chat uploads; a file still
+being indexed counts); text may be empty when a file is present. Another
+account's or an unknown id is `422 agent_chat_file_invalid`.
 Both stream
 `text/event-stream` by default. The client timezone is stored with a
 server-rendered `<current_time>` block on each user entry; the block is appended
@@ -1371,7 +1371,7 @@ compaction turn appends a `pi.compaction` boundary:
   compactions only.
 - A message that is still waiting for its answer is never folded: the
   boundary leaves it out, and a copy of it follows the boundary whole (every
-  word, its chat images, its time and companion context, with
+  word, its files, its time and companion context, with
   `carried_from_entry_id` naming the original), then the newest page context.
   The assistant answers the copy; the chat shows the message once.
 - After a boundary, at least a quarter of the trigger must be new before the

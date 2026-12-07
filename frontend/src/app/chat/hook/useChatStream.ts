@@ -21,7 +21,7 @@ import {
 } from "../../i18n";
 import type { AgentApprovalSchema } from "../../generated-apis-types/schemas";
 import { invalidateConversation } from "../query";
-import type { ChatAttachmentView } from "../types";
+import type { ChatFileView } from "../types";
 import {
   applyStreamEvents,
   createStreamView,
@@ -46,7 +46,7 @@ interface UseChatStreamResult {
     conversationId: number,
     content: string,
     pageContext?: AgentPageContextPayload,
-    attachments?: readonly ChatAttachmentView[],
+    attachments?: readonly ChatFileView[],
   ) => Promise<void>;
   readonly retry: (conversationId: number, userContent?: string) => Promise<void>;
   /** Ask the agent to compact its own context now, streamed like a turn. */
@@ -105,7 +105,7 @@ export function useChatStream(
     async (
       conversationId: number,
       userContent: string,
-      userAttachments: readonly ChatAttachmentView[],
+      userAttachments: readonly ChatFileView[],
       pageContextKey: string | null,
       execute: (
         signal: AbortSignal,
@@ -233,7 +233,7 @@ export function useChatStream(
       conversationId: number,
       content: string,
       pageContext?: AgentPageContextPayload,
-      attachments: readonly ChatAttachmentView[] = [],
+      attachments: readonly ChatFileView[] = [],
     ) => {
       const trimmed = content.trim();
       if (trimmed.length === 0 && attachments.length === 0) {
@@ -248,7 +248,9 @@ export function useChatStream(
           streamAgentMessage({
             conversationId,
             content: trimmed,
-            attachmentIds: attachments.map((attachment) => attachment.id),
+            fileIds: attachments.flatMap((file) =>
+              file.fileId === null ? [] : [file.fileId],
+            ),
             pageContext,
             signal,
             onEvent,

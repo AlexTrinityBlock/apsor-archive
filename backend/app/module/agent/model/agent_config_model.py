@@ -8,8 +8,6 @@ from sqlalchemy.orm import Mapped, mapped_column
 from app.infrastructure.database.base import Base
 from app.module.agent.domain.agent_domain import (
     AUTO_COMPACTION_ENABLED,
-    CHAT_ATTACHMENT_CLEANUP_INTERVAL_SECONDS,
-    CHAT_ATTACHMENT_STAGED_TTL_HOURS,
     COMPACTION_BUDGET_CHARS,
     COMPACTION_DISPLAY_SUMMARY_CHARS,
     COMPACTION_LAST_USER_PERCENT,
@@ -63,14 +61,6 @@ class AgentConfigModel(Base):
         CheckConstraint(
             "compaction_trigger_percent BETWEEN 50 AND 95",
             name="compaction_trigger_percent_range",
-        ),
-        CheckConstraint(
-            "chat_attachment_staged_ttl_hours BETWEEN 1 AND 168",
-            name="chat_attachment_staged_ttl_range",
-        ),
-        CheckConstraint(
-            "chat_attachment_cleanup_interval_seconds BETWEEN 60 AND 86400",
-            name="chat_attachment_cleanup_interval_range",
         ),
         CheckConstraint(
             "max_plot_points BETWEEN 100 AND 50000",
@@ -163,18 +153,6 @@ class AgentConfigModel(Base):
         nullable=False,
         default=SAVE_MEMORY_REQUIRES_APPROVAL,
         server_default=text("true" if SAVE_MEMORY_REQUIRES_APPROVAL else "false"),
-    )
-    chat_attachment_staged_ttl_hours: Mapped[int] = mapped_column(
-        Integer,
-        nullable=False,
-        default=CHAT_ATTACHMENT_STAGED_TTL_HOURS,
-        server_default=text(str(CHAT_ATTACHMENT_STAGED_TTL_HOURS)),
-    )
-    chat_attachment_cleanup_interval_seconds: Mapped[int] = mapped_column(
-        Integer,
-        nullable=False,
-        default=CHAT_ATTACHMENT_CLEANUP_INTERVAL_SECONDS,
-        server_default=text(str(CHAT_ATTACHMENT_CLEANUP_INTERVAL_SECONDS)),
     )
     max_plot_points: Mapped[int] = mapped_column(
         Integer,

@@ -1043,6 +1043,17 @@ class ReservedFileWriteFailedError(FileRecordNotFoundError):
         )
 
 
+class FileIndexingError(KnowledgeError):
+    """A reserved upload id whose text the worker has not extracted yet."""
+
+    def __init__(self, file_id: int) -> None:
+        super().__init__(
+            f"File {file_id} was uploaded and is still being indexed, so its text "
+            "cannot be read yet. Try again in a moment."
+        )
+        self.file_id = file_id
+
+
 class ReservedFileAlreadyPublishedError(KnowledgeError):
     """A retried text job whose reserved id an earlier attempt already published."""
 

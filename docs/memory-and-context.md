@@ -311,8 +311,8 @@ The context is measured from what the provider itself reports
   Face's official `tokenizers` library off the event loop (about 0.5 ms per
   1,000 characters). The image build downloads that file from a pinned
   revision and checks its SHA-256; it is never committed and never fetched at
-  runtime. Every image added since that call (a pasted chat image or an image
-  the agent opened) is charged by its pixel size.
+  runtime. Every image added since that call (an image sent with a message or
+  an image the agent opened) is charged by its pixel size.
 - **No official counter.** An OpenAI-compatible gateway or an unknown model
   keeps the deterministic offline estimate for the delta only: non-CJK text
   uses the model's characters-per-token ratio, CJK text is charged at 1.6
@@ -496,8 +496,8 @@ them searchable again.
   `IndexerService`. The id is the immutable `agent_entry` id; the XML envelope is
   added only at retrieval, never stored.
 - It indexes user and assistant text and the `<summary>` of model-written
-  compactions. It never indexes tool results, page context, system prompts, chat
-  image bytes, the copied request log, or fallback summaries. A soft-deleted
+  compactions. It never indexes tool results, page context, system prompts, the
+  bytes of files sent with a message, the copied request log, or fallback summaries. A soft-deleted
   conversation's windows are marked non-current.
 - **Search.** `search_knowledge` returns up to 16 history windows (vector recall
   of the shared candidate pool, 256 by default, in-memory BM25, reciprocal rank fusion, with no similarity gate), each as `<history_message id="...">`;

@@ -46,7 +46,7 @@
 | 4 | 记忆与摘要 | `memory`、`memory_summary` |
 | 5 | 摄取与维护任务 | `file_ingest_job`、`file_index_rebuild_job` |
 | 6 | 纸篓、共享与清理 | `trash_entry`、`file_share`、`storage_cleanup_run`、`storage_cleanup_notice`、`storage_cleanup_tombstone` |
-| 7 | 代理对话 | `agent_conversation`、`agent_entry`、`agent_run`、`agent_approval`、`agent_chat_attachment`、`agent_web_source`、`saved_question` |
+| 7 | 代理对话 | `agent_conversation`、`agent_entry`、`agent_run`、`agent_approval`、`chat_upload_backfill`、`agent_web_source`、`saved_question` |
 | 8 | 代理工具与集成 | `mcp_server`、`mcp_server_tool`、`mcp_lan_host` |
 | 9 | 伙伴与图书馆员 | 19 张 `companion*` 数据表 |
 | 10 | 供应商与全局设置 | `chat_provider_config`、`embedding_provider_config`、`web_search_provider_config`、`web_fetch_provider_config`、`provider_error_notice`、`agent_config`、`ingest_config`、`file_index_config`、`vector_search_config`、`system_prompt_section` |
@@ -217,8 +217,8 @@ folder（树状，parent_id）         file（每个版本一行）
 
 - **用途：** 明确的文件夹记录，让空文件夹、文件夹身份与文件夹移动不必依赖文件存在。文件叶节点不存在这里；它们的位置是 `file.raw_file_path`。
 - **访问：** 仅所有者，另有给文件夹共享接收者的 `folder_share_read`。
-- **列：** `parent_id`、`path`、`name`、`depth`（至少 1）。
-- **不变式：** `(user_id, path)` 唯一。父链接是复合的 `(parent_id, user_id)`，删除时级联删除。
+- **列：** `parent_id`、`path`、`name`、`depth`（至少 1）、`system_role`（NULL，或账号聊天上传文件夹的 `chat_upload`）。
+- **不变式：** `(user_id, path)` 唯一。父链接是复合的 `(parent_id, user_id)`，删除时级联删除。每个账号至多一个文件夹具有某个特定的 `system_role`（部分唯一索引）；聊天上传文件夹是靠这个标记找到的，绝不靠名称。
 
 ### `file_thumbnail`
 
@@ -386,7 +386,6 @@ storage_cleanup_run（仅 root）--run_id--> storage_cleanup_notice, storage_cle
 agent_conversation 1 --- * agent_entry（不可变日志）
         |  1 --- * agent_run  --user_entry_id--> agent_entry
         |  1 --- * agent_approval（待决定项，用来让等待中的运行继续）
-        |  1 --- * agent_chat_attachment（临时图片）
         |  1 --- * agent_web_source（被引用的网页）
         *<-- saved_question.conversation_id
 ```
@@ -421,12 +420,14 @@ agent_conversation 1 --- * agent_entry（不可变日志）
 - **列：** `conversation_id`、`run_id`、`tool_call_id`、`tool_name`、`status`（`pending`、`approved`、`rejected` 或 `expired`）、`arguments`（已验证的 JSON）、`preview`（可安全显示）、`resume_state`（继续同一个运行所需的循环快照）、`resolved_by_entry_id`、`requested_at`、`resolved_at`。
 - **不变式：** 每个 `(run_id, tool_call_id)` 至多一条待决批准。逐字记录保持仅追加：助手的工具调用已存储，真正的工具结果只在批准被处理时才追加。
 
-### `agent_chat_attachment`
+### `chat_upload_backfill`
 
-- **用途：** 粘贴到聊天输入框的临时图片。字节存放在对象存储的 `users/<user_id>/chat-temp/<32 个十六进制><扩展名>` 之下；数据行只保存元数据。
+- **用途：** 迁移 `e3c9a7d1f5b8` 的账本，该迁移让临时聊天图片（`agent_chat_attachment`）退役。每一行是一张当时仍有存储的图片；worker 的回填会把它作为普通文件移入所有者的聊天上传文件夹，并保留该行作为附件 id 到文件 id 的对应表。
 - **访问：** 仅所有者。
-- **列：** `conversation_id`、`entry_id`（图片随用户条目发送时以原子方式设置）、`client_token`（浏览器生成的幂等键，每个账号唯一）、`storage_key`（唯一）、`storage_backend`、`file_name`、`mime_type`（`image/png`、`image/jpeg`、`image/webp`）、`size_bytes`、`width`、`height`、`content_hash`、`deleted_at`（软删除，让逐字记录保有稳定的引用，并能说明临时图片已不存在）。
-- **关联：** 复合键指向 `agent_conversation`（`CASCADE`）与 `agent_entry`（`SET NULL (entry_id)`）。worker 的清扫会移除过期的暂存图片（`agent_config.chat_attachment_staged_ttl_hours`）。
+- **列：** `id`（旧的附件 id）、`conversation_id`、`entry_id`、旧的 `storage_key` 与 `storage_backend`、`file_name`、`mime_type`、`size_bytes`、`width`、`height`、`content_hash`、`created_at`、`status`（`pending`、`moved`、`done`、`missing`、`failed`）、`file_id`（新文件）、`attempts`、`error_code`、`updated_at`。
+- **关联：** 复合键指向 `agent_conversation` 与 `agent_entry`（`SET NULL` 只作用于 id 列）。
+
+用户条目在 `data.attachments` 中列出随它发送的文件：每个文件一项 `{file_id, file_name, mime_type, size_bytes, image_ref?}`，其中 `image_ref` 描述模型看到的图像副本。无法移动的已退役图片，其项目保留旧的 `{id, ...}` 形式。
 
 ### `agent_web_source`
 
@@ -650,7 +651,7 @@ provider_error_notice：运维中断记录
 ### `agent_config`
 
 - **用途：** 代理运行时限制的单例（`id = 1`）。它不含模型、上下文窗口或输出上限；这些来自模型目录或端点数据行。
-- **列：** `compaction_threshold_tokens`（1,000 到 1,000,000）、`compaction_trigger_percent`（50 到 95；达到阈值的这个比例时，会要求代理撰写自己的交接笔记）、`compaction_budget_chars`、`compaction_last_user_percent`、`compaction_display_summary_chars`、`max_parallel_tools`（1 到 24）、`max_page_context_chars`、`chat_attachment_staged_ttl_hours`、`chat_attachment_cleanup_interval_seconds`、绘图限制（`max_plot_points`、`max_plot_bytes`、`max_plot_nodes`），以及开关 `model_escalation_enabled`、`auto_compaction_enabled`、`parallel_tools_enabled` 与 `save_memory_requires_approval`。
+- **列：** `compaction_threshold_tokens`（1,000 到 1,000,000）、`compaction_trigger_percent`（50 到 95；达到阈值的这个比例时，会要求代理撰写自己的交接笔记）、`compaction_budget_chars`、`compaction_last_user_percent`、`compaction_display_summary_chars`、`max_parallel_tools`（1 到 24）、`max_page_context_chars`、绘图限制（`max_plot_points`、`max_plot_bytes`、`max_plot_nodes`），以及开关 `model_escalation_enabled`、`auto_compaction_enabled`、`parallel_tools_enabled` 与 `save_memory_requires_approval`。
 
 ### `ingest_config`
 

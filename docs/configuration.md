@@ -904,16 +904,15 @@ The **Agent runtime** panel on `/settings` (root only) edits the singleton
 `agent_config` row (`id=1`). Chat endpoint and model selection are per-account
 assignments (see **Per-account model assignment**); this row carries the
 parallel-tool budget, the deployment-default compaction threshold, and the
-compaction and escalation controls. All sixteen runtime values are stored in
+compaction and escalation controls. All fourteen runtime values are stored in
 PostgreSQL, apply to new runs without a restart, and are shared by every
 account. An account's own compaction threshold overrides the deployment default
-when set. The two chat-image lifetime values are also read by the
-background cleanup loop from this row; they are not environment variables.
+when set.
 
 | Method | Path | Purpose |
 |---|---|---|
 | `GET` | `/api/v1/agent/settings` | Effective config, defaults, source, `updated_at` |
-| `PUT` | `/api/v1/agent/settings` | Full replacement; all sixteen fields are required |
+| `PUT` | `/api/v1/agent/settings` | Full replacement; all fourteen fields are required |
 | `POST` | `/api/v1/agent/settings/reset` | Persist and return the built-in defaults |
 
 The generated operations are `getAgentSettings`, `updateAgentSettings`, and
@@ -938,8 +937,6 @@ is `400 invalid_request`.
 | `auto_compaction_enabled` | `true` | boolean |
 | `parallel_tools_enabled` | `true` | boolean |
 | `save_memory_requires_approval` | `true` | boolean; manual approval for `save_memory` |
-| `chat_attachment_staged_ttl_hours` | 1 | 1–168; unsent upload grace period |
-| `chat_attachment_cleanup_interval_seconds` | 900 | 60–86,400; cleanup sweep interval |
 | `max_plot_points` | 10,000 | 100–50,000; data points per rendered figure |
 | `max_plot_bytes` | 600,000 | 10,000–2,000,000; serialized figure size |
 | `max_plot_nodes` | 100,000 | 1,000–500,000; JSON nodes per figure |

@@ -72,7 +72,7 @@ the migration tool.
 | 4 | Memories and summaries | `memory`, `memory_summary` |
 | 5 | Ingestion and maintenance jobs | `file_ingest_job`, `file_index_rebuild_job` |
 | 6 | Paper basket, sharing, and cleanup | `trash_entry`, `file_share`, `storage_cleanup_run`, `storage_cleanup_notice`, `storage_cleanup_tombstone` |
-| 7 | Agent conversations | `agent_conversation`, `agent_entry`, `agent_run`, `agent_approval`, `agent_chat_attachment`, `agent_web_source`, `saved_question` |
+| 7 | Agent conversations | `agent_conversation`, `agent_entry`, `agent_run`, `agent_approval`, `chat_upload_backfill`, `agent_web_source`, `saved_question` |
 | 8 | Agent tools and integrations | `mcp_server`, `mcp_server_tool`, `mcp_lan_host` |
 | 9 | Companions and librarians | 19 `companion*` tables |
 | 10 | Providers and global configuration | `chat_provider_config`, `embedding_provider_config`, `web_search_provider_config`, `web_fetch_provider_config`, `provider_error_notice`, `agent_config`, `ingest_config`, `file_index_config`, `vector_search_config`, `system_prompt_section` |
@@ -426,9 +426,12 @@ folder (tree, parent_id)         file (one row per version)
   here; their place is `file.raw_file_path`.
 - **Access:** owner only, plus `folder_share_read` for recipients of a folder
   share.
-- **Columns:** `parent_id`, `path`, `name`, `depth` (at least 1).
+- **Columns:** `parent_id`, `path`, `name`, `depth` (at least 1),
+  `system_role` (NULL, or `chat_upload` for the account's chat-upload folder).
 - **Invariants:** `(user_id, path)` is unique. The parent link is the composite
-  `(parent_id, user_id)` and cascades on delete.
+  `(parent_id, user_id)` and cascades on delete. At most one folder per account
+  has a given `system_role` (partial unique index); the chat-upload folder is
+  found by the flag, never by its name.
 
 ### `file_thumbnail`
 
@@ -751,7 +754,6 @@ from the request, so a run survives a closed browser tab and a process restart.
 agent_conversation 1 --- * agent_entry (immutable log)
         |  1 --- * agent_run  --user_entry_id--> agent_entry
         |  1 --- * agent_approval (pending decisions, resume a waiting run)
-        |  1 --- * agent_chat_attachment (temporary images)
         |  1 --- * agent_web_source (cited web pages)
         *<-- saved_question.conversation_id
 ```
@@ -814,21 +816,26 @@ agent_conversation 1 --- * agent_entry (immutable log)
   transcript stays append-only: the assistant's tool call is already stored, and
   the real tool result is appended only when the approval is resolved.
 
-### `agent_chat_attachment`
+### `chat_upload_backfill`
 
-- **Purpose:** a temporary image pasted into the chat composer. The bytes live in
-  object storage under `users/<user_id>/chat-temp/<32 hex><ext>`; the row holds
-  only metadata.
+- **Purpose:** the ledger of migration `e3c9a7d1f5b8`, which retired the
+  temporary chat images (`agent_chat_attachment`). Each row is one image that
+  was still stored; the worker's backfill moves it into its owner's chat-upload
+  folder as an ordinary file and keeps the row as the attachment-id to file-id
+  map.
 - **Access:** owner only.
-- **Columns:** `conversation_id`, `entry_id` (set atomically when the image is sent
-  with a user entry), `client_token` (a browser-generated idempotency key, unique
-  per account), `storage_key` (unique), `storage_backend`, `file_name`,
-  `mime_type` (`image/png`, `image/jpeg`, `image/webp`), `size_bytes`, `width`,
-  `height`, `content_hash`, `deleted_at` (a soft delete, so the transcript keeps a
-  stable reference and can explain that the temporary image is gone).
-- **Links:** composite keys to `agent_conversation` (`CASCADE`) and `agent_entry`
-  (`SET NULL (entry_id)`). A worker sweep removes stale staged images
-  (`agent_config.chat_attachment_staged_ttl_hours`).
+- **Columns:** `id` (the old attachment id), `conversation_id`, `entry_id`, the
+  old `storage_key` and `storage_backend`, `file_name`, `mime_type`,
+  `size_bytes`, `width`, `height`, `content_hash`, `created_at`, `status`
+  (`pending`, `moved`, `done`, `missing`, `failed`), `file_id` (the new file),
+  `attempts`, `error_code`, `updated_at`.
+- **Links:** composite keys to `agent_conversation` and `agent_entry`
+  (`SET NULL` on the id column only).
+
+A user entry names the files sent with it in `data.attachments`: one
+`{file_id, file_name, mime_type, size_bytes, image_ref?}` per file, where
+`image_ref` describes the image rendition the model saw. An item of a retired
+image that could not be moved keeps its old `{id, ...}` shape.
 
 ### `agent_web_source`
 
@@ -1205,7 +1212,6 @@ and `web_fetch_provider_config` store one saved provider per row.
   agent is asked to write its own handoff note), `compaction_budget_chars`,
   `compaction_last_user_percent`, `compaction_display_summary_chars`,
   `max_parallel_tools` (1 to 24), `max_page_context_chars`,
-  `chat_attachment_staged_ttl_hours`, `chat_attachment_cleanup_interval_seconds`,
   plot limits (`max_plot_points`, `max_plot_bytes`, `max_plot_nodes`), and the
   switches `model_escalation_enabled`, `auto_compaction_enabled`,
   `parallel_tools_enabled`, and `save_memory_requires_approval`.

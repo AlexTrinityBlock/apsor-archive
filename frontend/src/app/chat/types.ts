@@ -37,14 +37,19 @@ export interface CitationToken {
   readonly chunk: number | null;
 }
 
-export interface ChatAttachmentView {
-  readonly id: number;
+/** One file sent with a message. */
+export interface ChatFileView {
+  /**
+   * The archive file id; `null` for a retired temporary chat image that
+   * could not be moved into the archive (shown as no longer available).
+   */
+  readonly fileId: number | null;
   readonly fileName: string;
   readonly mimeType: string;
   readonly sizeBytes: number;
-  readonly width: number;
-  readonly height: number;
-  readonly contentUrl: string;
+  /** Pixel size of the image the model saw, when it saw one. */
+  readonly width: number | null;
+  readonly height: number | null;
 }
 
 export interface ResourceMeta {
@@ -228,50 +233,35 @@ export function userText(entry: AgentEntrySchema): string {
   return typeof message?.content === "string" ? message.content : "";
 }
 
-/** Temporary images linked to one user entry; never raw storage keys. */
-export function readUserAttachments(
-  entry: AgentEntrySchema,
-): ChatAttachmentView[] {
+/**
+ * The files sent with one user entry (`data.attachments`). An item names an
+ * archive file by `file_id`; an item of the retired temporary chat images
+ * that was never moved has only its old `id` and shows as unavailable.
+ */
+export function readUserAttachments(entry: AgentEntrySchema): ChatFileView[] {
   const data = asRecord(entry.data);
   const raw = data?.attachments;
   if (!Array.isArray(raw)) {
     return [];
   }
-  const attachments: ChatAttachmentView[] = [];
+  const files: ChatFileView[] = [];
   for (const item of raw) {
     const record = asRecord(item);
-    const id = numberValue(record?.id);
     const fileName = stringValue(record?.file_name);
-    const mimeType = stringValue(record?.mime_type);
-    const sizeBytes = numberValue(record?.size_bytes);
-    const width = numberValue(record?.width);
-    const height = numberValue(record?.height);
-    if (
-      id === null ||
-      fileName === null ||
-      mimeType === null ||
-      sizeBytes === null ||
-      width === null ||
-      height === null
-    ) {
+    if (record === null || fileName === null) {
       continue;
     }
-    attachments.push({
-      id,
+    const imageRef = asRecord(record.image_ref);
+    files.push({
+      fileId: numberValue(record.file_id),
       fileName,
-      mimeType,
-      sizeBytes,
-      width,
-      height,
-      contentUrl: chatAttachmentContentUrl(id),
+      mimeType: stringValue(record.mime_type) ?? "",
+      sizeBytes: numberValue(record.size_bytes) ?? 0,
+      width: numberValue(imageRef?.width),
+      height: numberValue(imageRef?.height),
     });
   }
-  return attachments;
-}
-
-/** Same-origin URL for one authenticated temporary image. */
-export function chatAttachmentContentUrl(attachmentId: number): string {
-  return `/api/v1/agent/attachments/${attachmentId}/content`;
+  return files;
 }
 
 export function assistantText(entry: AgentEntrySchema): string {
