@@ -1947,6 +1947,7 @@ username stays immutable.
 | `POST` | `/api/v1/accounts` | Create a normal account and return a one-time temporary password (root only) |
 | `POST` | `/api/v1/accounts/{user_id}/disable` | Disable an account and revoke its sessions (root only) |
 | `POST` | `/api/v1/accounts/{user_id}/enable` | Re-enable an account (root only) |
+| `POST` | `/api/v1/accounts/{user_id}/delete` | Delete a disabled account and its whole archive for good; requires its username and the root password (root only) |
 | `POST` | `/api/v1/accounts/{user_id}/reset-password` | Replace another account's password (root only) |
 | `POST` | `/api/v1/accounts/{user_id}/impersonate` | Replace the root cookie with a normal target-account session (root only) |
 | `POST` | `/api/v1/auth/impersonation/stop` | Verify the root password, delete the impersonation session, and issue a fresh root session |

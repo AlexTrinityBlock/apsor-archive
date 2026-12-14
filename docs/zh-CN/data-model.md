@@ -88,7 +88,7 @@
 
 父子数据行以**复合 `(id, user_id)` 外键**连接。例如 `chunk.rebuild_job_id` 搭配 `user_id` 指向 `file_index_rebuild_job(id, user_id)`，而 `file.supersedes_file_id` 搭配 `user_id` 指向 `file(id, user_id)`。由于所有者是键的一部分，即使不依赖 RLS，数据行也无法引用属于其他账号的父数据行。因此每个父数据表都声明唯一约束，例如 `uq_file_id_user_id`。只该清除链接的删除行为使用 PostgreSQL 的列列表语法，例如 `ON DELETE SET NULL (supersedes_file_id)`，所以所有者列永远不会被设为空值。
 
-账号永远不会被删除，只会停用（`app_user.disabled_at`），而 `user_id` 外键大多是 `ON DELETE RESTRICT`，以保持用户名与所属关系稳定。
+账号会先被停用（`app_user.disabled_at`）。之后根账号可以永久删除已停用的普通账号（`POST /api/v1/accounts/{user_id}/delete`，需再次输入该账号的用户名与根账号密码）。账号私人数据行指向 `app_user` 的每个外键都是 `ON DELETE CASCADE`，因此删除 `app_user` 那一行会在同一个事务中移除整个典藏；存储的对象（文件字节、伙伴画格、头像）会在该事务中列出，并在提交后删除。只要后台工作者仍持有该账号的任务，删除就会被拒绝。指向根账号的两个外键（`app_user.created_by_user_id` 与 `companion_admin_access_log.actor_user_id`）保持 `ON DELETE RESTRICT`，根账号本身无法删除。
 
 ### 不受 RLS 管辖的身份认证数据表
 

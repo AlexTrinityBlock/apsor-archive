@@ -66,7 +66,7 @@ class FolderModel(Base):
         BigInteger,
         ForeignKey(
             "app_user.id",
-            ondelete="RESTRICT",
+            ondelete="CASCADE",
             name="fk_folder_user_id_app_user",
         ),
         nullable=False,

@@ -54,7 +54,7 @@ class CompanionModel(Base):
         BigInteger,
         ForeignKey(
             "app_user.id",
-            ondelete="RESTRICT",
+            ondelete="CASCADE",
             name="fk_companion_user_id_app_user",
         ),
         nullable=False,
@@ -123,7 +123,7 @@ class CompanionFrameModel(Base):
         BigInteger,
         ForeignKey(
             "app_user.id",
-            ondelete="RESTRICT",
+            ondelete="CASCADE",
             name="fk_companion_frame_user_id_app_user",
         ),
         nullable=False,
@@ -185,7 +185,7 @@ class CompanionPreferenceModel(Base):
         BigInteger,
         ForeignKey(
             "app_user.id",
-            ondelete="RESTRICT",
+            ondelete="CASCADE",
             name="fk_companion_preference_user_id_app_user",
         ),
         primary_key=True,

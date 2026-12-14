@@ -110,7 +110,7 @@ class FileModel(Base):
         BigInteger,
         ForeignKey(
             "app_user.id",
-            ondelete="RESTRICT",
+            ondelete="CASCADE",
             name="fk_file_user_id_app_user",
         ),
         nullable=False,

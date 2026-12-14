@@ -1525,6 +1525,7 @@ compose 會設定它）。每個帳號都可以在 `/profile` 編輯其顯示名
 | `POST` | `/api/v1/accounts` | 建立一般帳號並傳回一次性臨時密碼（僅限 root） |
 | `POST` | `/api/v1/accounts/{user_id}/disable` | 停用帳號並撤銷其工作階段（僅限 root） |
 | `POST` | `/api/v1/accounts/{user_id}/enable` | 重新啟用帳號（僅限 root） |
+| `POST` | `/api/v1/accounts/{user_id}/delete` | 永久刪除已停用的帳號及其整個典藏；需輸入其使用者名稱與根帳號密碼（僅限 root） |
 | `POST` | `/api/v1/accounts/{user_id}/reset-password` | 取代另一個帳號的密碼（僅限 root） |
 | `POST` | `/api/v1/accounts/{user_id}/impersonate` | 將 root cookie 取代為一般目標帳號的工作階段（僅限 root） |
 | `POST` | `/api/v1/auth/impersonation/stop` | 驗證 root 密碼、刪除模擬工作階段，並發出全新的 root 工作階段 |

@@ -71,7 +71,7 @@ class AgentConversationModel(Base):
         BigInteger,
         ForeignKey(
             "app_user.id",
-            ondelete="RESTRICT",
+            ondelete="CASCADE",
             name="fk_agent_conversation_user_id_app_user",
         ),
         nullable=False,
@@ -172,7 +172,7 @@ class AgentEntryModel(Base):
         BigInteger,
         ForeignKey(
             "app_user.id",
-            ondelete="RESTRICT",
+            ondelete="CASCADE",
             name="fk_agent_entry_user_id_app_user",
         ),
         nullable=False,
@@ -255,7 +255,7 @@ class AgentApprovalModel(Base):
         BigInteger,
         ForeignKey(
             "app_user.id",
-            ondelete="RESTRICT",
+            ondelete="CASCADE",
             name="fk_agent_approval_user_id_app_user",
         ),
         nullable=False,
@@ -305,7 +305,7 @@ class AgentRunModel(Base):
             ["user_entry_id", "user_id"],
             ["agent_entry.id", "agent_entry.user_id"],
             name="fk_agent_run_user_entry_user",
-            ondelete="RESTRICT",
+            ondelete="NO ACTION",
         ),
         CheckConstraint(
             "status IN ('running', 'waiting', 'completed', 'failed', 'cancelled')",
@@ -354,7 +354,7 @@ class AgentRunModel(Base):
         BigInteger,
         ForeignKey(
             "app_user.id",
-            ondelete="RESTRICT",
+            ondelete="CASCADE",
             name="fk_agent_run_user_id_app_user",
         ),
         nullable=False,
@@ -460,7 +460,7 @@ class AgentWebSourceModel(Base):
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     user_id: Mapped[int] = mapped_column(
         BigInteger,
-        ForeignKey("app_user.id", ondelete="RESTRICT"),
+        ForeignKey("app_user.id", ondelete="CASCADE"),
         nullable=False,
     )
     conversation_id: Mapped[int] = mapped_column(BigInteger, nullable=False)

@@ -88,6 +88,34 @@ class CannotDisableRootError(AuthError):
         super().__init__("The root account cannot be disabled.")
 
 
+class CannotDeleteRootError(AuthError):
+    def __init__(self) -> None:
+        super().__init__("The root account cannot be deleted.")
+
+
+class AccountNotDisabledError(AuthError):
+    """Only a disabled account can be deleted."""
+
+    def __init__(self) -> None:
+        super().__init__("Disable the account before deleting it.")
+
+
+class AccountDeleteConfirmationError(AuthError):
+    """The username typed to confirm a deletion does not name the account."""
+
+    def __init__(self) -> None:
+        super().__init__("Type the account's username to confirm the deletion.")
+
+
+class AccountBusyError(AuthError):
+    """Background work of the account is still running."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "This account still has background work running. Try again in a few minutes."
+        )
+
+
 class LastRootProtectedError(AuthError):
     def __init__(self) -> None:
         super().__init__("The only root account must stay enabled.")

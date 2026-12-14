@@ -88,7 +88,7 @@
 
 父子資料列以**複合 `(id, user_id)` 外鍵**連結。例如 `chunk.rebuild_job_id` 搭配 `user_id` 指向 `file_index_rebuild_job(id, user_id)`，而 `file.supersedes_file_id` 搭配 `user_id` 指向 `file(id, user_id)`。由於擁有者是鍵的一部分，即使不依賴 RLS，資料列也無法參照屬於其他帳號的父資料列。因此每個父資料表都宣告唯一約束，例如 `uq_file_id_user_id`。只該清除連結的刪除行為使用 PostgreSQL 的欄位清單語法，例如 `ON DELETE SET NULL (supersedes_file_id)`，所以擁有者欄位永遠不會被設為空值。
 
-帳號永遠不會被刪除，只會停用（`app_user.disabled_at`），而 `user_id` 外鍵大多是 `ON DELETE RESTRICT`，以保持使用者名稱與擁有關係穩定。
+帳號會先被停用（`app_user.disabled_at`）。之後根帳號可以永久刪除已停用的一般帳號（`POST /api/v1/accounts/{user_id}/delete`，需再次輸入該帳號的使用者名稱與根帳號密碼）。帳號私人資料列指向 `app_user` 的每個外鍵都是 `ON DELETE CASCADE`，因此刪除 `app_user` 那一列會在同一筆交易中移除整個典藏；儲存的物件（檔案位元組、夥伴畫格、頭像）會在該交易中列出，並在提交後刪除。只要背景工作者仍持有該帳號的工作，刪除就會被拒絕。指向根帳號的兩個外鍵（`app_user.created_by_user_id` 與 `companion_admin_access_log.actor_user_id`）維持 `ON DELETE RESTRICT`，根帳號本身無法刪除。
 
 ### 不受 RLS 管轄的身分驗證資料表
 

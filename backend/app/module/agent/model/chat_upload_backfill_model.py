@@ -79,7 +79,7 @@ class ChatUploadBackfillModel(Base):
         BigInteger,
         ForeignKey(
             "app_user.id",
-            ondelete="RESTRICT",
+            ondelete="CASCADE",
             name="fk_chat_upload_backfill_user_id_app_user",
         ),
         nullable=False,

@@ -68,7 +68,7 @@ class McpServerModel(Base):
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     user_id: Mapped[int] = mapped_column(
         BigInteger,
-        ForeignKey("app_user.id", ondelete="RESTRICT"),
+        ForeignKey("app_user.id", ondelete="CASCADE"),
         nullable=False,
     )
     slug: Mapped[str] = mapped_column(String(32), nullable=False)
@@ -152,7 +152,7 @@ class McpServerToolModel(Base):
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     user_id: Mapped[int] = mapped_column(
         BigInteger,
-        ForeignKey("app_user.id", ondelete="RESTRICT"),
+        ForeignKey("app_user.id", ondelete="CASCADE"),
         nullable=False,
     )
     server_id: Mapped[int] = mapped_column(BigInteger, nullable=False)

@@ -1534,6 +1534,7 @@ SameSite=Lax，并在 `APSOR_COOKIE_SECURE=true` 时启用 Secure
 | `POST` | `/api/v1/accounts` | 创建普通账户并返回一次性临时密码（仅 root） |
 | `POST` | `/api/v1/accounts/{user_id}/disable` | 禁用账户并撤销其会话（仅 root） |
 | `POST` | `/api/v1/accounts/{user_id}/enable` | 重新启用账户（仅 root） |
+| `POST` | `/api/v1/accounts/{user_id}/delete` | 永久删除已停用的账户及其整个典藏；需输入其用户名与根账号密码（仅 root） |
 | `POST` | `/api/v1/accounts/{user_id}/reset-password` | 替换另一个账户的密码（仅 root） |
 | `POST` | `/api/v1/accounts/{user_id}/impersonate` | 把 root cookie 替换为普通目标账户会话（仅 root） |
 | `POST` | `/api/v1/auth/impersonation/stop` | 校验 root 密码、删除模拟会话并签发新的 root 会话 |

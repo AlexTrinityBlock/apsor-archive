@@ -53,7 +53,7 @@ class FrequentlyUsedPromptModel(Base):
         BigInteger,
         ForeignKey(
             "app_user.id",
-            ondelete="RESTRICT",
+            ondelete="CASCADE",
             name="fk_frequently_used_prompt_user_id_app_user",
         ),
         nullable=False,
