@@ -45,6 +45,7 @@ export const core = {
     companion: "Companion",
     personalSection: "Personal",
     accounts: "Accounts",
+    companionWorld: "Companions & World",
     storageCleanup: "Storage cleanup",
     changePassword: "Change password",
     signOut: "Sign out",

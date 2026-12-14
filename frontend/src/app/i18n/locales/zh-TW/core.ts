@@ -46,6 +46,7 @@ export const core = {
     companion: "夥伴",
     personalSection: "個人",
     accounts: "帳號管理",
+    companionWorld: "夥伴與世界",
     storageCleanup: "儲存清理",
     changePassword: "變更密碼",
     signOut: "登出",
