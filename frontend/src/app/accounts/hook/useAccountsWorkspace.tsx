@@ -9,6 +9,7 @@ import {
   getListAccountsQueryKey,
   getListModelAssignmentsQueryKey,
   useCreateAccount,
+  useDeleteAccount,
   useDisableAccount,
   useEnableAccount,
   useListAccounts,
@@ -31,6 +32,7 @@ import { useApiErrorMessage, useI18n } from "../../i18n";
 import {
   ConfirmAccountActionDialog,
   type AccountAction,
+  type AccountDeleteConfirmation,
 } from "../component/ConfirmAccountActionDialog";
 import { CreateAccountDialog } from "../component/CreateAccountDialog";
 import { ModelDialog } from "../component/ModelDialog";
@@ -99,6 +101,7 @@ export function useAccountsWorkspace() {
   const createMutation = useCreateAccount();
   const disableMutation = useDisableAccount();
   const enableMutation = useEnableAccount();
+  const deleteMutation = useDeleteAccount();
   const resetMutation = useResetAccountPassword();
   const updateQuotaMutation = useUpdateAccountQuota();
   const topUpQuotaMutation = useTopUpAccountQuota();
@@ -114,6 +117,7 @@ export function useAccountsWorkspace() {
     createMutation.isPending ||
     disableMutation.isPending ||
     enableMutation.isPending ||
+    deleteMutation.isPending ||
     resetMutation.isPending ||
     updateQuotaMutation.isPending ||
     topUpQuotaMutation.isPending ||
@@ -190,7 +194,7 @@ export function useAccountsWorkspace() {
     }
   };
 
-  const handleConfirm = async () => {
+  const handleConfirm = async (confirmation?: AccountDeleteConfirmation) => {
     if (dialog?.kind !== "confirm" || mutationPending) {
       return;
     }
@@ -218,6 +222,24 @@ export function useAccountsWorkspace() {
         invalidateAccounts();
         toast.success(t("core.accounts.disableSuccess"));
         setDialog(null);
+        return;
+      }
+      if (action === "delete") {
+        if (confirmation === undefined) {
+          return;
+        }
+        await deleteMutation.mutateAsync({
+          userId: account.user_id,
+          data: confirmation,
+        });
+        deleteMutation.reset();
+        invalidateAccounts();
+        void queryClient.invalidateQueries({
+          queryKey: getListModelAssignmentsQueryKey(),
+        });
+        toast.success(t("core.accounts.deleteSuccess"));
+        setDialog(null);
+        navigate("/accounts");
         return;
       }
       if (action === "enable") {
@@ -365,7 +387,7 @@ export function useAccountsWorkspace() {
           action={dialog.action}
           account={dialog.account}
           onClose={closeDialog}
-          onConfirm={() => void handleConfirm()}
+          onConfirm={(confirmation) => void handleConfirm(confirmation)}
           submitting={mutationPending}
           error={dialogError}
         />

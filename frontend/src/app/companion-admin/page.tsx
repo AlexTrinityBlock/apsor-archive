@@ -1,7 +1,5 @@
 import { useSearchParams } from "react-router-dom";
 
-import { ButtonLink } from "../component/Button";
-import { Icon } from "../component/Icon";
 import { PageHeader } from "../component/PageHeader";
 import { useI18n } from "../i18n";
 import { StoryMemoryTable } from "./component/StoryMemoryTable";
@@ -47,12 +45,6 @@ export function CompanionWorldPage() {
         eyebrow={t("companionAdmin.world.eyebrow")}
         title={t("companionAdmin.world.title")}
         description={t("companionAdmin.world.description")}
-        actions={
-          <ButtonLink to="/accounts" variant="ghost" size="sm">
-            <Icon name="users" size={14} />
-            {t("companionAdmin.world.back")}
-          </ButtonLink>
-        }
       />
       <div
         className="ca-sections ca-sections--world"

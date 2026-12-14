@@ -19,7 +19,6 @@ export const companionAdmin = {
     activityLabel: "过去八周讲过的记忆",
     activityNone: "暂无伙伴互动",
     told: "已讲 {count} 段",
-    world: "伙伴与世界",
     peekTitle: "快速一览",
   },
   detail: {
@@ -159,7 +158,6 @@ export const companionAdmin = {
     title: "伙伴与世界",
     description:
       "图书馆员们、他们集中保存的故事记忆、他们来自的世界，以及决定故事节奏的规则。这里的每项更改都会立即应用到每个账号。",
-    back: "账号",
     tabsLabel: "世界分区",
     tabs: {
       presets: "图书馆员",

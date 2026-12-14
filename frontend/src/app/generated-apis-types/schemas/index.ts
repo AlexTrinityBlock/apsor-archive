@@ -7,6 +7,7 @@
 
 export * from './accountCreateSchema';
 export * from './accountCreateSchemaStoryLocale';
+export * from './accountDeleteSchema';
 export * from './accountListSchema';
 export * from './accountQuotaResetSchema';
 export * from './accountQuotaSchema';

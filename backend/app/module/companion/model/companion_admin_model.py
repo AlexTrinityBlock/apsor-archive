@@ -57,7 +57,7 @@ class _TimestampsMixin:
 def _owner_id() -> Mapped[int]:
     return mapped_column(
         BigInteger,
-        ForeignKey("app_user.id", ondelete="RESTRICT"),
+        ForeignKey("app_user.id", ondelete="CASCADE"),
         primary_key=True,
     )
 
@@ -130,7 +130,7 @@ class CompanionAdminAccessLogModel(Base):
     )
     target_user_id: Mapped[int] = mapped_column(
         BigInteger,
-        ForeignKey("app_user.id", ondelete="RESTRICT"),
+        ForeignKey("app_user.id", ondelete="CASCADE"),
         nullable=False,
     )
     story_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)

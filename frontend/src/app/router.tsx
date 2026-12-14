@@ -253,12 +253,16 @@ export const router = createBrowserRouter([
             ),
           },
           {
-            path: "accounts/world",
+            path: "companion-world",
             element: (
               <RequireRoot>
                 <CompanionWorldPage />
               </RequireRoot>
             ),
+          },
+          {
+            path: "accounts/world",
+            element: <RedirectWithQuery to="/companion-world" />,
           },
           {
             path: "storage-cleanup",

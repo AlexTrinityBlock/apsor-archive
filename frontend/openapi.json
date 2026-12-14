@@ -36,6 +36,30 @@
         "title": "AccountCreateSchema",
         "type": "object"
       },
+      "AccountDeleteSchema": {
+        "additionalProperties": false,
+        "description": "Delete a disabled account for good; root types its username and password.",
+        "properties": {
+          "password": {
+            "maxLength": 1024,
+            "minLength": 1,
+            "title": "Password",
+            "type": "string"
+          },
+          "username": {
+            "maxLength": 256,
+            "minLength": 1,
+            "title": "Username",
+            "type": "string"
+          }
+        },
+        "required": [
+          "username",
+          "password"
+        ],
+        "title": "AccountDeleteSchema",
+        "type": "object"
+      },
       "AccountListSchema": {
         "description": "Every account, root first, then creation order.",
         "properties": {
@@ -14406,6 +14430,52 @@
           }
         },
         "summary": "Create Account",
+        "tags": [
+          "accounts"
+        ]
+      }
+    },
+    "/api/v1/accounts/{user_id}/delete": {
+      "post": {
+        "description": "Delete a disabled account and its whole archive for good.\n\nRequires the account's username and root's password again. The account,\nits files, memories, conversations, companions, and shares are removed;\nthe username becomes free.",
+        "operationId": "deleteAccount",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "user_id",
+            "required": true,
+            "schema": {
+              "title": "User Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AccountDeleteSchema"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Account",
         "tags": [
           "accounts"
         ]

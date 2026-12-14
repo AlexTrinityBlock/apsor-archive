@@ -21,7 +21,6 @@ export const companionAdmin = {
     activityLabel: "Memories told in the last eight weeks",
     activityNone: "No companion activity yet",
     told: "{count} told",
-    world: "Companions & World",
     peekTitle: "Quick look",
   },
   detail: {
@@ -162,7 +161,6 @@ export const companionAdmin = {
     title: "Companions & World",
     description:
       "The librarians, their central story memories, the world they come from, and the rules that pace their stories. Every change here applies at once to every account.",
-    back: "Accounts",
     tabsLabel: "World sections",
     tabs: {
       presets: "Librarians",

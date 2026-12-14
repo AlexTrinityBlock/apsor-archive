@@ -67,7 +67,7 @@ class FileThumbnailModel(Base):
         BigInteger,
         ForeignKey(
             "app_user.id",
-            ondelete="RESTRICT",
+            ondelete="CASCADE",
             name="fk_file_thumbnail_user_id_app_user",
         ),
         nullable=False,

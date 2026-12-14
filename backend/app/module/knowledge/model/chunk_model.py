@@ -192,7 +192,7 @@ class ChunkModel(Base):
         BigInteger,
         ForeignKey(
             "app_user.id",
-            ondelete="RESTRICT",
+            ondelete="CASCADE",
             name="fk_chunk_user_id_app_user",
         ),
         nullable=True,
