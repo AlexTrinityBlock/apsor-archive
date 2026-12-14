@@ -138,9 +138,16 @@ unique constraint such as `uq_file_id_user_id`. Deletions that should only
 clear a link use PostgreSQL's column-list form, for example
 `ON DELETE SET NULL (supersedes_file_id)`, so the owner column is never nulled.
 
-Accounts are never deleted, only disabled (`app_user.disabled_at`), and the
-`user_id` foreign keys are mostly `ON DELETE RESTRICT`. That keeps usernames and
-ownership stable.
+An account is first disabled (`app_user.disabled_at`). Root can then delete a
+disabled normal account for good (`POST /api/v1/accounts/{user_id}/delete`,
+with the account's username and root's password typed again). Every foreign key
+from an account's private rows to `app_user` is `ON DELETE CASCADE`, so
+deleting the `app_user` row removes the whole archive in one transaction; the
+stored objects (file bytes, companion frames, the avatar) are listed in that
+transaction and deleted after it commits. A deletion is refused while a worker
+still holds a job of the account. The two keys that name root
+(`app_user.created_by_user_id` and `companion_admin_access_log.actor_user_id`)
+stay `ON DELETE RESTRICT`, and the root account cannot be deleted.
 
 ### Authentication tables outside RLS
 

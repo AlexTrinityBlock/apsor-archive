@@ -48,7 +48,7 @@ class CompanionStoryJobModel(Base):
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     user_id: Mapped[int] = mapped_column(
         BigInteger,
-        ForeignKey("app_user.id", ondelete="RESTRICT"),
+        ForeignKey("app_user.id", ondelete="CASCADE"),
         nullable=False,
     )
     companion_ref: Mapped[str] = mapped_column(String(64), nullable=False)
@@ -105,7 +105,7 @@ class CompanionGeneratedStoryModel(Base):
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     user_id: Mapped[int] = mapped_column(
         BigInteger,
-        ForeignKey("app_user.id", ondelete="RESTRICT"),
+        ForeignKey("app_user.id", ondelete="CASCADE"),
         nullable=False,
     )
     companion_ref: Mapped[str] = mapped_column(String(64), nullable=False)

@@ -270,14 +270,24 @@ export function AccountCard({
               {t("core.accounts.disable")}
             </Button>
           ) : (
-            <Button
-              type="button"
-              variant="secondary"
-              size="sm"
-              onClick={() => onAction("enable", account)}
-            >
-              {t("core.accounts.enable")}
-            </Button>
+            <>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() => onAction("enable", account)}
+              >
+                {t("core.accounts.enable")}
+              </Button>
+              <Button
+                type="button"
+                variant="danger"
+                size="sm"
+                onClick={() => onAction("delete", account)}
+              >
+                {t("core.accounts.delete")}
+              </Button>
+            </>
           )}
           <Button
             type="button"
@@ -312,7 +322,10 @@ function AccountModelSection({
   const { t, formatNumber, tp } = useI18n();
   let warningLabel: string | null = null;
   if (assignment !== null && assignment.warnings.length > 0) {
-    warningLabel = tp("core.accounts.modelWarningCount", assignment.warnings.length);
+    warningLabel = tp(
+      "core.accounts.modelWarningCount",
+      assignment.warnings.length,
+    );
   }
 
   let content: ReactNode;

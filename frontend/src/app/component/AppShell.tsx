@@ -104,6 +104,12 @@ const NAV_SECTIONS: readonly NavSection[] = [
         rootOnly: true,
       },
       {
+        to: "/companion-world",
+        labelKey: "core.nav.companionWorld",
+        icon: "companion",
+        rootOnly: true,
+      },
+      {
         to: "/storage-cleanup",
         labelKey: "core.nav.storageCleanup",
         icon: "database",

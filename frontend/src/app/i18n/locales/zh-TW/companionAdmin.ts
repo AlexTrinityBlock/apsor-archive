@@ -19,7 +19,6 @@ export const companionAdmin = {
     activityLabel: "過去八週說過的記憶",
     activityNone: "尚無夥伴互動",
     told: "已說 {count} 則",
-    world: "夥伴與世界",
     peekTitle: "快速一覽",
   },
   detail: {
@@ -159,7 +158,6 @@ export const companionAdmin = {
     title: "夥伴與世界",
     description:
       "圖書館員們、他們集中保存的故事記憶、他們來自的世界，以及決定故事節奏的規則。這裡的每項變更都會立即套用到每個帳號。",
-    back: "帳號",
     tabsLabel: "世界分區",
     tabs: {
       presets: "圖書館員",

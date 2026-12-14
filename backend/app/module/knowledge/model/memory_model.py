@@ -150,7 +150,7 @@ class MemoryModel(Base):
         BigInteger,
         ForeignKey(
             "app_user.id",
-            ondelete="RESTRICT",
+            ondelete="CASCADE",
             name="fk_memory_user_id_app_user",
         ),
         nullable=True,

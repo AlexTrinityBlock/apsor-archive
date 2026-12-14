@@ -66,7 +66,7 @@ class TrashEntryModel(Base):
         BigInteger,
         ForeignKey(
             "app_user.id",
-            ondelete="RESTRICT",
+            ondelete="CASCADE",
             name="fk_trash_entry_user_id_app_user",
         ),
         nullable=False,

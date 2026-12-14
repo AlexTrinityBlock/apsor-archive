@@ -94,7 +94,7 @@ class FileIngestJobModel(Base):
             ["source_file_id", "user_id"],
             ["file.id", "file.user_id"],
             name="fk_file_ingest_job_source_file_user",
-            ondelete="RESTRICT",
+            ondelete="NO ACTION",
         ),
         # Only one active job may target a path per user. Ready and failed jobs
         # are historical and must not block a fresh upload.
@@ -214,7 +214,7 @@ class FileIngestJobModel(Base):
         BigInteger,
         ForeignKey(
             "app_user.id",
-            ondelete="RESTRICT",
+            ondelete="CASCADE",
             name="fk_file_ingest_job_user_id_app_user",
         ),
         nullable=False,

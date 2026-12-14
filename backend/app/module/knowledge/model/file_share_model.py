@@ -79,14 +79,14 @@ class FileShareModel(Base):
     id: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
     user_id: Mapped[int] = mapped_column(
         BigInteger,
-        ForeignKey("app_user.id", ondelete="RESTRICT", name="fk_file_share_user_id_app_user"),
+        ForeignKey("app_user.id", ondelete="CASCADE", name="fk_file_share_user_id_app_user"),
         nullable=False,
     )
     recipient_user_id: Mapped[int] = mapped_column(
         BigInteger,
         ForeignKey(
             "app_user.id",
-            ondelete="RESTRICT",
+            ondelete="CASCADE",
             name="fk_file_share_recipient_user_id_app_user",
         ),
         nullable=False,

@@ -45,6 +45,7 @@ export const core = {
     companion: "Companion",
     personalSection: "Personal",
     accounts: "Accounts",
+    companionWorld: "Companions & World",
     storageCleanup: "Storage cleanup",
     changePassword: "Change password",
     signOut: "Sign out",
@@ -229,6 +230,14 @@ export const core = {
     disable: "Disable",
     enable: "Enable",
     resetPassword: "Reset password",
+    delete: "Delete permanently",
+    deleteTitle: "Delete account permanently",
+    deleteDescription: "This removes the account and its whole private archive: files and their versions, memories, conversations, companions, and shares. The username becomes free. It cannot be undone.",
+    deleteWarning: "There is no recovery. Download anything worth keeping before you delete the account.",
+    deleteTypeUsername: "Type {username} to confirm",
+    deleteRootPassword: "Your root password",
+    deleteConfirmButton: "Delete forever",
+    deleteSuccess: "Account deleted with its archive.",
     disableConfirm:
       "Disabling this account revokes every active session immediately. The person cannot sign in again until you enable it.",
     enableConfirm:
@@ -685,6 +694,14 @@ export const core = {
     account_not_found: "That account could not be found.",
     username_taken: "That username is already taken.",
     cannot_disable_root: "The root account cannot be disabled.",
+    cannot_delete_root:
+      "The root account cannot be deleted.",
+    account_not_disabled:
+      "Disable the account before deleting it.",
+    account_busy:
+      "This account still has background work running. Try again in a few minutes.",
+    account_delete_confirmation:
+      "Type the account's username exactly to confirm.",
     last_root_protected: "The only root account must stay enabled.",
     cannot_impersonate_self: "The root account cannot impersonate itself.",
     cannot_impersonate_root: "A root account cannot be impersonated.",

@@ -25,7 +25,7 @@ class MemorySummaryModel(Base):
         BigInteger,
         ForeignKey(
             "app_user.id",
-            ondelete="RESTRICT",
+            ondelete="CASCADE",
             name="fk_memory_summary_user_id_app_user",
         ),
         nullable=False,

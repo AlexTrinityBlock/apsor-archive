@@ -87,7 +87,7 @@ class CompanionStoryModel(Base):
         BigInteger,
         ForeignKey(
             "app_user.id",
-            ondelete="RESTRICT",
+            ondelete="CASCADE",
             name="fk_companion_story_user_id_app_user",
         ),
         nullable=False,
@@ -127,7 +127,7 @@ class CompanionBondModel(Base):
         BigInteger,
         ForeignKey(
             "app_user.id",
-            ondelete="RESTRICT",
+            ondelete="CASCADE",
             name="fk_companion_bond_user_id_app_user",
         ),
         primary_key=True,

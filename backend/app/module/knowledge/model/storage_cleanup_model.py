@@ -186,7 +186,7 @@ class StorageCleanupNoticeModel(Base):
         BigInteger,
         ForeignKey(
             "app_user.id",
-            ondelete="RESTRICT",
+            ondelete="CASCADE",
             name="fk_storage_cleanup_notice_user_id_app_user",
         ),
         nullable=False,
@@ -219,7 +219,7 @@ class StorageCleanupTombstoneModel(Base):
         BigInteger,
         ForeignKey(
             "app_user.id",
-            ondelete="RESTRICT",
+            ondelete="CASCADE",
             name="fk_storage_cleanup_tombstone_user_id_app_user",
         ),
         primary_key=True,

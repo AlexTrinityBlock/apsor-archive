@@ -26,8 +26,8 @@ class AppUserModel(Base):
 
     Exactly one account has ``role='root'``; the partial unique index enforces
     that invariant. Every other account is a private-archive ``user``. Accounts
-    are disabled instead of deleted so usernames and archive ownership remain
-    stable.
+    are disabled first; root can then delete a disabled account, which
+    cascades to its whole archive (``account_deletion_service``).
     """
 
     __tablename__ = "app_user"

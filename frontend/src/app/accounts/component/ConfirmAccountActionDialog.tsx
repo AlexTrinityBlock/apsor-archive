@@ -1,3 +1,5 @@
+import { useId, useState } from "react";
+
 import { Button } from "../../component/Button";
 import { Icon } from "../../component/Icon";
 import type { AccountSchema } from "../../generated-apis-types/schemas";
@@ -5,13 +7,20 @@ import { useI18n } from "../../i18n";
 import { AccountDialog } from "./AccountDialog";
 import "../accounts.css";
 
-export type AccountAction = "disable" | "enable" | "reset" | "impersonate";
+export type AccountAction =
+  "disable" | "enable" | "reset" | "impersonate" | "delete";
+
+/** What root types to delete an account: its username and root's password. */
+export interface AccountDeleteConfirmation {
+  readonly username: string;
+  readonly password: string;
+}
 
 interface ConfirmAccountActionDialogProps {
   readonly action: AccountAction;
   readonly account: AccountSchema;
   readonly onClose: () => void;
-  readonly onConfirm: () => void;
+  readonly onConfirm: (confirmation?: AccountDeleteConfirmation) => void;
   readonly submitting: boolean;
   readonly error: string | null;
 }
@@ -26,6 +35,12 @@ export function ConfirmAccountActionDialog({
   error,
 }: ConfirmAccountActionDialogProps) {
   const { t } = useI18n();
+  const fieldId = useId();
+  const [typedUsername, setTypedUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const deleting = action === "delete";
+  const deleteReady =
+    typedUsername.trim() === account.username && password.length > 0;
 
   let title = t("core.accounts.disable");
   let description = t("core.accounts.disableConfirm");
@@ -45,7 +60,19 @@ export function ConfirmAccountActionDialog({
     description = t("core.accounts.impersonateDescription");
     confirmLabel = t("core.accounts.impersonate");
     confirmVariant = "primary";
+  } else if (deleting) {
+    title = t("core.accounts.deleteTitle");
+    description = t("core.accounts.deleteDescription");
+    confirmLabel = t("core.accounts.deleteConfirmButton");
   }
+
+  const confirm = () => {
+    if (!deleting) {
+      onConfirm();
+    } else if (deleteReady) {
+      onConfirm({ username: typedUsername.trim(), password });
+    }
+  };
 
   return (
     <AccountDialog
@@ -68,8 +95,8 @@ export function ConfirmAccountActionDialog({
           <Button
             type="button"
             variant={confirmVariant}
-            onClick={onConfirm}
-            disabled={submitting}
+            onClick={confirm}
+            disabled={submitting || (deleting && !deleteReady)}
           >
             {submitting ? t("core.accounts.working") : confirmLabel}
           </Button>
@@ -86,6 +113,53 @@ export function ConfirmAccountActionDialog({
             <Icon name="info" size={15} />
             {t("core.accounts.impersonateWarning")}
           </p>
+        ) : null}
+        {deleting ? (
+          <form
+            className="accounts-form"
+            noValidate
+            onSubmit={(event) => {
+              event.preventDefault();
+              confirm();
+            }}
+          >
+            <p className="accounts-confirm__warning">
+              <Icon name="info" size={15} />
+              {t("core.accounts.deleteWarning")}
+            </p>
+            <div className="field">
+              <label className="field-label" htmlFor={`${fieldId}-username`}>
+                {t("core.accounts.deleteTypeUsername", {
+                  username: account.username,
+                })}
+              </label>
+              <input
+                className="input"
+                id={`${fieldId}-username`}
+                value={typedUsername}
+                onChange={(event) => setTypedUsername(event.target.value)}
+                autoComplete="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                disabled={submitting}
+              />
+            </div>
+            <div className="field">
+              <label className="field-label" htmlFor={`${fieldId}-password`}>
+                {t("core.accounts.deleteRootPassword")}
+              </label>
+              <input
+                className="input"
+                id={`${fieldId}-password`}
+                type="password"
+                value={password}
+                onChange={(event) => setPassword(event.target.value)}
+                autoComplete="current-password"
+                disabled={submitting}
+              />
+            </div>
+            <button type="submit" hidden />
+          </form>
         ) : null}
         {error ? (
           <p className="accounts-form__error" role="alert">

@@ -137,3 +137,12 @@ class AccountTemporaryPasswordSchema(BaseModel):
 
     user: AccountSchema
     temporary_password: str
+
+
+class AccountDeleteSchema(BaseModel):
+    """Delete a disabled account for good; root types its username and password."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    username: str = Field(min_length=1, max_length=256)
+    password: str = Field(min_length=1, max_length=1024)

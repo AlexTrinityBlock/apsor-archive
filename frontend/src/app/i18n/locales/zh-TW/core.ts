@@ -46,6 +46,7 @@ export const core = {
     companion: "夥伴",
     personalSection: "個人",
     accounts: "帳號管理",
+    companionWorld: "夥伴與世界",
     storageCleanup: "儲存清理",
     changePassword: "變更密碼",
     signOut: "登出",
@@ -226,6 +227,14 @@ export const core = {
     disable: "停用",
     enable: "啟用",
     resetPassword: "重設密碼",
+    delete: "永久刪除",
+    deleteTitle: "永久刪除帳號",
+    deleteDescription: "這會移除帳號與它整個私人典藏：檔案及其版本、記憶、對話、夥伴與分享。使用者名稱會釋出。此動作無法復原。",
+    deleteWarning: "刪除後無法救回。刪除前，請先下載值得保留的內容。",
+    deleteTypeUsername: "輸入 {username} 以確認",
+    deleteRootPassword: "你的根帳號密碼",
+    deleteConfirmButton: "永久刪除",
+    deleteSuccess: "帳號與其典藏已刪除。",
     disableConfirm:
       "停用這個帳號會立即撤銷所有有效工作階段。在你重新啟用之前，此人無法登入。",
     enableConfirm:
@@ -658,6 +667,14 @@ export const core = {
     account_not_found: "找不到這個帳號。",
     username_taken: "這個使用者名稱已被使用。",
     cannot_disable_root: "根帳號無法停用。",
+    cannot_delete_root:
+      "根帳號無法刪除。",
+    account_not_disabled:
+      "請先停用帳號，再刪除。",
+    account_busy:
+      "這個帳號仍有背景工作在執行，請幾分鐘後再試。",
+    account_delete_confirmation:
+      "請完整輸入帳號的使用者名稱以確認。",
     last_root_protected: "唯一的根帳號必須保持啟用。",
     cannot_impersonate_self: "根帳號無法模擬自己。",
     cannot_impersonate_root: "無法模擬根帳號。",

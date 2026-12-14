@@ -6,7 +6,7 @@ import {
   sparklinePoints,
   type DirectoryFilter,
 } from "../companion-admin/constellation";
-import { Button, ButtonLink } from "../component/Button";
+import { Button } from "../component/Button";
 import { EmptyState } from "../component/EmptyState";
 import { Icon } from "../component/Icon";
 import { Loader } from "../component/Loader";
@@ -217,10 +217,6 @@ export function AccountsPage() {
         }
         actions={
           <>
-            <ButtonLink to="/accounts/world" variant="ghost" size="sm">
-              <Icon name="companion" size={14} />
-              {t("companionAdmin.directory.world")}
-            </ButtonLink>
             <Button
               type="button"
               variant="primary"

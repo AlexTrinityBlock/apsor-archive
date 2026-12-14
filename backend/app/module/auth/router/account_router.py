@@ -4,6 +4,7 @@ from fastapi import APIRouter, Depends, Response, status
 
 from app.dependency.auth import require_root
 from app.infrastructure.config.settings import Settings
+from app.module.auth.account_deletion_dependencies import get_account_deletion_service
 from app.module.auth.dependencies import (
     get_account_service,
     get_auth_service,
@@ -12,6 +13,7 @@ from app.module.auth.dependencies import (
 from app.module.auth.router.session_cookie import set_session_cookie
 from app.module.auth.schema.account_schema import (
     AccountCreateSchema,
+    AccountDeleteSchema,
     AccountListSchema,
     AccountQuotaResetSchema,
     AccountQuotaTopUpSchema,
@@ -20,6 +22,7 @@ from app.module.auth.schema.account_schema import (
     AccountTemporaryPasswordSchema,
 )
 from app.module.auth.schema.auth_schema import AuthResponseSchema, UserSchema
+from app.module.auth.service.account_deletion_service import AccountDeletionService
 from app.module.auth.service.account_service import AccountService
 from app.module.auth.service.auth_service import AuthService
 
@@ -100,6 +103,29 @@ async def enable_account(
 ) -> AccountSchema:
     """Enable a disabled account without issuing a session."""
     return await service.enable_account(user_id=user_id)
+
+
+@router.post(
+    "/{user_id}/delete",
+    status_code=status.HTTP_204_NO_CONTENT,
+    response_class=Response,
+    operation_id="deleteAccount",
+)
+async def delete_account(
+    user_id: int,
+    payload: AccountDeleteSchema,
+    service: AccountDeletionService = Depends(get_account_deletion_service),
+) -> Response:
+    """Delete a disabled account and its whole archive for good.
+
+    Requires the account's username and root's password again. The account,
+    its files, memories, conversations, companions, and shares are removed;
+    the username becomes free.
+    """
+    await service.delete_account(
+        user_id=user_id, username=payload.username, password=payload.password
+    )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post(
