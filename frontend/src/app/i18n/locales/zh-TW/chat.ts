@@ -651,7 +651,6 @@ export const chat = {
     noTarget: "沒有記錄目標",
     presentedFile: "展示的檔案",
     presentedMemory: "展示的記憶",
-    memoryBadge: "記憶",
     previewHint: "開啟預覽",
     previewAria: "預覽 {title}",
     previewEyebrow: "資源預覽",

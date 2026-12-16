@@ -1,8 +1,64 @@
 // @ts-expect-error -- `bun:test` is provided by the Bun runtime; the frontend tsconfig does not load @types/bun.
 import { describe, expect, test } from "bun:test";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { MemoryRouter } from "react-router-dom";
 
-import { memoryPreviewText, previewMode, textThumbnailBadge } from "./ResourceCard";
-import { readResource } from "../types";
+import { ToastProvider } from "../../component/Toast";
+import { I18nProvider } from "../../i18n";
+import { memoryPreviewText, previewMode, ResourceCard, textThumbnailBadge } from "./ResourceCard";
+import { readResource, type ResourceMeta } from "../types";
+
+const MEMORY_CARD: ResourceMeta = {
+  resourceType: "memory",
+  resourceId: 7,
+  viewerUrl: "/viewer/memory/7",
+  title: "Grandmother's plum jam",
+  mimeType: null,
+  rawFilePath: null,
+  chunk: null,
+  page: null,
+  thumbnail: null,
+  excerpt: "Plum jam   uses rock sugar,\n\nstirred slowly for an hour.",
+  previewText: null,
+  previewTextTruncated: false,
+  livePreview: false,
+  previewTable: null,
+  version: null,
+  sizeBytes: null,
+  memorySubject: null,
+};
+
+/** Render under the app providers with Bun's navigator pinned to English. */
+function render(element: ReturnType<typeof createElement>): string {
+  const original = (globalThis as { navigator?: unknown }).navigator;
+  const pin = (value: unknown) =>
+    Object.defineProperty(globalThis, "navigator", {
+      value,
+      configurable: true,
+      writable: true,
+    });
+  pin({ language: "en", languages: ["en"] });
+  try {
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { enabled: false } },
+    });
+    return renderToStaticMarkup(
+      createElement(
+        I18nProvider,
+        null,
+        createElement(
+          QueryClientProvider,
+          { client: queryClient },
+          createElement(ToastProvider, null, createElement(MemoryRouter, null, element)),
+        ),
+      ),
+    );
+  } finally {
+    pin(original);
+  }
+}
 
 describe("textThumbnailBadge", () => {
   test("uses the presented extension for known text formats", () => {
@@ -37,6 +93,64 @@ describe("memoryPreviewText", () => {
 
   test("returns nothing without an excerpt", () => {
     expect(memoryPreviewText(null)).toBe("");
+  });
+
+  test("keeps several lines of a memory by default", () => {
+    const text = "a".repeat(400);
+    expect(memoryPreviewText(text)).toBe(text);
+    const clipped = memoryPreviewText("a".repeat(600));
+    expect(Array.from(clipped)).toHaveLength(420);
+    expect(clipped.endsWith("…")).toBe(true);
+  });
+});
+
+describe("the presented memory card", () => {
+  test("shows the memory's text instead of a picture tile", () => {
+    const markup = render(
+      createElement(ResourceCard, { resource: MEMORY_CARD, onOpen: () => undefined }),
+    );
+    expect(markup).toContain("chat-resource chat-resource--memory");
+    expect(markup).not.toContain("chat-resource__preview");
+    expect(markup).not.toContain("chat-resource__thumb");
+    expect(markup).not.toContain("chat-resource__badge");
+    expect(markup).toContain("Presented memory");
+    expect(markup).toContain("Grandmother&#x27;s plum jam");
+    expect(markup).toContain(
+      '<span class="chat-resource__memory-text">Plum jam uses rock sugar, stirred slowly for an hour.</span>',
+    );
+    expect(markup).toContain("chat-resource__memory-action");
+  });
+
+  test("keeps the whole card as the button and the reference copy as a sibling", () => {
+    const markup = render(
+      createElement(ResourceCard, { resource: MEMORY_CARD, onOpen: () => undefined }),
+    );
+    expect(markup).toMatch(/^<div class="chat-resource-row memory-ref-host"><button/);
+    const close = markup.indexOf("</button>");
+    expect(markup.indexOf("memory-ref-copy")).toBeGreaterThan(close);
+  });
+
+  test("without text it is the title and the open cue, with no empty box", () => {
+    const markup = render(
+      createElement(ResourceCard, {
+        resource: { ...MEMORY_CARD, excerpt: null },
+        onOpen: () => undefined,
+      }),
+    );
+    expect(markup).not.toContain("chat-resource__memory-text");
+    expect(markup).toContain("chat-resource__memory-title");
+    expect(markup).toContain("chat-resource__memory-foot");
+  });
+
+  test("a card that cannot open drops the open cue", () => {
+    const markup = render(
+      createElement(ResourceCard, {
+        resource: { ...MEMORY_CARD, resourceId: null, viewerUrl: null },
+      }),
+    );
+    expect(markup).toContain("is-static");
+    expect(markup).not.toContain("chat-resource__memory-action");
+    expect(markup).not.toContain("chat-resource__memory-foot");
   });
 });
 
