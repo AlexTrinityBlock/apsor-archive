@@ -12,7 +12,7 @@ import { Link } from "react-router-dom";
 import { Icon, type IconName } from "../../component/Icon";
 import { Loader } from "../../component/Loader";
 import { MemoryReferenceCopy } from "../../component/memory/MemoryReferenceCopy";
-import { useI18n } from "../../i18n";
+import { useI18n, type Translate } from "../../i18n";
 import {
   classifyFile,
   fileContentUrl,
@@ -30,11 +30,6 @@ import { InlineFramePreview } from "./InlineFramePreview";
 import { inlineFrameKind } from "../inline-frame";
 import { framedThumbnailStyle } from "./resource-frame";
 
-const RESOURCE_ICONS: Record<ResourceMeta["resourceType"], IconName> = {
-  file: "file",
-  memory: "memory",
-};
-
 const RESOURCE_LABEL_KEYS = {
   file: "chat.resource.file",
   memory: "chat.resource.memory",
@@ -45,8 +40,11 @@ const PRESENTED_LABEL_KEYS = {
   memory: "chat.resource.presentedMemory",
 } as const;
 
-/** Code points kept for a presented memory's preview; CSS clamps it to two lines. */
-const MEMORY_PREVIEW_LIMIT = 160;
+/**
+ * Code points kept for a presented memory's text, a little more than its
+ * card's five-line clamp holds at full width; CSS ends the visible text.
+ */
+const MEMORY_PREVIEW_LIMIT = 420;
 
 /** Code points kept for a shown file's text preview; CSS clamps the sheet. */
 const FILE_TEXT_PREVIEW_LIMIT = 320;
@@ -433,16 +431,9 @@ function ResourceThumb({
     return <ImageOriginal fileId={resourceId} onFailed={markFailed} />;
   }
 
-  let icon: IconName = RESOURCE_ICONS.file;
-  if (resource.resourceType === "memory") {
-    icon = RESOURCE_ICONS.memory;
-  } else if (kind === "image") {
-    icon = "image";
-  }
-  const badge =
-    resource.resourceType === "memory"
-      ? t("chat.resource.memoryBadge")
-      : thumbnailBadge(kind ?? "unsupported", resource.title);
+  // Only file cards reach the tile: a memory card shows its text instead.
+  const icon: IconName = kind === "image" ? "image" : "file";
+  const badge = thumbnailBadge(kind ?? "unsupported", resource.title);
   // No picture (or it failed to load): the text read_file showed still tells
   // the reader what the file is; the type tile is the last resort.
   const fallback =
@@ -565,6 +556,108 @@ function FramedResourceCard({
   );
 }
 
+/** The card's detail parts: kind, MIME type of an unknown kind, chunk, page, version. */
+function cardDetails(
+  resource: ResourceMeta,
+  kind: ViewerKind | null,
+  t: Translate,
+): string[] {
+  return [
+    kind === null ? null : kindLabel(kind, t),
+    kind === "unsupported" ? resource.mimeType : null,
+    resource.chunk === null
+      ? null
+      : t("chat.common.chunk", { chunk: resource.chunk }),
+    resource.page === null
+      ? null
+      : formatPageLabel({ start: resource.page, end: resource.page }, t),
+    resource.version === null
+      ? null
+      : t("chat.resource.version", { version: resource.version }),
+  ].filter(
+    (item): item is string => item !== null && item.length > 0,
+  );
+}
+
+/** The open cue a card shows when it can be opened. */
+interface CardAction {
+  readonly label: string;
+  readonly icon: IconName;
+}
+
+/** A presented file's details row under its preview. */
+function FileCardText({
+  label,
+  title,
+  meta,
+  action,
+}: {
+  readonly label: string;
+  readonly title: string;
+  readonly meta: string;
+  readonly action: CardAction | null;
+}) {
+  return (
+    <span className="chat-resource__body">
+      <span className="chat-resource__body-text">
+        <span className="mono-label">{label}</span>
+        <span className="chat-resource__title">{title}</span>
+        <span className="chat-resource__meta">{meta}</span>
+      </span>
+      {action === null ? null : (
+        <span className="chat-resource__action" aria-hidden="true">
+          <span>{action.label}</span>
+          <Icon name={action.icon} size={13} />
+        </span>
+      )}
+    </span>
+  );
+}
+
+/**
+ * A presented memory's card body: no picture, the memory's own words are
+ * the preview. A small label row, the title, then up to five lines of the
+ * text as readable prose, and a quiet footer with any details and the open
+ * cue. Without text the card is just the label, title, and footer.
+ */
+function MemoryCardText({
+  label,
+  title,
+  text,
+  meta,
+  action,
+}: {
+  readonly label: string;
+  readonly title: string;
+  readonly text: string;
+  readonly meta: string;
+  readonly action: CardAction | null;
+}) {
+  return (
+    <span className="chat-resource__memory">
+      <span className="chat-resource__memory-label mono-label">
+        <Icon name="memory" size={11} />
+        <span>{label}</span>
+      </span>
+      <span className="chat-resource__memory-title">{title}</span>
+      {text.length > 0 ? (
+        <span className="chat-resource__memory-text">{text}</span>
+      ) : null}
+      {meta.length > 0 || action !== null ? (
+        <span className="chat-resource__memory-foot">
+          {meta.length > 0 ? <span className="chat-resource__meta">{meta}</span> : null}
+          {action === null ? null : (
+            <span className="chat-resource__memory-action" aria-hidden="true">
+              <span>{action.label}</span>
+              <Icon name={action.icon} size={11} />
+            </span>
+          )}
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
 interface ResourceCardProps {
   readonly resource: ResourceMeta;
   /** When present, the card opens the in-chat preview dialog. */
@@ -580,8 +673,9 @@ interface ResourceCardProps {
  * server thumbnail, and images and PDFs also render the original. A file
  * without a thumbnail yet shows the text read_file read, then a type tile.
  * An HTML or SVG file renders in the card instead (`FramedResourceCard`),
- * and there only the details row opens the dialog. Otherwise the whole
- * bubble is the preview trigger, so the chat
+ * and there only the details row opens the dialog. A memory has no picture:
+ * its card is frameless, transparent text (`MemoryCardText`) behind a thin
+ * left rule. Otherwise the whole bubble is the preview trigger, so the chat
  * transcript never needs to send the reader to another page just to recognise
  * what the agent presented.
  */
@@ -604,56 +698,32 @@ export const ResourceCard = memo(function ResourceCard({
           extension,
         })
       : null;
-  const details = [
-    kind === null ? null : kindLabel(kind, t),
-    kind === "unsupported" ? resource.mimeType : null,
-    resource.chunk === null
-      ? null
-      : t("chat.common.chunk", { chunk: resource.chunk }),
-    resource.page === null
-      ? null
-      : formatPageLabel({ start: resource.page, end: resource.page }, t),
-    resource.version === null
-      ? null
-      : t("chat.resource.version", { version: resource.version }),
-  ].filter(
-    (item): item is string => item !== null && item.length > 0,
-  );
+  const details = cardDetails(resource, kind, t);
   const href = resourceHref(resource);
   const actionable = onOpen !== undefined || href !== null;
   const actionLabel =
     resource.resourceType === "file"
       ? t("chat.resource.preview")
       : t("chat.resource.openMemory");
-  const preview =
-    resource.resourceType === "memory" ? memoryPreviewText(resource.excerpt) : "";
-  const fallbackDetail =
-    resource.resourceType === "memory"
-      ? t("chat.resource.openMemory")
-      : t("chat.resource.previewHint");
+  const actionIcon: IconName = onOpen ? "maximize" : "arrow-up-right";
+  const isMemory = resource.resourceType === "memory";
 
   const framedKind = inlineFrameKind(resource, kind);
-  const info = (
-    <span className="chat-resource__body">
-      <span className="chat-resource__body-text">
-        <span className="mono-label">
-          {t(PRESENTED_LABEL_KEYS[resource.resourceType])}
-        </span>
-        <span className="chat-resource__title">{title}</span>
-        {preview.length > 0 ? (
-          <span className="chat-resource__excerpt">{preview}</span>
-        ) : null}
-        <span className="chat-resource__meta">
-          {details.length > 0 ? details.join(" · ") : fallbackDetail}
-        </span>
-      </span>
-      {actionable ? (
-        <span className="chat-resource__action" aria-hidden="true">
-          <span>{actionLabel}</span>
-          <Icon name={onOpen ? "maximize" : "arrow-up-right"} size={13} />
-        </span>
-      ) : null}
-    </span>
+  const info = isMemory ? (
+    <MemoryCardText
+      label={t(PRESENTED_LABEL_KEYS.memory)}
+      title={title}
+      text={memoryPreviewText(resource.excerpt)}
+      meta={details.join(" · ")}
+      action={actionable ? { label: actionLabel, icon: actionIcon } : null}
+    />
+  ) : (
+    <FileCardText
+      label={t(PRESENTED_LABEL_KEYS.file)}
+      title={title}
+      meta={details.length > 0 ? details.join(" · ") : t("chat.resource.previewHint")}
+      action={actionable ? { label: actionLabel, icon: actionIcon } : null}
+    />
   );
 
   // An HTML or SVG file renders in the card through the sandboxed frame.
@@ -673,7 +743,10 @@ export const ResourceCard = memo(function ResourceCard({
     );
   }
 
-  const body = (
+  // A memory is its own preview: its text, with no picture above it.
+  const body = isMemory ? (
+    info
+  ) : (
     <>
       <span className="chat-resource__preview">
         <ResourceThumb resource={resource} kind={kind} />
@@ -681,13 +754,14 @@ export const ResourceCard = memo(function ResourceCard({
       {info}
     </>
   );
+  const cardClass = isMemory ? "chat-resource chat-resource--memory" : "chat-resource";
 
   let card: ReactNode;
   if (onOpen) {
     card = (
       <button
         type="button"
-        className="chat-resource"
+        className={cardClass}
         onClick={(event) => {
           // Selecting live preview text must not open the dialog.
           if (!hasSelectionWithin(event.currentTarget)) {
@@ -702,13 +776,13 @@ export const ResourceCard = memo(function ResourceCard({
     );
   } else if (href) {
     card = (
-      <Link className="chat-resource" to={href} aria-label={actionLabel}>
+      <Link className={cardClass} to={href} aria-label={actionLabel}>
         {body}
       </Link>
     );
   } else {
     card = (
-      <span className="chat-resource is-static" aria-label={actionLabel}>
+      <span className={`${cardClass} is-static`} aria-label={actionLabel}>
         {body}
       </span>
     );

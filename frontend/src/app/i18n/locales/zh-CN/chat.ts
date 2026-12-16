@@ -650,7 +650,6 @@ export const chat = {
     noTarget: "没有记录目标",
     presentedFile: "展示的文件",
     presentedMemory: "展示的记忆",
-    memoryBadge: "记忆",
     previewHint: "打开预览",
     previewAria: "预览 {title}",
     previewEyebrow: "资源预览",

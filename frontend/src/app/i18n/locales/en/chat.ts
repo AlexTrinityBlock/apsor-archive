@@ -670,7 +670,6 @@ export const chat = {
     noTarget: "No target recorded",
     presentedFile: "Presented file",
     presentedMemory: "Presented memory",
-    memoryBadge: "MEM",
     previewHint: "Open the preview",
     previewAria: "Preview {title}",
     previewEyebrow: "Resource preview",
