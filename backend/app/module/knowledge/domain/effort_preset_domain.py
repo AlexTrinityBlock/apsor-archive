@@ -1,12 +1,15 @@
 """Reasoning-effort presets for the chat models an AI endpoint commonly names.
 
 An AI endpoint stores one default ``reasoning_effort``. The provider clients
-send it verbatim: the Anthropic client as ``output_config.effort`` and the
-OpenAI-compatible client (provider kinds ``deepseek`` and
-``openai-compatible``) as the Chat Completions ``reasoning_effort`` field. An
-empty value omits the field; on a ``deepseek`` endpoint the client then sends
-``thinking: {"type": "disabled"}`` instead, so "omit" means "thinking off"
-there and "the provider's default" everywhere else.
+send it verbatim: the Anthropic client as ``output_config.effort``, the
+OpenAI-format client (provider kinds ``deepseek``, ``openai``, and
+``openai-compatible``) as the Chat Completions ``reasoning_effort`` field, and
+the Gemini client (provider kind ``gemini``) as ``thinking_config``: a
+``thinking_level`` for Gemini 3 and later, a ``thinking_budget`` for Gemini
+2.5 (see ``GEMINI_25_BUDGETS``). An empty value omits the field; on a
+``deepseek`` endpoint the client then sends ``thinking: {"type": "disabled"}``
+instead, so "omit" means "thinking off" there and "the provider's default"
+everywhere else.
 
 This table lists, per provider kind and model-id pattern, the effort values
 the vendor documents for that model, in increasing order, plus the vendor's
@@ -26,6 +29,8 @@ Sources (checked 2026-12-05):
 * OpenAI: https://developers.openai.com/api/docs/guides/reasoning and the
   per-model pages under https://developers.openai.com/api/docs/models
 * Google Gemini (OpenAI compatibility): https://aistudio.google.com/docs/openai
+* Google Gemini (native ``gemini`` kind, checked 2026-12-18):
+  https://aistudio.google.com/docs/thinking?generate-content=true
 * xAI Grok: https://docs.grok.com/docs/guides/reasoning
 * DeepSeek: https://api-docs.deepseek.com/guides/thinking_mode
 """
@@ -35,9 +40,22 @@ from dataclasses import dataclass
 from functools import cache
 
 ANTHROPIC = ("anthropic",)
-# The OpenAI-compatible client serves both provider kinds; ``deepseek`` is also
-# used for other OpenAI-compatible base URLs.
-OPENAI_WIRE = ("deepseek", "openai-compatible")
+# The OpenAI-format client serves these provider kinds; ``deepseek`` is also
+# used for other OpenAI-compatible base URLs, and ``openai`` is OpenAI's own API.
+OPENAI_WIRE = ("deepseek", "openai", "openai-compatible")
+# The native Gemini client (``google-genai`` SDK, ``thinking_config``).
+GEMINI_NATIVE = ("gemini",)
+
+# Gemini 2.5 takes a token ``thinking_budget`` instead of a level. The native
+# client maps these effort names onto it; ``none`` (budget 0) turns thinking
+# off, which 2.5 Pro does not allow. Budgets are inside every 2.5 model's
+# documented range (Flash-Lite accepts 512 to 24,576).
+GEMINI_25_BUDGETS: dict[str, int] = {
+    "none": 0,
+    "low": 1024,
+    "medium": 8192,
+    "high": 24576,
+}
 
 # Provider kinds whose client turns an omitted effort into "thinking disabled"
 # rather than the provider's own default.
@@ -48,6 +66,7 @@ _DATE_SUFFIX = r"(?:[-@]\d{8})?"
 ANTHROPIC_SOURCE = "https://platform.claude.com/docs/en/build-with-claude/effort"
 OPENAI_SOURCE = "https://developers.openai.com/api/docs/guides/reasoning"
 GEMINI_SOURCE = "https://aistudio.google.com/docs/openai"
+GEMINI_NATIVE_SOURCE = "https://aistudio.google.com/docs/thinking?generate-content=true"
 GROK_SOURCE = "https://docs.grok.com/docs/guides/reasoning"
 DEEPSEEK_SOURCE = "https://api-docs.deepseek.com/guides/thinking_mode"
 
@@ -293,6 +312,120 @@ EFFORT_PRESETS: tuple[EffortPreset, ...] = (
         recommended="medium",
         source_url=GEMINI_SOURCE,
     ),
+    # --- Google Gemini (native gemini kind: thinking_config) ----------------
+    # Levels and defaults from the Gemini thinking guide's per-model table.
+    EffortPreset(
+        key="gemini-native-4-carbon",
+        family="Gemini 4 Carbon",
+        providers=GEMINI_NATIVE,
+        pattern=r"gemini-4-carbon(?:-[\w.-]+)?",
+        efforts=("low", "medium", "high"),
+        provider_default="medium",
+        recommended="medium",
+        source_url=GEMINI_NATIVE_SOURCE,
+    ),
+    EffortPreset(
+        key="gemini-native-4-xhigh",
+        family="Gemini 4 Neon / Hydrogen",
+        providers=GEMINI_NATIVE,
+        pattern=r"gemini-4-(?:neon|hydrogen)(?:-[\w.-]+)?",
+        efforts=("low", "medium", "high", "xhigh"),
+        provider_default="high",
+        recommended="medium",
+        source_url=GEMINI_NATIVE_SOURCE,
+    ),
+    EffortPreset(
+        key="gemini-native-helium",
+        family="Gemini Helium",
+        providers=GEMINI_NATIVE,
+        pattern=r"gemini-helium(?:-[\w.-]+)?",
+        efforts=("minimal", "low", "medium", "high", "xhigh"),
+        provider_default="high",
+        recommended="medium",
+        source_url=GEMINI_NATIVE_SOURCE,
+    ),
+    EffortPreset(
+        key="gemini-native-3-8-flash",
+        family="Gemini 3.8 Flash",
+        providers=GEMINI_NATIVE,
+        pattern=r"gemini-3\.8-flash(?:-[\w.-]+)?",
+        efforts=("low", "medium", "high"),
+        provider_default="medium",
+        recommended="medium",
+        source_url=GEMINI_NATIVE_SOURCE,
+    ),
+    EffortPreset(
+        key="gemini-native-3-pro",
+        family="Gemini 3 Pro",
+        providers=GEMINI_NATIVE,
+        pattern=r"gemini-3-pro(?:-[\w.-]+)?",
+        efforts=("low", "high"),
+        provider_default="high",
+        recommended="high",
+        source_url=GEMINI_NATIVE_SOURCE,
+    ),
+    EffortPreset(
+        key="gemini-native-3-1-pro",
+        family="Gemini 3.1 Pro",
+        providers=GEMINI_NATIVE,
+        pattern=r"gemini-3\.1-pro(?:-[\w.-]+)?",
+        efforts=("low", "medium", "high"),
+        provider_default="high",
+        recommended="medium",
+        source_url=GEMINI_NATIVE_SOURCE,
+    ),
+    EffortPreset(
+        key="gemini-native-3-flash-lite",
+        family="Gemini 3.1 / 3.5 Flash-Lite",
+        providers=GEMINI_NATIVE,
+        pattern=r"gemini-3\.[15]-flash-lite(?:-[\w.-]+)?",
+        efforts=("minimal", "low", "medium", "high"),
+        provider_default="minimal",
+        recommended="minimal",
+        source_url=GEMINI_NATIVE_SOURCE,
+    ),
+    EffortPreset(
+        key="gemini-native-3-6-flash",
+        family="Gemini 3.6 Flash",
+        providers=GEMINI_NATIVE,
+        pattern=r"gemini-3\.6-flash(?:-[\w.-]+)?",
+        efforts=("minimal", "low", "medium", "high"),
+        provider_default="medium",
+        recommended="medium",
+        source_url=GEMINI_NATIVE_SOURCE,
+    ),
+    EffortPreset(
+        key="gemini-native-3-flash",
+        family="Gemini 3 Flash",
+        providers=GEMINI_NATIVE,
+        pattern=r"gemini-3-flash(?:-[\w.-]+)?",
+        efforts=("minimal", "low", "medium", "high"),
+        provider_default="high",
+        recommended="medium",
+        source_url=GEMINI_NATIVE_SOURCE,
+    ),
+    EffortPreset(
+        # A thinking budget, not a level (see ``GEMINI_25_BUDGETS``); 2.5 Pro
+        # cannot turn thinking off.
+        key="gemini-native-2-5-pro",
+        family="Gemini 2.5 Pro",
+        providers=GEMINI_NATIVE,
+        pattern=r"gemini-2\.5-pro(?:-[\w.-]+)?",
+        efforts=("low", "medium", "high"),
+        provider_default=None,
+        recommended="medium",
+        source_url=GEMINI_NATIVE_SOURCE,
+    ),
+    EffortPreset(
+        key="gemini-native-2-5",
+        family="Gemini 2.5 Flash / Flash-Lite",
+        providers=GEMINI_NATIVE,
+        pattern=r"gemini-2\.5-[\w.-]+",
+        efforts=("none", "low", "medium", "high"),
+        provider_default=None,
+        recommended="medium",
+        source_url=GEMINI_NATIVE_SOURCE,
+    ),
     # --- xAI Grok -----------------------------------------------------------
     EffortPreset(
         key="grok-4-6",
@@ -361,6 +494,18 @@ def effort_preset_for(provider: str, model: str | None) -> EffortPreset | None:
     return None
 
 
+def lowest_effort(provider: str, model: str | None) -> str:
+    """Return the model's lowest documented effort, or ``""`` (omit) when unknown.
+
+    Used for short, capped calls on providers where an omitted effort means
+    the model's default rather than "thinking off" (OpenAI, Gemini).
+    """
+    preset = effort_preset_for(provider, model)
+    if preset is None or not preset.efforts:
+        return ""
+    return preset.efforts[0]
+
+
 def omit_disables_thinking(provider: str) -> bool:
     """Whether an omitted effort turns thinking off on this provider kind."""
     return provider in OMIT_DISABLES_THINKING_PROVIDERS
@@ -368,9 +513,11 @@ def omit_disables_thinking(provider: str) -> bool:
 
 __all__ = [
     "EFFORT_PRESETS",
+    "GEMINI_25_BUDGETS",
     "OMIT_DISABLES_THINKING_PROVIDERS",
     "EffortPreset",
     "effort_preset_for",
+    "lowest_effort",
     "normalize_model_id",
     "omit_disables_thinking",
 ]

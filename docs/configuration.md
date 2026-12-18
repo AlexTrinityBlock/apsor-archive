@@ -8,8 +8,11 @@ The Settings page is the normal way to configure providers, and only the root
 account can edit the global registry. It writes to four independent capability
 tables, so one capability can never overwrite another:
 
-- **Chat** — `chat_provider_config`: DeepSeek, Anthropic Claude, or any
-  OpenAI-compatible chat endpoint. A chat row is an **AI endpoint** that
+- **Chat** — `chat_provider_config`: DeepSeek, Anthropic Claude, OpenAI
+  (GPT), Google Gemini, or any OpenAI-compatible chat endpoint (provider kinds
+  `deepseek`, `anthropic`, `openai`, `gemini`, `openai-compatible`; the
+  `openai` and `gemini` kinds default to `https://api.openai.com/v1` and
+  `https://generativelanguage.googleapis.com`). A chat row is an **AI endpoint** that
   accounts are assigned to. Its `label` is the required **AI endpoint name**
   shown everywhere the endpoint is chosen or reported (the provider kind is
   secondary detail; a blank label falls back to the provider id). Besides its
@@ -25,7 +28,7 @@ tables, so one capability can never overwrite another:
   below) and an optional `supports_vision` override (**Image input**: automatic,
   supported, or not supported). Automatic (`null`) lets the model catalog decide
   for a known model and treats an unknown model as able to see images only on an
-  Anthropic endpoint; the agent's `read_file` attaches images only when
+  Anthropic, OpenAI, or Gemini endpoint; the agent's `read_file` attaches images only when
   the assigned model can see them.
 - **Embedding** — `embedding_provider_config`: `hashing` (offline, weak, not recommended), `openai`, or
   `openai-compatible`. Several rows may form one chain, but every active row
@@ -70,6 +73,11 @@ environment fallback for the DeepSeek web search and web fetch provider, so no
 separate web credential is needed. An Anthropic key can live in
 `.secrets/anthropic.env` as `ANTHROPIC_API_KEY` (or as
 `APSOR_ANTHROPIC_API_KEY`); a database key on the endpoint row still wins.
+In the same way an OpenAI key can live in `.secrets/openai.env` as
+`OPENAI_API_KEY` (or `APSOR_OPENAI_API_KEY`) for `openai` endpoints, and a
+Gemini key in `.secrets/gemini.env` as `GEMINI_API_KEY` (or
+`APSOR_GEMINI_API_KEY`) for `gemini` endpoints. An `openai-compatible` endpoint
+has no deployment key and needs a base URL.
 
 A chat endpoint owns its key, not the account. Multiple accounts may share one
 endpoint, and rotating or clearing the endpoint's key affects every account
@@ -304,16 +312,31 @@ client then turns thinking off (it sends DeepSeek's
 | OpenAI-compatible | GPT-6 family | `low`–`max` (some also `none`) | `medium` |
 | OpenAI-compatible | GPT-5.5 / 5.2 / 5.4 / 5.1 / 5, o-series | per model, `none`/`minimal`–`xhigh` | per model |
 | OpenAI-compatible | Gemini 2.5 / 3 Flash / 4, Grok 4.3–4.7 | per model | per model |
+| OpenAI | the same GPT and o-series rows as OpenAI-compatible | per model | per model |
+| Gemini | Gemini 4 Neon / Hydrogen, Helium | `low`–`xhigh` (Helium also `minimal`) | `high` |
+| Gemini | Gemini 4 Carbon, 3.8 Flash, 3.6 Flash, 3.1 Pro, 3 Pro | per model, `minimal`/`low`–`high` | per model |
+| Gemini | Gemini 3.5 / 3.1 Flash-Lite, 3 Flash | `minimal`–`high` | per model |
+| Gemini | Gemini 2.5 Pro / Flash / Flash-Lite | `none` (not on Pro), `low`, `medium`, `high` | dynamic |
 
 The catalog cites the vendor documentation for every row. Models outside it,
 such as gateway aliases, Qwen, or Moonshot, stay free text.
+
+On a `gemini` endpoint the effort becomes the SDK's `thinking_config`: Gemini 3
+and later receive it as `thinking_level`; Gemini 2.5 receives a
+`thinking_budget` (`none` 0, `low` 1,024, `medium` 8,192, `high` 24,576
+tokens), and a whole number typed as free text is sent as a budget on any
+model. On `openai` and `gemini` endpoints the short background calls (summaries,
+titles) ask for the model's lowest documented effort, because an omitted
+effort there means the model's default rather than no thinking.
 
 #### Endpoint save test
 
 Every create or update of a chat endpoint runs one real 16-token generation
 with the endpoint's model, effort, and key before anything is saved: a newly
 typed key, otherwise the stored key, otherwise the provider's deployment key
-(`APSOR_DEEPSEEK_API_KEY` or `ANTHROPIC_API_KEY`). If the test fails, times
+(`APSOR_DEEPSEEK_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, or
+`GEMINI_API_KEY`). A reasoning model that spends the whole 16 tokens thinking
+still passes on an `openai` or `gemini` endpoint. If the test fails, times
 out, or there is no key, the request returns `422 endpoint_test_failed` with the
 HTTP status and error class (never the key), nothing is saved, the stored
 endpoint is unchanged, and the editor stays open with the error. A passing test
@@ -440,6 +463,31 @@ takes the context-window path, because shortening the context is the
 recovery. The stop reasons `model_context_window_exceeded` and `max_tokens` with
 neither text nor a tool call are the context and output-limit cases. None of
 those switch.
+
+An `openai` endpoint uses the same `openai` SDK client as DeepSeek with
+OpenAI's own request shape: the output cap is sent as `max_completion_tokens`
+(not `max_tokens`), no `temperature` is sent (reasoning models reject it), the
+effort is sent as `reasoning_effort`, and DeepSeek's `thinking` switch is never
+sent. The `openai-compatible` and `deepseek` request bodies are unchanged.
+
+The Gemini adapter calls the Gemini API through Google's official `google-genai`
+Python SDK (`client.aio.models.generate_content` and
+`generate_content_stream`), never a hand-written HTTP or SSE client. The SDK's
+retries are off (one attempt), its timeout is the endpoint timeout, the base URL
+is passed through `HttpOptions`, redirects are not followed, the SDK's
+`x-goog-api-client` telemetry header is dropped, the key is always passed
+explicitly, and the SDK's `GOOGLE_GENAI_*` and `GOOGLE_GEMINI_BASE_URL`
+environment variables are removed so an endpoint row alone decides where the
+key goes. The SDK's `ClientError` and `ServerError` map onto the
+status list above, a transport error is the transport case, a context-length
+400 takes the context-window path, `MAX_TOKENS` without output is the output
+limit, and a safety or recitation block is reported as a non-retryable provider
+error naming the block reason. Tool calls round-trip Gemini's **thought
+signatures**: the opaque signature on a function call (and on a final reply) is
+stored with the assistant message in the conversation and sent back on the same
+part, as Gemini 3 and later require. A tool call that another endpoint
+produced, for example before a backup switch, carries Google's documented
+`skip_thought_signature_validator` value instead.
 
 When the backup fails too, the error names the endpoint that really failed (the
 backup), not the slot's first endpoint. Its details list the earlier

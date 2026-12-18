@@ -21,7 +21,7 @@ from app.module.agent.domain.companion_persona_domain import (
 )
 
 AgentConversationStatus = Literal["active", "archived"]
-AgentProvider = Literal["deepseek", "openai-compatible", "anthropic"]
+AgentProvider = Literal["deepseek", "openai-compatible", "anthropic", "openai", "gemini"]
 AgentEntryKind = Literal[
     "pi.user",
     "pi.assistant",

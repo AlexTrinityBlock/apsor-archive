@@ -506,7 +506,9 @@
                 "enum": [
                   "deepseek",
                   "openai-compatible",
-                  "anthropic"
+                  "anthropic",
+                  "openai",
+                  "gemini"
                 ],
                 "type": "string"
               },

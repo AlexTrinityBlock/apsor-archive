@@ -24,6 +24,7 @@ from app.module.knowledge.domain.provider_runtime_domain import (
     ProviderConfig,
     ProviderDefaults,
     ProviderSnapshot,
+    chat_environment_key,
 )
 from app.module.knowledge.model.provider_config_model import ProviderConfigMixin
 from app.module.knowledge.protocol.embedder_protocol import EmbedderProtocol
@@ -200,14 +201,9 @@ class AiRuntime:
         provider: str,
     ) -> str | None:
         if capability == CAPABILITY_CHAT:
-            # Chat keys are provider-specific. Returning the deployment's
-            # DeepSeek key for an Anthropic row would silently bill the wrong
-            # endpoint, so an unrecognised chat provider gets no environment key.
-            if provider == "anthropic":
-                return self.defaults.anthropic_api_key
-            if provider == "deepseek":
-                return self.defaults.deepseek_api_key
-            return None
+            # Chat keys are provider-specific (see ``chat_environment_key``):
+            # an unrecognised chat provider gets no environment key.
+            return chat_environment_key(self.defaults, provider)
         if capability == CAPABILITY_EMBEDDING:
             return self.defaults.embedding_api_key
         if provider == "exa":

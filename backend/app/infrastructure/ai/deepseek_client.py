@@ -1,4 +1,4 @@
-"""DeepSeek and OpenAI-compatible chat completions through the official SDK.
+"""DeepSeek, OpenAI, and OpenAI-compatible chat completions through the official SDK.
 
 The same client implements the knowledge slice's small text/JSON protocol and the
 agent slice's message-list chat protocol. Every request goes through
@@ -18,6 +18,13 @@ maps those onto the archive's provider errors:
 
 Streaming tool-call arguments are accumulated by index and only parsed after
 the stream completes; partial JSON is never persisted.
+
+The provider factory chooses the request dialect with constructor flags. The
+``deepseek`` and ``openai-compatible`` kinds send ``temperature`` and the
+legacy ``max_tokens`` cap. The ``openai`` kind (OpenAI's own API) sends the
+cap as ``max_completion_tokens`` and no ``temperature``: OpenAI's reasoning
+models reject ``max_tokens`` and every non-default temperature
+(https://platform.openai.com/docs/api-reference/chat/create).
 """
 
 import asyncio
@@ -26,7 +33,7 @@ import logging
 import re
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from uuid import uuid4
 
 import httpx
@@ -65,6 +72,10 @@ from app.module.knowledge.exception.domain_error import (
 from app.module.knowledge.protocol.text_generator_protocol import AiCompletion
 
 logger = logging.getLogger(__name__)
+
+# The request field that carries the output cap: ``max_tokens`` for DeepSeek
+# and OpenAI-compatible servers, ``max_completion_tokens`` for OpenAI's own API.
+OutputCapField = Literal["max_tokens", "max_completion_tokens"]
 
 # Status codes where the provider itself declares a temporary condition. A
 # request can be retried without changing the payload.
@@ -153,8 +164,19 @@ class DeepSeekClient:
         reasoning_effort: str | None = None,
         official_tokenizer: bool = False,
         tokenizer_path: Path = DEEPSEEK_TOKENIZER_PATH,
+        send_temperature: bool = True,
+        output_cap_field: OutputCapField = "max_tokens",
+        brief_reasoning_effort: str = "",
     ) -> None:
         self.api_key = api_key
+        # The request dialect (see the module docstring). The defaults are the
+        # DeepSeek / OpenAI-compatible request, unchanged.
+        self.send_temperature = send_temperature
+        self.cap_field: OutputCapField = output_cap_field
+        # The effort ``complete_brief`` sends: empty on DeepSeek (thinking
+        # off); the model's lowest documented effort on OpenAI's own API,
+        # where an omitted effort means the model's default, not "off".
+        self.brief_reasoning_effort = brief_reasoning_effort
         # DeepSeek's published tokenizer (see ``token_counting``). The factory
         # turns it on only for a ``deepseek`` endpoint; it then counts only a
         # ``deepseek-*`` model.
@@ -275,17 +297,16 @@ class DeepSeekClient:
         reasoning_effort: str | None = None,
         max_tokens: int | None = None,
     ) -> dict[str, Any]:
-        payload: dict[str, Any] = {
-            "model": model or self.model_name,
-            "temperature": self.temperature,
-        }
+        payload: dict[str, Any] = {"model": model or self.model_name}
+        if self.send_temperature:
+            payload["temperature"] = self.temperature
         cap = (
             max_tokens
             if max_tokens is not None
             else (self.chat_max_tokens if chat else self.max_tokens)
         )
         if cap and not (chat and self._chat_cap_rejected):
-            payload["max_tokens"] = cap
+            payload[self.cap_field] = cap
         effort = self._effective_effort(reasoning_effort, model or self.model_name)
         if effort is not None:
             # The modern OpenAI-style field replaces the legacy switch: sending
@@ -307,8 +328,8 @@ class DeepSeekClient:
         """Return whether a 400 rejected the chat output cap, not something else."""
         return (
             status_code == 400
-            and "max_tokens" in payload
-            and b"max_tokens" in body.lower()
+            and self.cap_field in payload
+            and self.cap_field.encode("ascii") in body.lower()
         )
 
     def _note_chat_cap_fallback(self, model: str) -> None:
@@ -317,8 +338,9 @@ class DeepSeekClient:
             return
         self._chat_cap_warning_logged = True
         logger.warning(
-            "provider rejected chat max_tokens; retrying once without the cap "
+            "provider rejected chat %s; retrying once without the cap "
             "provider=deepseek model=%s status=400",
+            self.cap_field,
             model or "-",
         )
 
@@ -340,7 +362,7 @@ class DeepSeekClient:
             return self._without_effort(payload)
         if allow_cap_drop and self._chat_cap_rejection(payload, exc.status_code, body):
             self._note_chat_cap_fallback(str(payload.get("model") or self.model_name))
-            return _payload_without_max_tokens(payload)
+            return _payload_without_cap(payload, self.cap_field)
         return None
 
     async def _create(
@@ -377,6 +399,7 @@ class DeepSeekClient:
         model: str | None = None,
         max_tokens: int | None = None,
         reasoning_effort: str | None = None,
+        allow_truncated: bool = False,
     ) -> AiCompletion:
         operation = "complete_json" if json_mode else "complete_text"
         call_id = uuid4().hex[:12]
@@ -401,8 +424,8 @@ class DeepSeekClient:
             stream=False,
             messages=2,
             tools=0,
-            max_tokens=payload.get("max_tokens"),
-            temperature=self.temperature,
+            max_tokens=payload.get(self.cap_field),
+            temperature=payload.get("temperature"),
             timeout_seconds=self.timeout_seconds,
         )
 
@@ -453,7 +476,11 @@ class DeepSeekClient:
                 provider_request_id=request_id,
             )
         text = raw_message.get("content")
-        if not isinstance(text, str) or not text.strip():
+        if allow_truncated and choice.finish_reason == "length" and not text:
+            # A connection probe on a reasoning model: the tiny cap went to
+            # reasoning, yet the endpoint, key, model, and effort all answered.
+            text = ""
+        elif not isinstance(text, str) or not text.strip():
             output_limit = choice.finish_reason == "length"
             _log_invalid_response(
                 operation=operation,
@@ -465,7 +492,7 @@ class DeepSeekClient:
                 reason="output_limit" if output_limit else "empty_completion",
             )
             if output_limit:
-                raise AiOutputLimitError(max_tokens=payload.get("max_tokens"))
+                raise AiOutputLimitError(max_tokens=payload.get(self.cap_field))
             raise AiProviderError(
                 "empty completion",
                 status_code=response.status_code,
@@ -530,7 +557,7 @@ class DeepSeekClient:
             user_prompt=user_prompt,
             json_mode=False,
             max_tokens=max(1, max_tokens),
-            reasoning_effort="",
+            reasoning_effort=self.brief_reasoning_effort,
         )
 
     async def probe(
@@ -548,6 +575,10 @@ class DeepSeekClient:
             model=model,
             max_tokens=max_tokens,
             reasoning_effort=reasoning_effort,
+            # OpenAI's reasoning models count reasoning against the cap, so a
+            # 16-token probe can end at the limit before any text: that still
+            # proves the connection. DeepSeek keeps its strict check.
+            allow_truncated=self.cap_field == "max_completion_tokens",
         )
 
     async def complete_chat(
@@ -562,7 +593,7 @@ class DeepSeekClient:
     ) -> ChatResult:
         """Run one chat completion, optionally streaming text deltas."""
         payload = self._base_payload(model, chat=True)
-        payload["messages"] = openai_tool_image_messages(messages)
+        payload["messages"] = _without_extra_content(openai_tool_image_messages(messages))
         if tools:
             payload["tools"] = tools
             payload["tool_choice"] = "auto"
@@ -592,11 +623,11 @@ class DeepSeekClient:
             stream=stream,
             messages=len(payload.get("messages") or []),
             tools=len(payload.get("tools") or []),
-            max_tokens=payload.get("max_tokens"),
-            temperature=self.temperature,
+            max_tokens=payload.get(self.cap_field),
+            temperature=payload.get("temperature"),
             timeout_seconds=self.timeout_seconds,
         )
-        had_cap = "max_tokens" in payload
+        had_cap = self.cap_field in payload
         try:
             async with (
                 asyncio.timeout(non_stream_deadline(self.timeout_seconds)),
@@ -623,7 +654,7 @@ class DeepSeekClient:
             ) from exc
         response = raw.http_response
         request_id = _response_request_id(response)
-        if had_cap and "max_tokens" not in payload:
+        if had_cap and self.cap_field not in payload:
             self._chat_cap_rejected = True
         completion = _parse_completion(raw)
         choice = _first_choice(completion)
@@ -699,7 +730,7 @@ class DeepSeekClient:
                 # reasoning: not an outage, so not retryable.
                 raise AiOutputLimitError(
                     reasoning_chars=len(reasoning_text),
-                    max_tokens=payload.get("max_tokens"),
+                    max_tokens=payload.get(self.cap_field),
                 )
             raise AiEmptyResponseError(
                 finish_reason=str(provider_finish or "") or None,
@@ -766,12 +797,12 @@ class DeepSeekClient:
             stream=True,
             messages=len(payload.get("messages") or []),
             tools=len(payload.get("tools") or []),
-            max_tokens=payload.get("max_tokens"),
-            temperature=self.temperature,
+            max_tokens=payload.get(self.cap_field),
+            temperature=payload.get("temperature"),
             timeout_seconds=self.timeout_seconds,
         )
 
-        had_cap = "max_tokens" in payload
+        had_cap = self.cap_field in payload
         # The SDK's per-read timeout restarts on every byte, and DeepSeek keeps
         # a queued stream open with ``: keep-alive`` comments, which the SDK's
         # SSE decoder skips. A stream must therefore also deliver a chunk
@@ -903,7 +934,7 @@ class DeepSeekClient:
                 stream=True,
                 started=started,
             ) from exc
-        if had_cap and "max_tokens" not in payload:
+        if had_cap and self.cap_field not in payload:
             self._chat_cap_rejected = True
 
         text = "".join(content_parts)
@@ -964,7 +995,7 @@ class DeepSeekClient:
                 # the output cap): not an outage, so not retryable.
                 raise AiOutputLimitError(
                     reasoning_chars=sum(len(part) for part in reasoning_parts),
-                    max_tokens=payload.get("max_tokens"),
+                    max_tokens=payload.get(self.cap_field),
                 )
             raise AiEmptyResponseError(
                 finish_reason=finish_reason or None,
@@ -1138,7 +1169,7 @@ def _log_request_started(
     messages: int,
     tools: int,
     max_tokens: int | None,
-    temperature: float,
+    temperature: float | None,
     timeout_seconds: float,
 ) -> None:
     logger.info(
@@ -1152,7 +1183,7 @@ def _log_request_started(
         messages,
         tools,
         max_tokens if max_tokens is not None else "-",
-        temperature,
+        temperature if temperature is not None else "-",
         timeout_seconds,
     )
 
@@ -1518,10 +1549,48 @@ def _is_context_window_error(body: bytes) -> bool:
     return any(marker in text for marker in _CONTEXT_ERROR_MARKERS)
 
 
-def _payload_without_max_tokens(payload: dict[str, Any]) -> dict[str, Any]:
+def _payload_without_cap(payload: dict[str, Any], cap_field: str) -> dict[str, Any]:
     trimmed = dict(payload)
-    trimmed.pop("max_tokens", None)
+    trimmed.pop(cap_field, None)
     return trimmed
+
+
+def _without_extra_content(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Drop Gemini's stored ``extra_content`` before an OpenAI-format request.
+
+    A conversation that a native Gemini endpoint answered keeps each thought
+    signature in ``extra_content`` on its assistant message or tool call (see
+    ``ChatToolCall``). It is not an OpenAI Chat Completions field, so it is
+    removed when another endpoint replays that conversation. Messages without
+    it are returned as the same objects, so such a request is unchanged.
+    """
+
+    def has_extra(message: dict[str, Any]) -> bool:
+        if "extra_content" in message:
+            return True
+        calls = message.get("tool_calls")
+        return isinstance(calls, list) and any(
+            isinstance(call, dict) and "extra_content" in call for call in calls
+        )
+
+    if not any(has_extra(message) for message in messages):
+        return messages
+    cleaned: list[dict[str, Any]] = []
+    for message in messages:
+        if not has_extra(message):
+            cleaned.append(message)
+            continue
+        copy = {key: value for key, value in message.items() if key != "extra_content"}
+        calls = copy.get("tool_calls")
+        if isinstance(calls, list):
+            copy["tool_calls"] = [
+                {key: value for key, value in call.items() if key != "extra_content"}
+                if isinstance(call, dict)
+                else call
+                for call in calls
+            ]
+        cleaned.append(copy)
+    return cleaned
 
 
 def _normalize_usage(raw: object) -> dict[str, int]:

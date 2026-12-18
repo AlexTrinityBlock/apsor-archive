@@ -156,7 +156,7 @@ The setup wizard writes everything for you. The few settings worth knowing:
 | --- | --- | --- |
 | `APSOR_PUBLIC_HOST` | The address people type in the browser | asked by the wizard |
 | `APSOR_STORAGE_BACKEND` | Where original files live: bundled RustFS, Cloudflare R2, any S3, or local disk | `auto` (RustFS for new installs) |
-| AI providers | Chat models (DeepSeek, Claude, any OpenAI-compatible API) | set in **Settings**, not in files |
+| AI providers | Chat models (DeepSeek, Claude, OpenAI GPT, Google Gemini, any OpenAI-compatible API) | set in **Settings**, not in files |
 | Embedding model | How search understands meaning: a built-in local model by default, a stronger local one, or an external API | works out of the box, see [Quick start](#quick-start) |
 | Companion | Which librarian, how large, how transparent | set by each person on the **Companion** page |
 
@@ -185,8 +185,8 @@ PostgreSQL on your machine. See [docs/deployment.md](docs/deployment.md).
 <details>
 <summary><b>Which AI models does it use?</b></summary>
 
-The ones you add: DeepSeek, Anthropic Claude, or any OpenAI-compatible endpoint
-for chat, plus an embedding model for search: the default local model, a
+The ones you add: DeepSeek, Anthropic Claude, OpenAI GPT, Google Gemini, or any
+OpenAI-compatible endpoint for chat, plus an embedding model for search: the default local model, a
 stronger local one, or any OpenAI-compatible embedding API. Each account can be
 assigned its own chat model.
 </details>

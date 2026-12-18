@@ -133,7 +133,7 @@ def test_deleting_a_chat_provider_nulls_both_assignment_columns(
     assert tuple(row) == (None, None)
 
 
-def test_chat_provider_accepts_anthropic_and_rejects_unknown_providers(
+def test_chat_provider_accepts_native_kinds_and_rejects_unknown_providers(
     owner_engine: Engine,
 ) -> None:
     anthropic_id = _insert_chat_provider(
@@ -144,11 +144,14 @@ def test_chat_provider_accepts_anthropic_and_rejects_unknown_providers(
     )
     assert anthropic_id > 0
 
+    for provider, model in (("openai", "gpt-5.5"), ("gemini", "gemini-4-carbon")):
+        assert _insert_chat_provider(owner_engine, provider=provider, model=model) > 0
+
     with pytest.raises(IntegrityError) as error:
         _insert_chat_provider(
             owner_engine,
-            provider="gemini",
-            model="gemini-pro",
+            provider="mistral",
+            model="mistral-large",
         )
 
     assert "ck_chat_provider_config_provider_valid" in str(error.value)

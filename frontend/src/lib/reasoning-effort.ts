@@ -54,6 +54,7 @@ export type EffortChoice =
 const FREE_TEXT_SUGGESTIONS: Readonly<Record<string, readonly string[]>> = {
   anthropic: ["low", "medium", "high", "xhigh", "max"],
   deepseek: ["low", "medium", "high", "max"],
+  gemini: ["minimal", "low", "medium", "high", "xhigh"],
   "openai-compatible": [
     "none",
     "minimal",

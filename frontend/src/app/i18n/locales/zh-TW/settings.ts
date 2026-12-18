@@ -534,7 +534,8 @@ export const settings = {
     submitSave: "儲存供應商",
     saving: "儲存中…",
     fieldProvider: "供應商",
-    providerHelp: "可使用的類型由這個能力的 API 決定。",
+    providerHelp:
+      "可使用的類型由這個能力的 API 決定。OpenAI 與 Google Gemini 直接呼叫各自廠商的 API；OpenAI 相容供應商需要填寫基礎 URL。",
     fieldLabel: "標籤",
     labelHelp: "選用的顯示名稱。留白時會使用供應商類型。",
     fieldModel: "模型",

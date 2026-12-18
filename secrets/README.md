@@ -12,8 +12,8 @@ There are two secret locations:
   Cloudflare Tunnel token and, with the bundled RustFS store, the RustFS access
   key pair.
 - `.secrets/` holds application env files that the API and worker read
-  themselves: `deepseek.env`, `anthropic.env`, `openai.env`, `r2.env`, `s3.env`,
-  and the optional `exa.env`. `openai.env` can also carry the external embedding
+  themselves: `deepseek.env`, `anthropic.env`, `openai.env`, `gemini.env`, `r2.env`,
+  `s3.env`, and the optional `exa.env`. `openai.env` can also carry the external embedding
   API (`APSOR_EMBEDDING_PROVIDER`, `_BASE_URL`, `_MODEL`, `_DIMENSION`, `_API_KEY`)
   when `docker-compose.embedding-external.yml` is used. Compose mounts `.secrets/` read-only, so these
   values never become container environment variables.
@@ -63,8 +63,8 @@ The API and worker run as uid `10001` and must be able to read the file:
 ```bash
 chmod 755 .secrets
 # Container uid 10001 needs read access; unrelated host users do not.
-sudo chgrp 10001 .secrets/r2.env .secrets/deepseek.env .secrets/anthropic.env .secrets/openai.env
-chmod 640 .secrets/r2.env .secrets/deepseek.env .secrets/anthropic.env .secrets/openai.env
+sudo chgrp 10001 .secrets/r2.env .secrets/deepseek.env .secrets/anthropic.env .secrets/openai.env .secrets/gemini.env
+chmod 640 .secrets/r2.env .secrets/deepseek.env .secrets/anthropic.env .secrets/openai.env .secrets/gemini.env
 ```
 
 On a single-user host, `644` also works, but `640` with group `10001` is the
@@ -134,6 +134,45 @@ chmod 640 .secrets/anthropic.env
 untracked `.env` if needed. `.env.example` documents the names with placeholders
 only. A DeepSeek Anthropic-compatible origin can be set as a row's `base_url`;
 it is not a provider default. Do not put the key in `.env`, a URL, or a log line.
+
+## OpenAI GPT chat (optional)
+
+An `openai` chat endpoint (OpenAI's own API) falls back to `OPENAI_API_KEY` (or
+`APSOR_OPENAI_API_KEY`) in `.secrets/openai.env`, the same file the external
+embedding override reads:
+
+```text
+OPENAI_API_KEY=...
+```
+
+An `openai` row never receives the DeepSeek or Anthropic key, and a database key
+on the row wins. `APSOR_OPENAI_BASE_URL`, `APSOR_OPENAI_CHAT_MODEL`,
+`APSOR_OPENAI_TIMEOUT_SECONDS`, and `APSOR_OPENAI_MAX_TOKENS` are non-secret
+defaults for the untracked `.env`.
+
+## Google Gemini chat (optional)
+
+Create `.secrets/gemini.env` with a key from Google AI Studio:
+
+```text
+GEMINI_API_KEY=...
+```
+
+The app also accepts the prefixed `APSOR_GEMINI_API_KEY` name. The key is the
+environment fallback for `gemini` chat provider rows only, and a database key
+on the row wins. Keep the same read permissions as the other application
+secret files:
+
+```bash
+sudo chgrp 10001 .secrets/gemini.env
+chmod 640 .secrets/gemini.env
+```
+
+`APSOR_GEMINI_BASE_URL`, `APSOR_GEMINI_MODEL`, `APSOR_GEMINI_TIMEOUT_SECONDS`,
+and `APSOR_GEMINI_MAX_TOKENS` are non-secret deployment defaults for the
+untracked `.env`. The key and base URL are always passed to the SDK
+explicitly, and the SDK's own `GOOGLE_GENAI_*` and `GOOGLE_GEMINI_BASE_URL`
+variables are removed at startup, so they cannot redirect a call.
 
 ## Exa web search/fetch (optional)
 

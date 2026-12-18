@@ -14,6 +14,7 @@ import json
 from typing import Any, Literal
 
 from app.infrastructure.ai.anthropic_client import AnthropicClient
+from app.infrastructure.ai.vision_extractor import vision_document_from_json
 from app.module.knowledge.exception.domain_error import (
     AiProviderError,
     VisionExtractionError,
@@ -107,54 +108,7 @@ class AnthropicVisionExtractor:
         if not isinstance(parsed, dict):
             raise VisionExtractionError("vision response is not a JSON object")
 
-        text = parsed.get("text")
-        if not isinstance(text, str):
-            text = ""
-        caption = parsed.get("caption")
-        title = parsed.get("title")
-        summary = parsed.get("summary")
-        document_type = parsed.get("document_type")
-        raw_tags = parsed.get("tags")
-        tags = (
-            [str(tag).strip() for tag in raw_tags if str(tag).strip()]
-            if isinstance(raw_tags, list)
-            else []
-        )
-        raw_tables = parsed.get("tables")
-        if isinstance(raw_tables, str):
-            raw_tables = [raw_tables]
-        tables = (
-            [
-                table.strip()
-                for table in raw_tables
-                if isinstance(table, str) and table.strip()
-            ]
-            if isinstance(raw_tables, list)
-            else []
-        )
-        description = parsed.get("description")
-        language = parsed.get("language")
-        return VisionDocument(
-            text=text.strip(),
-            caption=caption.strip() if isinstance(caption, str) else "",
-            ocr_text=text.strip(),
-            title=(
-                title.strip()
-                if isinstance(title, str) and title.strip()
-                else "Untitled document"
-            ),
-            summary=summary.strip() if isinstance(summary, str) else "",
-            document_type=(
-                document_type.strip().lower()
-                if isinstance(document_type, str) and document_type.strip()
-                else "other"
-            ),
-            tags=tags[:8],
-            language=language.strip() if isinstance(language, str) else "",
-            description=description.strip() if isinstance(description, str) else "",
-            tables=tables,
-            usage=analysis.usage,
-        )
+        return vision_document_from_json(parsed, analysis.usage)
 
 
 __all__ = [

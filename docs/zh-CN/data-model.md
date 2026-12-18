@@ -638,7 +638,7 @@ provider_error_notice：运维中断记录
 `chat_provider_config`、`embedding_provider_config`、`web_search_provider_config` 与 `web_fetch_provider_config` 每行存储一个已保存的供应商。
 
 - **共用列：** `provider`、`label`（最多 80 字符）、`model`、`base_url`、`api_key_ciphertext`（密钥，加密存储，绝不以明文返回）、`api_key_hint`（简短而安全的提示）、`dimension`、`is_active`、`priority`（0 以上）。
-- **允许的 `provider` 值：** 聊天：`anthropic`、`deepseek`、`openai-compatible`、`none`；嵌入：`hashing`、`openai`、`openai-compatible`、`none`；网络搜索与网页抓取：`tavily`、`exa`、`deepseek`、`none`。`web_search` 与 `web_fetch` 各自保有独立的凭据。
+- **允许的 `provider` 值：** 聊天：`anthropic`、`deepseek`、`gemini`、`openai`、`openai-compatible`、`none`；嵌入：`hashing`、`openai`、`openai-compatible`、`none`；网络搜索与网页抓取：`tavily`、`exa`、`deepseek`、`none`。`web_search` 与 `web_fetch` 各自保有独立的凭据。
 - **有序的链，每个位置一行：** 对 `priority`、条件为 `is_active` 的部分唯一索引，保证同一能力中两个启用的数据行永不占用同一位置。`is_active` 的意思是“在这条链中”；priority 0 是主要，其余为备份；未启用的数据行保留已保存的配置但永不被调用。没有独立的“enabled”标志或指向启用项的指针数据表。
 - **各能力的规则：** 嵌入的 `model` 必填，`dimension` 为 16 到 4096；网络数据行没有 `model` 与 `dimension`；聊天数据行必须有 `model`，没有 `dimension`。
 - **聊天数据行就是“AI 端点”。** 聊天数据行另外存储 `max_output_tokens`（256 到 131,072，NULL 表示部署默认值）、`supports_vision`（NULL 表示自动）、`reasoning_effort`（NULL 表示省略该字段；在 `deepseek` 端点上会关闭思考）、`model_version`（自由文本备注，绝不发给供应商）与 `verified_at`（最近一次通过的连接测试；每次保存都会用该数据行自己的模型、强度与密钥运行 16 token 的测试）。聊天数据行必须有非空白的 `label`。账号通过 `app_user` 的四个槽位指向聊天数据行；模型与强度一律来自端点，因此编辑端点会改变所有指派到它的账号。唯一的备份是槽位明确指定的备份数据行。
