@@ -6,7 +6,9 @@ import pytest
 
 from app.module.knowledge.domain.effort_preset_domain import (
     EFFORT_PRESETS,
+    GEMINI_25_BUDGETS,
     effort_preset_for,
+    lowest_effort,
     normalize_model_id,
     omit_disables_thinking,
 )
@@ -29,6 +31,15 @@ from app.module.knowledge.domain.effort_preset_domain import (
         ("openai-compatible", "o3", "openai-o-series"),
         ("openai-compatible", "gemini-2.5-flash", "gemini-2-5"),
         ("openai-compatible", "grok-4.6", "grok-4-6"),
+        ("openai", "gpt-5.5", "gpt-5-5"),
+        ("openai", "o3", "openai-o-series"),
+        ("gemini", "gemini-4-carbon", "gemini-native-4-carbon"),
+        ("gemini", "models/gemini-4-neon", "gemini-native-4-xhigh"),
+        ("gemini", "gemini-helium", "gemini-native-helium"),
+        ("gemini", "gemini-3-pro-preview", "gemini-native-3-pro"),
+        ("gemini", "gemini-3.1-flash-lite", "gemini-native-3-flash-lite"),
+        ("gemini", "gemini-2.5-pro", "gemini-native-2-5-pro"),
+        ("gemini", "gemini-2.5-flash", "gemini-native-2-5"),
     ],
 )
 def test_known_models_resolve_to_their_family(provider: str, model: str, key: str) -> None:
@@ -87,3 +98,20 @@ def test_catalog_integrity() -> None:
             assert preset.recommended in preset.efforts
         if preset.provider_default is not None and preset.efforts:
             assert preset.provider_default in preset.efforts
+
+
+def test_native_gemini_presets_are_expressible_by_the_client() -> None:
+    """Every native preset value maps to a thinking level or a 2.5 budget."""
+    levels = {"minimal", "low", "medium", "high", "xhigh"}
+    for preset in EFFORT_PRESETS:
+        if preset.providers != ("gemini",):
+            continue
+        allowed = set(GEMINI_25_BUDGETS) if "2-5" in preset.key else levels
+        assert set(preset.efforts) <= allowed, preset.key
+
+
+def test_lowest_effort_is_the_first_documented_value() -> None:
+    assert lowest_effort("gemini", "gemini-4-carbon") == "low"
+    assert lowest_effort("gemini", "gemini-helium") == "minimal"
+    assert lowest_effort("openai", "gpt-5.5") == "none"
+    assert lowest_effort("openai", "my-custom-model") == ""

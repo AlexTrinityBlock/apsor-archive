@@ -16,6 +16,11 @@ class ChatToolCall:
     arguments: dict[str, Any]
     raw_arguments: str = ""
     parse_error: str | None = None
+    # Opaque provider state that must travel back with this call on the next
+    # request, in the shape Google's OpenAI compatibility layer uses:
+    # ``{"google": {"thought_signature": "<base64>"}}`` (a Gemini thought
+    # signature). ``None`` for every other provider.
+    extra_content: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -36,6 +41,9 @@ class ChatResult:
     # is always the slot's primary endpoint asked for the requested model.
     endpoint: str = ""
     endpoint_model: str = ""
+    # Opaque provider state for the assistant message itself (a Gemini thought
+    # signature on a reply without tool calls), replayed with the message.
+    extra_content: dict[str, Any] | None = None
 
 
 class ChatGeneratorProtocol(Protocol):

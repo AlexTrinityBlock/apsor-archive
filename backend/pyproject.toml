@@ -23,6 +23,8 @@ dependencies = [
     # Official Exa SDK (AsyncExa) for web search and contents.
     "exa-py>=2.30.0",
     "fastapi>=0.121.0",
+    # Official Google Gen AI SDK for native Gemini chat and vision endpoints.
+    "google-genai>=3.12.0",
     "httpcore2>=2.13.1",
     "httpx>=0.28.1",
     # The official anthropic, openai and MCP SDKs' transport. Adapters import

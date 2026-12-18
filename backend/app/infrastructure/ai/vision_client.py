@@ -53,7 +53,15 @@ class DeepSeekVisionClient:
         base_url: str,
         model: str,
         timeout_seconds: float,
+        openai_native: bool = False,
+        reasoning_effort: str | None = None,
     ) -> None:
+        # ``openai_native`` is OpenAI's own API: the cap is sent as
+        # ``max_completion_tokens`` (its reasoning models reject
+        # ``max_tokens``), DeepSeek's ``thinking`` switch is not sent, and the
+        # endpoint's effort (if any) is. The default is the DeepSeek request.
+        self.openai_native = openai_native
+        self.reasoning_effort = reasoning_effort
         self.api_key = api_key
         self.base_url = base_url.rstrip("/")
         self.model_name = model
@@ -69,6 +77,19 @@ class DeepSeekVisionClient:
         max_tokens: int = 700,
     ) -> VisionAnalysis:
         encoded = base64.b64encode(data).decode("ascii")
+        dialect: dict[str, Any]
+        if self.openai_native:
+            dialect = {"max_completion_tokens": max_tokens}
+            if self.reasoning_effort:
+                dialect["reasoning_effort"] = self.reasoning_effort
+        else:
+            # DeepSeek's thinking switch is not an OpenAI parameter; its
+            # documentation sends it through ``extra_body``
+            # (https://api-docs.deepseek.com/guides/thinking_mode).
+            dialect = {
+                "max_tokens": max_tokens,
+                "extra_body": {"thinking": {"type": "disabled"}},
+            }
         try:
             async with (
                 asyncio.timeout(non_stream_deadline(self.timeout_seconds)),
@@ -94,13 +115,9 @@ class DeepSeekVisionClient:
                         },
                     ],
                     response_format={"type": "json_object"},
-                    max_tokens=max_tokens,
                     stream=False,
-                    # DeepSeek's thinking switch is not an OpenAI parameter; its
-                    # documentation sends it through ``extra_body``
-                    # (https://api-docs.deepseek.com/guides/thinking_mode).
-                    extra_body={"thinking": {"type": "disabled"}},
                     extra_headers=OMIT_SDK_HEADERS,
+                    **dialect,
                 )
         except openai.APIStatusError as exc:
             raise VisionProviderError(f"HTTP {exc.status_code}") from exc

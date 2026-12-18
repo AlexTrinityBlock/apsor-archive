@@ -29,6 +29,8 @@ class Settings(BaseSettings):
             "../.secrets/anthropic.env",
             ".secrets/openai.env",
             "../.secrets/openai.env",
+            ".secrets/gemini.env",
+            "../.secrets/gemini.env",
             ".secrets/r2.env",
             "../.secrets/r2.env",
             ".secrets/s3.env",
@@ -236,6 +238,36 @@ class Settings(BaseSettings):
     anthropic_timeout_seconds: float = 120.0
     anthropic_max_tokens: int = 2000
     anthropic_version: str = "2026-10-21"
+
+    # OpenAI's own API (chat provider kind ``openai``), served by the official
+    # ``openai`` SDK. The deployment key can live in ``.secrets/openai.env`` as
+    # ``APSOR_OPENAI_API_KEY`` (or ``OPENAI_API_KEY``); a key stored on the
+    # endpoint row wins, and only an ``openai`` row ever receives it.
+    # ``openai_max_tokens`` is the shared background text/JSON cap, sent as
+    # ``max_completion_tokens``; it includes the reasoning tokens.
+    openai_api_key: SecretStr | None = Field(
+        default=None,
+        validation_alias=AliasChoices("OPENAI_API_KEY", "APSOR_OPENAI_API_KEY"),
+    )
+    openai_base_url: str = "https://api.openai.com/v1"
+    openai_chat_model: str = "gpt-5.5"
+    openai_timeout_seconds: float = 120.0
+    openai_max_tokens: int = 4000
+
+    # The Gemini API (chat provider kind ``gemini``), served by the official
+    # ``google-genai`` SDK. The deployment key can live in
+    # ``.secrets/gemini.env`` as ``GEMINI_API_KEY`` (or the prefixed name); a key
+    # stored on the endpoint row wins, and only a ``gemini`` row receives it.
+    # ``gemini_max_tokens`` is the shared background text/JSON cap; Gemini
+    # counts thinking against it.
+    gemini_api_key: SecretStr | None = Field(
+        default=None,
+        validation_alias=AliasChoices("GEMINI_API_KEY", "APSOR_GEMINI_API_KEY"),
+    )
+    gemini_base_url: str = "https://generativelanguage.googleapis.com"
+    gemini_model: str = "gemini-4-carbon"
+    gemini_timeout_seconds: float = 120.0
+    gemini_max_tokens: int = 4000
     # Connection probes are interactive, so they use their own short timeout
     # instead of the regular chat timeout.
     chat_probe_timeout_seconds: float = 20.0

@@ -12,4 +12,6 @@ export const AgentConversationCreateSchemaProvider = {
   deepseek: 'deepseek',
   'openai-compatible': 'openai-compatible',
   anthropic: 'anthropic',
+  openai: 'openai',
+  gemini: 'gemini',
 } as const;

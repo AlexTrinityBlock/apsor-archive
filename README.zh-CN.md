@@ -134,7 +134,7 @@ docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
 | --- | --- | --- |
 | `APSOR_PUBLIC_HOST` | 大家在浏览器里输入的网址 | 由设置向导询问 |
 | `APSOR_STORAGE_BACKEND` | 原始文件存放在哪里：内置 RustFS、Cloudflare R2、任何 S3，或本地磁盘 | `auto`（新安装为 RustFS） |
-| AI 供应商 | 对话模型（DeepSeek、Claude、任何兼容 OpenAI 的 API） | 在**设置**页面配置，不写在文件里 |
+| AI 供应商 | 对话模型（DeepSeek、Claude、OpenAI GPT、Google Gemini、任何兼容 OpenAI 的 API） | 在**设置**页面配置，不写在文件里 |
 | 嵌入模型 | 搜索如何理解“意思”：默认内置本地模型、更强的本地模型，或外部 API | 开箱即用，见[快速开始](#快速开始) |
 | 伙伴 | 选哪位图书馆员、多大、多透明 | 每个人在**伙伴**页面自己设置 |
 
@@ -161,7 +161,7 @@ docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
 <details>
 <summary><b>它使用哪些 AI 模型？</b></summary>
 
-你添加的那些：对话可以用 DeepSeek、Anthropic Claude 或任何兼容 OpenAI 的端点；
+你添加的那些：对话可以用 DeepSeek、Anthropic Claude、OpenAI GPT、Google Gemini 或任何兼容 OpenAI 的端点；
 搜索另外需要嵌入模型：默认的本地模型、更强的本地模型，或任何兼容 OpenAI 的嵌入 API。
 每个账号都可以指派自己的聊天模型。
 </details>

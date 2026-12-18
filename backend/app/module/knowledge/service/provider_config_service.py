@@ -31,7 +31,11 @@ from app.module.knowledge.domain.provider_config_domain import (
     ProviderTableSpec,
     default_base_url_for,
 )
-from app.module.knowledge.domain.provider_runtime_domain import ProviderConfig, ProviderDefaults
+from app.module.knowledge.domain.provider_runtime_domain import (
+    ProviderConfig,
+    ProviderDefaults,
+    chat_environment_key,
+)
 from app.module.knowledge.domain.vector_search_domain import EmbeddingSpace
 from app.module.knowledge.exception.domain_error import (
     EndpointTestFailedError,
@@ -1026,13 +1030,9 @@ class ProviderConfigService:
         provider: str,
     ) -> str | None:
         if capability == CAPABILITY_CHAT:
-            # Provider-aware, exactly like ``AiRuntime``: an Anthropic row may
-            # receive only the Anthropic deployment key, never the DeepSeek one.
-            if provider == "anthropic":
-                return self.defaults.anthropic_api_key
-            if provider == "deepseek":
-                return self.defaults.deepseek_api_key
-            return None
+            # Chat keys are provider-specific (see ``chat_environment_key``):
+            # an unrecognised chat provider gets no environment key.
+            return chat_environment_key(self.defaults, provider)
         if capability == CAPABILITY_EMBEDDING:
             return self.defaults.embedding_api_key
         if provider == "exa":

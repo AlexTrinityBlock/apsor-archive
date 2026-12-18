@@ -19,6 +19,7 @@ const PROVIDER_LABELS: Readonly<Record<string, string>> = {
   deepseek: "DeepSeek",
   "openai-compatible": "OpenAI-compatible",
   openai: "OpenAI",
+  gemini: "Google Gemini",
   tavily: "Tavily",
   exa: "Exa",
 };

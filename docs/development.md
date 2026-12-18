@@ -193,7 +193,7 @@ the filename caption, stored original, path listing, and search result; its R2
 case exercises the adapter with a fake client and checks missing-object
 translation without network access.
 
-The latest migration is `e3c9a7d1f5b8`. The migrations after `agent_config` on
+The latest migration is `b7e4d2a9c613`. The migrations after `agent_config` on
 this branch are:
 
 - `f3c8d5a1b7e2` drops the turn-wide tool-result budget;
@@ -447,7 +447,7 @@ this branch are:
   seeded with the defaults. The worker builds the HNSW index itself
   (`CREATE INDEX CONCURRENTLY` cannot run in a migration); the downgrade
   drops every managed HNSW index;
-- `e3c9a7d1f5b8` (current head, "chat uploads as files") adds
+- `e3c9a7d1f5b8` ("chat uploads as files") adds
   `folder.system_role` (`chat_upload`, unique per owner), copies every
   still-stored `agent_chat_attachment` row into the owner-only
   `chat_upload_backfill` ledger, and drops that table and the two
@@ -455,7 +455,14 @@ this branch are:
   and an ingest job, so the worker's backfill does it after the upgrade. The
   downgrade recreates the old schema, restores the rows not moved yet as live
   attachments and the moved ones as soft-deleted rows with their transcript
-  items in the old shape; moved images stay archive files.
+  items in the old shape; moved images stay archive files;
+- `d31bd67b9ee5` ("delete a disabled account") turns every foreign key from an
+  account's private rows to `app_user` into `ON DELETE CASCADE` (the two keys
+  that name root stay `RESTRICT`), so deleting a disabled account removes its
+  archive in one statement; the downgrade restores `RESTRICT`;
+- `b7e4d2a9c613` (current head, "native OpenAI and Gemini providers") widens
+  the chat provider check to admit `openai` and `gemini`. The downgrade refuses
+  while a chat endpoint row uses either kind, then restores the narrower check.
 
 Earlier, `e7a1c4b9d2f6` created the singleton `agent_config` table and seeded
 row `1`. The integration suite runs the migration chain on a disposable
