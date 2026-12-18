@@ -1,6 +1,6 @@
 """Vision extraction for images and scanned PDF pages."""
 
-from typing import Literal
+from typing import Any, Literal
 
 from app.infrastructure.ai.vision_client import DeepSeekVisionClient, VisionProviderError
 from app.module.knowledge.domain.vision_prompt_domain import (
@@ -42,6 +42,54 @@ def build_vision_prompt(
     ).system_prompt
 
 
+def vision_document_from_json(parsed: dict[str, Any], usage: dict[str, int]) -> VisionDocument:
+    """Build a ``VisionDocument`` from one provider's parsed JSON answer.
+
+    Every vision extractor (OpenAI-format, Anthropic, Gemini) asks for the same
+    JSON object, so they share this one reading of it.
+    """
+    text = parsed.get("text")
+    if not isinstance(text, str):
+        text = ""
+    caption = parsed.get("caption")
+    title = parsed.get("title")
+    summary = parsed.get("summary")
+    document_type = parsed.get("document_type")
+    raw_tags = parsed.get("tags")
+    tags = (
+        [str(tag).strip() for tag in raw_tags if str(tag).strip()]
+        if isinstance(raw_tags, list)
+        else []
+    )
+    raw_tables = parsed.get("tables")
+    if isinstance(raw_tables, str):
+        raw_tables = [raw_tables]
+    tables = (
+        [table.strip() for table in raw_tables if isinstance(table, str) and table.strip()]
+        if isinstance(raw_tables, list)
+        else []
+    )
+    description = parsed.get("description")
+    language = parsed.get("language")
+    return VisionDocument(
+        text=text.strip(),
+        caption=caption.strip() if isinstance(caption, str) else "",
+        ocr_text=text.strip(),
+        title=(title.strip() if isinstance(title, str) and title.strip() else "Untitled document"),
+        summary=summary.strip() if isinstance(summary, str) else "",
+        document_type=(
+            document_type.strip().lower()
+            if isinstance(document_type, str) and document_type.strip()
+            else "other"
+        ),
+        tags=tags[:8],
+        language=language.strip() if isinstance(language, str) else "",
+        description=description.strip() if isinstance(description, str) else "",
+        tables=tables,
+        usage=usage,
+    )
+
+
 class DeepSeekVisionExtractor:
     """Use the configured chat/vision model for OCR and page metadata."""
 
@@ -54,12 +102,16 @@ class DeepSeekVisionExtractor:
         base_url: str,
         model: str,
         timeout_seconds: float,
+        openai_native: bool = False,
+        reasoning_effort: str | None = None,
     ) -> None:
         self._client = DeepSeekVisionClient(
             api_key=api_key,
             base_url=base_url,
             model=model,
             timeout_seconds=timeout_seconds,
+            openai_native=openai_native,
+            reasoning_effort=reasoning_effort,
         )
         self.model_name = model
 
@@ -90,54 +142,7 @@ class DeepSeekVisionExtractor:
         except VisionProviderError as exc:
             raise VisionExtractionError(str(exc)) from exc
 
-        parsed = analysis.parsed
-
-        text = parsed.get("text")
-        if not isinstance(text, str):
-            text = ""
-        caption = parsed.get("caption")
-        title = parsed.get("title")
-        summary = parsed.get("summary")
-        document_type = parsed.get("document_type")
-        raw_tags = parsed.get("tags")
-        tags = (
-            [str(tag).strip() for tag in raw_tags if str(tag).strip()]
-            if isinstance(raw_tags, list)
-            else []
-        )
-        raw_tables = parsed.get("tables")
-        if isinstance(raw_tables, str):
-            raw_tables = [raw_tables]
-        tables = (
-            [
-                table.strip()
-                for table in raw_tables
-                if isinstance(table, str) and table.strip()
-            ]
-            if isinstance(raw_tables, list)
-            else []
-        )
-        description = parsed.get("description")
-        language = parsed.get("language")
-        return VisionDocument(
-            text=text.strip(),
-            caption=caption.strip() if isinstance(caption, str) else "",
-            ocr_text=text.strip(),
-            title=(
-                title.strip() if isinstance(title, str) and title.strip() else "Untitled document"
-            ),
-            summary=summary.strip() if isinstance(summary, str) else "",
-            document_type=(
-                document_type.strip().lower()
-                if isinstance(document_type, str) and document_type.strip()
-                else "other"
-            ),
-            tags=tags[:8],
-            language=language.strip() if isinstance(language, str) else "",
-            description=description.strip() if isinstance(description, str) else "",
-            tables=tables,
-            usage=analysis.usage,
-        )
+        return vision_document_from_json(analysis.parsed, analysis.usage)
 
 
 class NullVisionExtractor:
@@ -165,4 +170,5 @@ __all__ = [
     "DeepSeekVisionExtractor",
     "NullVisionExtractor",
     "build_vision_prompt",
+    "vision_document_from_json",
 ]

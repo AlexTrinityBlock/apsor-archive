@@ -50,7 +50,11 @@ from app.module.knowledge.domain.provider_config_domain import (
     CHAT_TABLE_SPEC,
     default_base_url_for,
 )
-from app.module.knowledge.domain.provider_runtime_domain import ProviderConfig, ProviderDefaults
+from app.module.knowledge.domain.provider_runtime_domain import (
+    ProviderConfig,
+    ProviderDefaults,
+    chat_environment_key,
+)
 from app.module.knowledge.exception.domain_error import (
     InvalidModelAssignmentError,
     ModelProbeFailedError,
@@ -362,11 +366,7 @@ class ModelAssignmentService:
 
     def _environment_key(self, provider: str) -> str | None:
         """Provider-scoped chat fallback; never a cross-provider key."""
-        if provider == "anthropic":
-            return self.defaults.anthropic_api_key
-        if provider == "deepseek":
-            return self.defaults.deepseek_api_key
-        return None
+        return chat_environment_key(self.defaults, provider)
 
     # ------------------------------------------------------------------
     # Read projection

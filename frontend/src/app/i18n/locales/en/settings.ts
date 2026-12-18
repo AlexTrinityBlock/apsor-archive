@@ -542,7 +542,8 @@ export const settings = {
     submitSave: "Save provider",
     saving: "Saving…",
     fieldProvider: "Provider",
-    providerHelp: "Allowed kinds come from the API for this capability.",
+    providerHelp:
+      "Allowed kinds come from the API for this capability. OpenAI and Google Gemini call each vendor's own API; OpenAI-compatible needs a base URL.",
     fieldLabel: "Label",
     labelHelp: "An optional display name. Blank uses the provider kind.",
     fieldModel: "Model",

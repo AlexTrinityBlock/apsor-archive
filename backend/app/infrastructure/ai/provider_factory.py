@@ -8,6 +8,7 @@ from app.infrastructure.ai.anthropic_client import (
     AnthropicClient,
 )
 from app.infrastructure.ai.deepseek_client import DeepSeekClient, NullTextGenerator
+from app.infrastructure.ai.gemini_client import GeminiClient
 from app.infrastructure.ai.model_catalog import chat_output_cap
 from app.infrastructure.config.settings import Settings
 from app.infrastructure.embedding.hashing_embedder import HashingEmbedder
@@ -15,6 +16,7 @@ from app.infrastructure.embedding.http_embedder import (
     DisabledEmbedder,
     OpenAICompatibleEmbedder,
 )
+from app.module.knowledge.domain.effort_preset_domain import lowest_effort
 from app.module.knowledge.domain.provider_config_domain import (
     CAPABILITY_CHAT,
     CAPABILITY_EMBEDDING,
@@ -78,6 +80,12 @@ def provider_defaults_from_settings(settings: Settings) -> ProviderDefaults:
         if settings.anthropic_api_key is not None
         else None
     )
+    openai_key = (
+        settings.openai_api_key.get_secret_value() if settings.openai_api_key is not None else None
+    )
+    gemini_key = (
+        settings.gemini_api_key.get_secret_value() if settings.gemini_api_key is not None else None
+    )
     # Both web capabilities prefer DeepSeek when its key exists, then Tavily,
     # then Exa. The two capabilities remain independently selectable in
     # Settings, and a saved database row always takes precedence.
@@ -127,6 +135,8 @@ def provider_defaults_from_settings(settings: Settings) -> ProviderDefaults:
         exa_api_key=exa_key,
         deepseek_api_key=deepseek_key,
         anthropic_api_key=anthropic_key,
+        openai_api_key=openai_key,
+        gemini_api_key=gemini_key,
     )
 
 
@@ -174,6 +184,42 @@ class ProviderFactory:
                 ),
                 reasoning_effort=config.reasoning_effort,
                 anthropic_version=self.settings.anthropic_version,
+            )
+        if config.provider == "gemini":
+            # The official google-genai SDK. A chat call sends the endpoint's
+            # explicit cap, else the catalog's maximum output; an unknown model
+            # omits ``max_output_tokens`` and gets the model's own maximum.
+            model = config.model or self.settings.gemini_model
+            return GeminiClient(
+                api_key=config.api_key,
+                base_url=config.base_url or self.settings.gemini_base_url,
+                model=model,
+                timeout_seconds=self.settings.gemini_timeout_seconds,
+                max_tokens=self.settings.gemini_max_tokens,
+                chat_max_tokens=chat_output_cap(model, config.max_output_tokens),
+                reasoning_effort=config.reasoning_effort,
+                brief_reasoning_effort=lowest_effort("gemini", model),
+            )
+        if config.provider == "openai":
+            # OpenAI's own API on the official openai SDK: the cap is sent as
+            # ``max_completion_tokens``, ``temperature`` is never sent (its
+            # reasoning models reject both the legacy field and a non-default
+            # temperature), and there is no DeepSeek thinking switch.
+            model = config.model or self.settings.openai_chat_model
+            return DeepSeekClient(
+                api_key=config.api_key,
+                base_url=config.base_url or self.settings.openai_base_url,
+                model=model,
+                timeout_seconds=self.settings.openai_timeout_seconds,
+                max_tokens=self.settings.openai_max_tokens,
+                chat_max_tokens=chat_output_cap(model, config.max_output_tokens),
+                temperature=self.settings.deepseek_temperature,
+                supports_thinking=False,
+                reasoning_effort=config.reasoning_effort,
+                official_tokenizer=False,
+                send_temperature=False,
+                output_cap_field="max_completion_tokens",
+                brief_reasoning_effort=lowest_effort("openai", model),
             )
         # OpenAI-compatible chat calls send the endpoint's explicit cap, else
         # the catalog's maximum output (a provider default can be far smaller);

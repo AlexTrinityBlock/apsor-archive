@@ -7,8 +7,11 @@
 設定頁是設定供應商的標準方式，且只有 root 帳號能編輯全域登錄。它會寫入
 四張各自獨立的能力資料表，因此一種能力永遠不會覆寫另一種：
 
-- **對話** —— `chat_provider_config`：DeepSeek、Anthropic Claude 或任何
-  OpenAI 相容的對話端點。對話資料列是帳號所指派的 **AI 端點**。它的
+- **對話** —— `chat_provider_config`：DeepSeek、Anthropic Claude、OpenAI
+  （GPT）、Google Gemini 或任何 OpenAI 相容的對話端點（供應商種類
+  `deepseek`、`anthropic`、`openai`、`gemini`、`openai-compatible`；`openai`
+  與 `gemini` 種類預設使用 `https://api.openai.com/v1` 與
+  `https://generativelanguage.googleapis.com`）。對話資料列是帳號所指派的 **AI 端點**。它的
   `label` 是必填的 **AI 端點名稱**，凡是選擇或顯示該端點的地方都以它識別
   （供應商種類只是次要資訊；空白標籤會改用供應商 ID）。除了 **模型**，它還
   儲存 **推理力度**（空值表示省略該欄位）與選用的 **模型版本** 備註（最多
@@ -57,7 +60,11 @@ lane）加上隨機 16 位元組 salt 延展；salt 由第一次啟動寫入
 `APSOR_DEEPSEEK_API_KEY` 也是 DeepSeek 網路搜尋與網路取得供應商的環境備援，
 因此不需要另外的網路憑證。Anthropic 金鑰可以放在 `.secrets/anthropic.env`
 中，名為 `ANTHROPIC_API_KEY`（或 `APSOR_ANTHROPIC_API_KEY`）；端點資料列上的
-資料庫金鑰仍然優先。
+資料庫金鑰仍然優先。同樣地，`openai` 端點的 OpenAI 金鑰可以放在
+`.secrets/openai.env` 中，名為 `OPENAI_API_KEY`（或 `APSOR_OPENAI_API_KEY`）；
+`gemini` 端點的 Gemini 金鑰可以放在 `.secrets/gemini.env` 中，名為
+`GEMINI_API_KEY`（或 `APSOR_GEMINI_API_KEY`）。`openai-compatible` 端點沒有
+部署金鑰，且需要基礎 URL。
 
 對話端點擁有其金鑰，而不是帳號。多個帳號可以共用一個端點，輪替或清除該
 端點的金鑰會影響每個指派到它的帳號。沒有加密金鑰的資料列可以使用供應商
@@ -253,16 +260,29 @@ blink 會漏掉較多相關項目。完整數字請見[分塊與檢索](./chunks
 | OpenAI 相容 | GPT-6 系列 | `low`–`max`（部分也接受 `none`） | `medium` |
 | OpenAI 相容 | GPT-5.5／5.2／5.4／5.1／5、o 系列 | 依模型，`none`/`minimal`–`xhigh` | 依模型 |
 | OpenAI 相容 | Gemini 2.5／3 Flash／4、Grok 4.3–4.7 | 依模型 | 依模型 |
+| OpenAI | 與 OpenAI 相容相同的 GPT 與 o 系列列 | 依模型 | 依模型 |
+| Gemini | Gemini 4 Neon／Hydrogen、Helium | `low`–`xhigh`（Helium 另有 `minimal`） | `high` |
+| Gemini | Gemini 4 Carbon、3.8 Flash、3.6 Flash、3.1 Pro、3 Pro | 依模型，`minimal`/`low`–`high` | 依模型 |
+| Gemini | Gemini 3.5／3.1 Flash-Lite、3 Flash | `minimal`–`high` | 依模型 |
+| Gemini | Gemini 2.5 Pro／Flash／Flash-Lite | `none`（Pro 除外）、`low`、`medium`、`high` | 動態 |
 
 型錄的每一列都引用供應商文件。型錄以外的模型，例如閘道別名、Qwen 或
 Moonshot，仍是自由文字。
+
+在 `gemini` 端點上，力度會轉成 SDK 的 `thinking_config`：Gemini 3 以後以
+`thinking_level` 接收；Gemini 2.5 接收 `thinking_budget`（`none` 0、`low`
+1,024、`medium` 8,192、`high` 24,576 個權杖），而以自由文字輸入的整數在任何
+模型上都以預算送出。在 `openai` 與 `gemini` 端點上，簡短的背景呼叫（摘要、
+標題）會要求模型文件所列的最低力度，因為在那裡省略力度代表使用模型預設，
+而不是不思考。
 
 #### 端點儲存測試
 
 每次建立或更新對話端點，都會在儲存任何內容之前，以該端點的模型、力度與
 金鑰執行一次真實的 16 權杖生成：使用新輸入的金鑰，否則使用已儲存的金鑰，
-再否則使用供應商的部署金鑰（`APSOR_DEEPSEEK_API_KEY` 或
-`ANTHROPIC_API_KEY`）。若測試失敗、逾時或沒有金鑰，請求會傳回
+再否則使用供應商的部署金鑰（`APSOR_DEEPSEEK_API_KEY`、`ANTHROPIC_API_KEY`、
+`OPENAI_API_KEY` 或 `GEMINI_API_KEY`）。在 `openai` 或 `gemini` 端點上，
+把 16 個權杖全部用於思考的推理模型仍會通過測試。若測試失敗、逾時或沒有金鑰，請求會傳回
 `422 endpoint_test_failed`，附上 HTTP 狀態碼與錯誤類別（絕不包含金鑰），
 不會儲存任何內容，已儲存的端點保持不變，編輯器也會維持開啟並顯示錯誤。
 測試通過會在端點上記錄 **已驗證**。停用或刪除端點不會測試，而 **測試**
@@ -365,6 +385,25 @@ Claude API 兩者都接受。SDK 的 `X-Stainless-*` 遙測標頭會被省略，
 訊息指出提示詞過長的 400 一樣走脈絡視窗的路徑，因為縮短脈絡就是復原的方法。
 停止原因 `model_context_window_exceeded`，以及既無文字也無工具呼叫的
 `max_tokens`，則是脈絡與輸出上限的情況。這些都不會切換。
+
+`openai` 端點使用與 DeepSeek 相同的 `openai` SDK 用戶端，但採用 OpenAI 自己的
+請求形式：輸出上限以 `max_completion_tokens`（而非 `max_tokens`）送出，不送出
+`temperature`（推理模型會拒絕它），力度以 `reasoning_effort` 送出，且絕不送出
+DeepSeek 的 `thinking` 開關。`openai-compatible` 與 `deepseek` 的請求內容不變。
+
+Gemini 轉接器透過 Google 官方的 `google-genai` Python SDK
+（`client.aio.models.generate_content` 與 `generate_content_stream`）呼叫
+Gemini API，絕不使用手寫的 HTTP 或 SSE 用戶端。SDK 的重試已關閉（只嘗試一次），
+逾時為端點的逾時，基礎 URL 透過 `HttpOptions` 傳入，不跟隨重新導向，捨棄 SDK
+的 `x-goog-api-client` 遙測標頭，金鑰一律明確傳入，並移除 SDK 的
+`GOOGLE_GENAI_*` 與 `GOOGLE_GEMINI_BASE_URL` 環境變數，因此金鑰的去向只由端點
+資料列決定。SDK 的 `ClientError` 與 `ServerError`
+對應到上方的狀態清單，傳輸錯誤屬於傳輸情況，脈絡長度的 400 走脈絡視窗路徑，
+沒有輸出的 `MAX_TOKENS` 是輸出上限，安全或背誦封鎖則回報為不可重試、並指出
+封鎖原因的供應商錯誤。工具呼叫會來回傳遞 Gemini 的**思考簽章**：函式呼叫（以及
+最終回覆）上的不透明簽章會隨助理訊息存入對話，並依 Gemini 3 以後的要求，在同一
+部分送回。由其他端點產生的工具呼叫（例如備援切換之前）則改為附上 Google 文件
+所述的 `skip_thought_signature_validator` 值。
 
 備援也失敗時，錯誤會指出真正失敗的端點（備援），而不是插槽的第一個端點。
 其細節會在 `attempts` 中列出先前各端點的失敗。

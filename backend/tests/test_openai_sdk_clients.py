@@ -814,3 +814,207 @@ def test_vision_maps_connection_and_status_errors(monkeypatch: pytest.MonkeyPatc
     with pytest.raises(VisionProviderError) as caught:
         _analyze()
     assert str(caught.value) == "malformed vision response"
+
+
+# ---------------------------------------------------------------------------
+# The native ``openai`` provider kind (OpenAI's own API)
+# ---------------------------------------------------------------------------
+
+
+def _openai_client(**overrides: Any) -> DeepSeekClient:
+    options: dict[str, Any] = {
+        "api_key": KEY,
+        "base_url": "https://api.openai.com/v1",
+        "model": "gpt-5.5",
+        "timeout_seconds": 5.0,
+        "max_tokens": 4_000,
+        "chat_max_tokens": 128_000,
+        "temperature": 0.2,
+        "supports_thinking": False,
+        "reasoning_effort": "medium",
+        "send_temperature": False,
+        "output_cap_field": "max_completion_tokens",
+        "brief_reasoning_effort": "none",
+    }
+    options.update(overrides)
+    return DeepSeekClient(**options)
+
+
+def test_openai_kind_sends_max_completion_tokens_and_no_temperature(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    bodies: list[dict[str, Any]] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        bodies.append(json.loads(request.content))
+        if json.loads(request.content).get("stream"):
+            return sse_response(
+                ['data: {"choices":[{"delta":{"content":"ok"},"finish_reason":"stop"}]}']
+            )
+        return httpx2.Response(200, json=_completion())
+
+    install_openai_transport(monkeypatch, handler)
+    client = _openai_client()
+    asyncio.run(client.complete_text("System.", "Hi"))
+    asyncio.run(client.complete_json("System.", "Hi"))
+    asyncio.run(client.complete_brief("System.", "Hi", max_tokens=80))
+    _chat(client)
+    _chat(client, stream=True)
+
+    text, json_body, brief, chat, streamed = bodies
+    for body in bodies:
+        assert "temperature" not in body
+        assert "max_tokens" not in body
+        assert "thinking" not in body
+    assert text["max_completion_tokens"] == 4_000
+    assert text["reasoning_effort"] == "medium"
+    assert json_body["response_format"] == {"type": "json_object"}
+    # The brief call asks for the model's lowest documented effort.
+    assert brief["max_completion_tokens"] == 80
+    assert brief["reasoning_effort"] == "none"
+    assert chat["max_completion_tokens"] == 128_000
+    assert streamed["max_completion_tokens"] == 128_000
+    assert streamed["stream_options"] == {"include_usage": True}
+
+
+def test_openai_kind_drops_a_rejected_cap_by_its_own_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    bodies: list[dict[str, Any]] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        body = json.loads(request.content)
+        bodies.append(body)
+        if "max_completion_tokens" in body:
+            return httpx2.Response(
+                400,
+                json={"error": {"message": "max_completion_tokens is too large for this model"}},
+            )
+        return httpx2.Response(200, json=_completion())
+
+    install_openai_transport(monkeypatch, handler)
+    client = _openai_client()
+    result = _chat(client)
+    assert result.text == "OK"
+    assert len(bodies) == 2
+    assert "max_completion_tokens" not in bodies[1]
+    assert client.max_output_tokens == 0
+
+
+def test_openai_kind_probe_accepts_reasoning_at_the_cap(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    install_openai_transport(
+        monkeypatch,
+        lambda request: httpx2.Response(
+            200,
+            json={
+                "model": "gpt-5.5",
+                "choices": [
+                    {"message": {"role": "assistant", "content": ""}, "finish_reason": "length"}
+                ],
+            },
+        ),
+    )
+    result = asyncio.run(_openai_client().probe(max_tokens=16))
+    assert result.text == ""
+    # DeepSeek keeps the strict check: the same answer is the output limit.
+    with pytest.raises(AiOutputLimitError):
+        asyncio.run(_client().probe(max_tokens=16))
+
+
+def test_openai_compatible_payload_is_unchanged(monkeypatch: pytest.MonkeyPatch) -> None:
+    bodies: list[dict[str, Any]] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        bodies.append(json.loads(request.content))
+        return httpx2.Response(200, json=_completion())
+
+    install_openai_transport(monkeypatch, handler)
+    client = _client(supports_thinking=False)
+    _chat(client)
+    asyncio.run(client.complete_brief("s", "u", max_tokens=50))
+    assert bodies[0] == {
+        "model": "deepseek-flash",
+        "temperature": 0.0,
+        "max_tokens": 8_000,
+        "messages": [{"role": "user", "content": "Hi"}],
+        "stream": False,
+    }
+    assert bodies[1] == {
+        "model": "deepseek-flash",
+        "temperature": 0.0,
+        "max_tokens": 50,
+        "messages": [
+            {"role": "system", "content": "s"},
+            {"role": "user", "content": "u"},
+        ],
+        "stream": False,
+    }
+
+
+def test_gemini_provider_state_is_not_sent_to_an_openai_format_endpoint(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    bodies: list[dict[str, Any]] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        bodies.append(json.loads(request.content))
+        return httpx2.Response(200, json=_completion())
+
+    install_openai_transport(monkeypatch, handler)
+    signature = {"google": {"thought_signature": "c2ln"}}
+    messages: list[dict[str, Any]] = [
+        {"role": "user", "content": "Hi"},
+        {
+            "role": "assistant",
+            "content": "",
+            "extra_content": signature,
+            "tool_calls": [
+                {
+                    "id": "c1",
+                    "type": "function",
+                    "function": {"name": "search", "arguments": "{}"},
+                    "extra_content": signature,
+                }
+            ],
+        },
+        {"role": "tool", "tool_call_id": "c1", "content": "r"},
+    ]
+    asyncio.run(_openai_client().complete_chat(messages, []))
+    assistant = bodies[0]["messages"][1]
+    assert "extra_content" not in assistant
+    assert assistant["tool_calls"][0] == {
+        "id": "c1",
+        "type": "function",
+        "function": {"name": "search", "arguments": "{}"},
+    }
+    # The caller's transcript is not mutated.
+    assert messages[1]["extra_content"] == signature
+
+
+def test_openai_native_vision_sends_max_completion_tokens(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    bodies: list[dict[str, Any]] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        bodies.append(json.loads(request.content))
+        return httpx2.Response(
+            200, json={"choices": [{"message": {"content": "{}"}, "finish_reason": "stop"}]}
+        )
+
+    install_openai_transport(monkeypatch, handler)
+    client = DeepSeekVisionClient(
+        api_key=KEY,
+        base_url="https://api.openai.com/v1",
+        model="gpt-5.5",
+        timeout_seconds=5.0,
+        openai_native=True,
+        reasoning_effort="low",
+    )
+    asyncio.run(client.analyze(b"png", "image/png", system_prompt="s", user_prompt="u"))
+    assert bodies[0]["max_completion_tokens"] == 700
+    assert bodies[0]["reasoning_effort"] == "low"
+    assert "max_tokens" not in bodies[0]
+    assert "thinking" not in bodies[0]

@@ -68,6 +68,7 @@ const CAPABILITY_ORDER: readonly Capability[] = [
 const PROVIDER_DEFAULT_MODELS: Readonly<Record<string, string>> = {
   anthropic: "claude-haiku-5-5",
   deepseek: "deepseek-flash",
+  gemini: "gemini-4-carbon",
   hashing: "apsor-hash-384",
   none: "none",
 };
@@ -75,6 +76,9 @@ const PROVIDER_DEFAULT_MODELS: Readonly<Record<string, string>> = {
 const PROVIDER_DEFAULT_BASE_URLS: Readonly<Record<string, string>> = {
   anthropic: "https://api.anthropic.com",
   deepseek: "https://api.deepseek.com",
+  gemini: "https://generativelanguage.googleapis.com",
+  // Chat only (this map is read for the chat capability): OpenAI's own API.
+  openai: "https://api.openai.com/v1",
 };
 
 const KNOWN_DEFAULT_MODELS = new Set(Object.values(PROVIDER_DEFAULT_MODELS));

@@ -252,7 +252,7 @@ def chars_per_token_for(model: str) -> float:
 
 # Provider kinds whose every current chat model accepts image input. Used only
 # when a model is not in the catalog and the endpoint row has no override.
-VISION_PROVIDER_KINDS: frozenset[str] = frozenset({"anthropic"})
+VISION_PROVIDER_KINDS: frozenset[str] = frozenset({"anthropic", "gemini", "openai"})
 
 
 def model_supports_vision(
@@ -264,7 +264,8 @@ def model_supports_vision(
 
     The endpoint row's explicit ``supports_vision`` wins. Otherwise a catalog
     model uses its catalog flag, and an unknown model is treated as able to see
-    images only on a provider kind whose chat models all do (Anthropic). A
+    images only on a provider kind whose chat models all do (Anthropic,
+    Gemini, and OpenAI's own API). A
     disabled endpoint (``"none"``) never does.
     """
     if not provider or provider == "none" or not model:

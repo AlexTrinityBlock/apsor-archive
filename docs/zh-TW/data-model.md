@@ -638,7 +638,7 @@ provider_error_notice：營運中斷紀錄
 `chat_provider_config`、`embedding_provider_config`、`web_search_provider_config` 與 `web_fetch_provider_config` 每列儲存一個已儲存的供應商。
 
 - **共用欄位：** `provider`、`label`（最多 80 字元）、`model`、`base_url`、`api_key_ciphertext`（金鑰，加密儲存，絕不以明文傳回）、`api_key_hint`（簡短而安全的提示）、`dimension`、`is_active`、`priority`（0 以上）。
-- **允許的 `provider` 值：** 聊天：`anthropic`、`deepseek`、`openai-compatible`、`none`；嵌入：`hashing`、`openai`、`openai-compatible`、`none`；網路搜尋與網頁擷取：`tavily`、`exa`、`deepseek`、`none`。`web_search` 與 `web_fetch` 各自保有獨立的憑證。
+- **允許的 `provider` 值：** 聊天：`anthropic`、`deepseek`、`gemini`、`openai`、`openai-compatible`、`none`；嵌入：`hashing`、`openai`、`openai-compatible`、`none`；網路搜尋與網頁擷取：`tavily`、`exa`、`deepseek`、`none`。`web_search` 與 `web_fetch` 各自保有獨立的憑證。
 - **有序的鏈，每個位置一列：** 對 `priority`、條件為 `is_active` 的部分唯一索引，保證同一能力中兩個啟用的資料列永不佔用同一位置。`is_active` 的意思是「在這條鏈中」；priority 0 是主要，其餘為備援；未啟用的資料列保留已儲存的設定但永不被呼叫。沒有獨立的「enabled」旗標或指向啟用項的指標資料表。
 - **各能力的規則：** 嵌入的 `model` 必填，`dimension` 為 16 到 4096；網路資料列沒有 `model` 與 `dimension`；聊天資料列必須有 `model`，沒有 `dimension`。
 - **聊天資料列就是「AI 端點」。** 聊天資料列另外儲存 `max_output_tokens`（256 到 131,072，NULL 代表部署預設值）、`supports_vision`（NULL 代表自動）、`reasoning_effort`（NULL 代表省略該欄位；在 `deepseek` 端點上會關閉思考）、`model_version`（自由文字備註，絕不傳給供應商）與 `verified_at`（最近一次通過的連線測試；每次儲存都會用該資料列自己的模型、強度與金鑰執行 16 token 的測試）。聊天資料列必須有非空白的 `label`。帳號透過 `app_user` 的四個欄位指向聊天資料列；模型與強度一律來自端點，因此編輯端點會改變所有指派到它的帳號。唯一的備援是欄位明確指定的備援資料列。

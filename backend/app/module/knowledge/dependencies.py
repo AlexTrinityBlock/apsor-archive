@@ -28,6 +28,7 @@ from app.dependency.auth import (
 )
 from app.infrastructure.ai.anthropic_vision import AnthropicVisionExtractor
 from app.infrastructure.ai.fallbacks import FallbackVisionExtractor
+from app.infrastructure.ai.gemini_vision import GeminiVisionExtractor
 from app.infrastructure.ai.probe import ProviderProbe
 from app.infrastructure.ai.provider_factory import ProviderClientTester, ProviderFactory
 from app.infrastructure.ai.runtime import AiRuntime
@@ -298,6 +299,23 @@ def _vision_extractor_for_config(
             base_url=config.base_url or settings.anthropic_base_url,
             model=config.model,
             timeout_seconds=settings.anthropic_timeout_seconds,
+            reasoning_effort=config.reasoning_effort,
+        )
+    if config.provider == "gemini":
+        return GeminiVisionExtractor(
+            api_key=config.api_key,
+            base_url=config.base_url or settings.gemini_base_url,
+            model=config.model,
+            timeout_seconds=settings.gemini_timeout_seconds,
+            reasoning_effort=config.reasoning_effort,
+        )
+    if config.provider == "openai":
+        return DeepSeekVisionExtractor(
+            api_key=config.api_key,
+            base_url=config.base_url or settings.openai_base_url,
+            model=config.model,
+            timeout_seconds=settings.openai_timeout_seconds,
+            openai_native=True,
             reasoning_effort=config.reasoning_effort,
         )
     if config.provider == "deepseek":

@@ -1178,7 +1178,7 @@ and `web_fetch_provider_config` store one saved provider per row.
   in plaintext), `api_key_hint` (a short safe hint), `dimension`, `is_active`,
   `priority` (0 or more).
 - **Allowed `provider` values:** chat: `anthropic`, `deepseek`,
-  `openai-compatible`, `none`; embedding: `hashing`, `openai`,
+  `gemini`, `openai`, `openai-compatible`, `none`; embedding: `hashing`, `openai`,
   `openai-compatible`, `none`; web search and web fetch: `tavily`, `exa`,
   `deepseek`, `none`. `web_search` and `web_fetch` keep independent credentials.
 - **Ordered chain, one position each:** a partial unique index over `priority`

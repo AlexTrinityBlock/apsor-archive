@@ -1124,7 +1124,7 @@ def get_agent_service(
     if assignment is None:
         chat_config = runtime.chat_config
         provider = chat_config.provider
-        if provider not in {"deepseek", "openai-compatible", "anthropic"}:
+        if provider not in {"deepseek", "openai-compatible", "anthropic", "openai", "gemini"}:
             provider = "deepseek"
         model = chat_config.model or "deepseek-flash"
         active_provider = chat_config.provider

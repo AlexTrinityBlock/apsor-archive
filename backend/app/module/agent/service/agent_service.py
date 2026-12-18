@@ -659,7 +659,7 @@ class AgentService:
         companion: CompanionPersona | None = None,
     ) -> AgentConversationSchema:
         provider = payload.provider or self.default_provider
-        if provider not in {"deepseek", "openai-compatible", "anthropic"}:
+        if provider not in {"deepseek", "openai-compatible", "anthropic", "openai", "gemini"}:
             provider = "deepseek"
         model = payload.model or self.default_model or "deepseek-flash"
         now = utcnow()
@@ -5042,9 +5042,14 @@ def _assistant_message(result: ChatResult) -> dict[str, Any]:
                     "name": call.name,
                     "arguments": _arguments_json(call),
                 },
+                # Provider state such as a Gemini thought signature is stored
+                # with the call so the next request can send it back.
+                **({"extra_content": call.extra_content} if call.extra_content else {}),
             }
             for call in result.tool_calls
         ]
+    if result.extra_content:
+        message["extra_content"] = result.extra_content
     return message
 
 

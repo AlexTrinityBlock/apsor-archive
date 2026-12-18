@@ -7,8 +7,11 @@
 设置页面是配置提供商的标准方式，且只有 root 账户能编辑全局注册表。它会写入
 四张相互独立的能力表，因此一种能力永远不会覆盖另一种：
 
-- **聊天** —— `chat_provider_config`：DeepSeek、Anthropic Claude 或任何
-  OpenAI 兼容的聊天端点。聊天行是账户所分配的 **AI 端点**。它的 `label`
+- **聊天** —— `chat_provider_config`：DeepSeek、Anthropic Claude、OpenAI
+  （GPT）、Google Gemini 或任何 OpenAI 兼容的聊天端点（提供商种类
+  `deepseek`、`anthropic`、`openai`、`gemini`、`openai-compatible`；`openai`
+  和 `gemini` 种类默认使用 `https://api.openai.com/v1` 和
+  `https://generativelanguage.googleapis.com`）。聊天行是账户所分配的 **AI 端点**。它的 `label`
   是必填的 **AI 端点名称**，凡是选择或显示该端点的地方都以它识别（提供商
   种类只是次要信息；空白标签会改用提供商 ID）。除了 **模型**，它还保存
   **推理力度**（空值表示省略该字段）和可选的 **模型版本** 备注（最多 64 个
@@ -54,7 +57,11 @@ SHA-256 推导口令密钥。这些密文仍可解密，而每次 API 与 worker
 提供商行仍然优先。聊天所用的同一个 `APSOR_DEEPSEEK_API_KEY` 也是 DeepSeek
 网页搜索和网页抓取提供商的环境回退，因此不需要单独的网页凭据。Anthropic
 密钥可以放在 `.secrets/anthropic.env` 中，名为 `ANTHROPIC_API_KEY`（或
-`APSOR_ANTHROPIC_API_KEY`）；端点行上的数据库密钥仍然优先。
+`APSOR_ANTHROPIC_API_KEY`）；端点行上的数据库密钥仍然优先。同样地，`openai`
+端点的 OpenAI 密钥可以放在 `.secrets/openai.env` 中，名为 `OPENAI_API_KEY`
+（或 `APSOR_OPENAI_API_KEY`）；`gemini` 端点的 Gemini 密钥可以放在
+`.secrets/gemini.env` 中，名为 `GEMINI_API_KEY`（或 `APSOR_GEMINI_API_KEY`）。
+`openai-compatible` 端点没有部署密钥，且需要基础 URL。
 
 聊天端点拥有其密钥，而不是账户。多个账户可以共享一个端点，轮换或清除该端点
 的密钥会影响分配到它的每个账户。没有加密密钥的行可以使用提供商范围的环境
@@ -248,16 +255,29 @@ blink 会漏掉较多相关项目。完整数字见[分块与检索](./chunks-an
 | OpenAI 兼容 | GPT-6 系列 | `low`–`max`（部分也接受 `none`） | `medium` |
 | OpenAI 兼容 | GPT-5.5/5.2/5.4/5.1/5、o 系列 | 按模型，`none`/`minimal`–`xhigh` | 按模型 |
 | OpenAI 兼容 | Gemini 2.5/3 Flash/4、Grok 4.3–4.7 | 按模型 | 按模型 |
+| OpenAI | 与 OpenAI 兼容相同的 GPT 和 o 系列行 | 按模型 | 按模型 |
+| Gemini | Gemini 4 Neon/Hydrogen、Helium | `low`–`xhigh`（Helium 另有 `minimal`） | `high` |
+| Gemini | Gemini 4 Carbon、3.8 Flash、3.6 Flash、3.1 Pro、3 Pro | 按模型，`minimal`/`low`–`high` | 按模型 |
+| Gemini | Gemini 3.5/3.1 Flash-Lite、3 Flash | `minimal`–`high` | 按模型 |
+| Gemini | Gemini 2.5 Pro/Flash/Flash-Lite | `none`（Pro 除外）、`low`、`medium`、`high` | 动态 |
 
 目录的每一行都引用了提供商文档。目录以外的模型，例如网关别名、Qwen 或
 Moonshot，仍是自由文本。
+
+在 `gemini` 端点上，力度会转成 SDK 的 `thinking_config`：Gemini 3 以后以
+`thinking_level` 接收；Gemini 2.5 接收 `thinking_budget`（`none` 0、`low`
+1,024、`medium` 8,192、`high` 24,576 个令牌），而以自由文本输入的整数在任何
+模型上都以预算发送。在 `openai` 和 `gemini` 端点上，简短的后台调用（摘要、
+标题）会请求模型文档所列的最低力度，因为在那里省略力度表示使用模型默认值，
+而不是不思考。
 
 #### 端点保存测试
 
 每次创建或更新聊天端点，都会在保存任何内容之前，以该端点的模型、力度和
 密钥执行一次真实的 16 令牌生成：使用新输入的密钥，否则使用已保存的密钥，
-再否则使用提供商的部署密钥（`APSOR_DEEPSEEK_API_KEY` 或
-`ANTHROPIC_API_KEY`）。如果测试失败、超时或没有密钥，请求返回
+再否则使用提供商的部署密钥（`APSOR_DEEPSEEK_API_KEY`、`ANTHROPIC_API_KEY`、
+`OPENAI_API_KEY` 或 `GEMINI_API_KEY`）。在 `openai` 或 `gemini` 端点上，
+把 16 个令牌全部用于思考的推理模型仍会通过测试。如果测试失败、超时或没有密钥，请求返回
 `422 endpoint_test_failed`，附带 HTTP 状态码和错误类别（绝不包含密钥），
 不会保存任何内容，已保存的端点保持不变，编辑器也会保持打开并显示错误。
 测试通过会在端点上记录 **已验证**。停用或删除端点不会测试，而 **测试**
@@ -361,6 +381,25 @@ Claude API 两者都接受。SDK 的 `X-Stainless-*` 遥测标头会被省略，
 消息指出提示词过长的 400 一样走上下文窗口的路径，因为缩短上下文就是恢复的方法。
 停止原因 `model_context_window_exceeded`，以及既无文本也无工具调用的
 `max_tokens`，则是上下文和输出上限的情况。这些都不会切换。
+
+`openai` 端点使用与 DeepSeek 相同的 `openai` SDK 客户端，但采用 OpenAI 自己的
+请求形式：输出上限以 `max_completion_tokens`（而非 `max_tokens`）发送，不发送
+`temperature`（推理模型会拒绝它），力度以 `reasoning_effort` 发送，且绝不发送
+DeepSeek 的 `thinking` 开关。`openai-compatible` 和 `deepseek` 的请求内容不变。
+
+Gemini 适配器通过 Google 官方的 `google-genai` Python SDK
+（`client.aio.models.generate_content` 和 `generate_content_stream`）调用
+Gemini API，绝不使用手写的 HTTP 或 SSE 客户端。SDK 的重试已关闭（只尝试一次），
+超时为端点的超时，基础 URL 通过 `HttpOptions` 传入，不跟随重定向，丢弃 SDK
+的 `x-goog-api-client` 遥测标头，密钥一律显式传入，并移除 SDK 的
+`GOOGLE_GENAI_*` 和 `GOOGLE_GEMINI_BASE_URL` 环境变量，因此密钥的去向只由端点
+行决定。SDK 的 `ClientError` 和 `ServerError`
+对应到上方的状态列表，传输错误属于传输情况，上下文长度的 400 走上下文窗口路径，
+没有输出的 `MAX_TOKENS` 是输出上限，安全或复述拦截则报告为不可重试、并指出
+拦截原因的提供商错误。工具调用会往返传递 Gemini 的**思考签名**：函数调用（以及
+最终回复）上的不透明签名会随助手消息存入对话，并按 Gemini 3 以后的要求，在同一
+部分发回。由其他端点产生的工具调用（例如备用切换之前）则改为附上 Google 文档
+所述的 `skip_thought_signature_validator` 值。
 
 备用也失败时，错误会指出真正失败的端点（备用），而不是槽位的第一个端点。
 其细节会在 `attempts` 中列出之前各端点的失败。

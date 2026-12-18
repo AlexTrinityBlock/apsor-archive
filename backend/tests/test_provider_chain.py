@@ -2,9 +2,12 @@
 
 from typing import Any
 
+import pytest
 from fastapi.testclient import TestClient
 
 from app.infrastructure.ai.anthropic_client import AnthropicClient
+from app.infrastructure.ai.deepseek_client import DeepSeekClient
+from app.infrastructure.ai.gemini_client import GeminiClient
 
 
 def _capability(registry: dict[str, Any], name: str) -> dict[str, Any]:
@@ -230,6 +233,50 @@ def test_anthropic_row_is_accepted_and_builds_the_native_client(
     assert isinstance(runtime.text_generator, AnthropicClient)
     assert runtime.text_generator.max_output_tokens == 64_000
     assert runtime.text_generator.reasoning_effort is None
+
+
+@pytest.mark.parametrize(
+    ("provider", "model", "base_url", "client_type"),
+    [
+        ("openai", "gpt-5.5", "https://api.openai.com/v1", DeepSeekClient),
+        (
+            "gemini",
+            "gemini-4-carbon",
+            "https://generativelanguage.googleapis.com",
+            GeminiClient,
+        ),
+    ],
+)
+def test_native_openai_and_gemini_rows_build_their_sdk_clients(
+    client: TestClient,
+    provider: str,
+    model: str,
+    base_url: str,
+    client_type: type,
+) -> None:
+    response = client.post(
+        "/api/v1/settings/providers/chat",
+        json={
+            "provider": provider,
+            "label": f"{provider} primary",
+            "model": model,
+            "api_key": "sk-native-chain-4321",
+            "reasoning_effort": "low",
+        },
+    )
+    assert response.status_code == 200, response.text
+    group = _capability(response.json(), "chat")
+    active = group["active"]
+    assert active["provider"] == provider
+    # No base URL was sent, so the vendor's own API origin applies.
+    assert active["base_url"] == base_url
+    assert provider in group["allowed_providers"]
+
+    runtime = client.app.state.ai_runtime
+    assert isinstance(runtime.text_generator, client_type)
+    if provider == "openai":
+        assert runtime.text_generator.cap_field == "max_completion_tokens"
+        assert runtime.text_generator.send_temperature is False
 
 
 def test_anthropic_row_accepts_a_deepseek_compatible_base_url(
