@@ -7,6 +7,7 @@ import type {
 import { useDeleteLibrarySelection } from "../../generated-apis-types/files/files";
 import { Button } from "../../component/Button";
 import { Icon } from "../../component/Icon";
+import { folderDisplayName } from "../../component/system-folder";
 import { useI18n } from "../../i18n";
 import { useTrashUndo } from "../hook/useTrashUndo";
 import { LibraryDialog } from "./LibraryDialog";
@@ -57,7 +58,7 @@ export function DeleteFolderDialog({
   return (
     <LibraryDialog
       eyebrow={t("library.folderDelete.eyebrow")}
-      title={t("library.folderDelete.title", { name: folder.name })}
+      title={t("library.folderDelete.title", { name: folderDisplayName(folder, t) })}
       description={t("library.folderDelete.description")}
       onClose={onClose}
       dismissible={!pending}

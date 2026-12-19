@@ -2178,18 +2178,6 @@
             "contentMediaType": "application/octet-stream",
             "title": "File",
             "type": "string"
-          },
-          "folder_name": {
-            "anyOf": [
-              {
-                "maxLength": 200,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Folder Name"
           }
         },
         "required": [
@@ -5345,13 +5333,29 @@
           "path": {
             "title": "Path",
             "type": "string"
+          },
+          "system_role": {
+            "anyOf": [
+              {
+                "enum": [
+                  "chat_upload",
+                  "downloads"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "System Role"
           }
         },
         "required": [
           "id",
           "path",
           "name",
-          "depth"
+          "depth",
+          "system_role"
         ],
         "title": "DirectorySchema",
         "type": "object"
@@ -13073,6 +13077,196 @@
         "title": "TimelineSkipSchema",
         "type": "object"
       },
+      "TrashBatchPurgeItemSchema": {
+        "description": "What happened to one entry of a batch permanent delete.",
+        "properties": {
+          "deleted_files": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "File rows removed for this entry, every stored version included.",
+            "title": "Deleted Files"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Error code when missing or failed.",
+            "title": "Error"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "status": {
+            "description": "missing: not in this basket; failed: the entry stays in the basket.",
+            "enum": [
+              "deleted",
+              "missing",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status"
+        ],
+        "title": "TrashBatchPurgeItemSchema",
+        "type": "object"
+      },
+      "TrashBatchPurgeResultSchema": {
+        "description": "Per-entry results of a batch permanent delete, in request order.",
+        "properties": {
+          "deleted_entries": {
+            "title": "Deleted Entries",
+            "type": "integer"
+          },
+          "deleted_files": {
+            "description": "File rows removed, every stored version included.",
+            "title": "Deleted Files",
+            "type": "integer"
+          },
+          "remaining_entries": {
+            "description": "Entries still in the basket afterwards.",
+            "title": "Remaining Entries",
+            "type": "integer"
+          },
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/TrashBatchPurgeItemSchema"
+            },
+            "title": "Results",
+            "type": "array"
+          }
+        },
+        "required": [
+          "results",
+          "deleted_entries",
+          "deleted_files",
+          "remaining_entries"
+        ],
+        "title": "TrashBatchPurgeResultSchema",
+        "type": "object"
+      },
+      "TrashBatchRestoreItemSchema": {
+        "description": "What happened to one entry of a batch restore.",
+        "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Error code when missing or failed.",
+            "title": "Error"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "path": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where it was restored.",
+            "title": "Path"
+          },
+          "renamed_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Files that came back under a '(restored)' name.",
+            "title": "Renamed Count"
+          },
+          "status": {
+            "description": "renamed: something came back under a '(restored)' name; missing: not in this basket; failed: the entry stays in the basket.",
+            "enum": [
+              "restored",
+              "renamed",
+              "missing",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status"
+        ],
+        "title": "TrashBatchRestoreItemSchema",
+        "type": "object"
+      },
+      "TrashBatchRestoreResultSchema": {
+        "description": "Per-entry results of a batch restore, in request order.",
+        "properties": {
+          "restored": {
+            "description": "Entries restored (with or without new names).",
+            "title": "Restored",
+            "type": "integer"
+          },
+          "results": {
+            "items": {
+              "$ref": "#/components/schemas/TrashBatchRestoreItemSchema"
+            },
+            "title": "Results",
+            "type": "array"
+          }
+        },
+        "required": [
+          "results",
+          "restored"
+        ],
+        "title": "TrashBatchRestoreResultSchema",
+        "type": "object"
+      },
+      "TrashBatchSchema": {
+        "additionalProperties": false,
+        "description": "Basket entries to restore or delete forever in one call.",
+        "properties": {
+          "entry_ids": {
+            "description": "1 to 200 entry ids; a repeated id is handled once.",
+            "items": {
+              "minimum": 1.0,
+              "type": "integer"
+            },
+            "maxItems": 200,
+            "minItems": 1,
+            "title": "Entry Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "entry_ids"
+        ],
+        "title": "TrashBatchSchema",
+        "type": "object"
+      },
       "TrashEmptySchema": {
         "additionalProperties": false,
         "description": "Empty the basket as the person saw it when the confirmation opened.",
@@ -13218,7 +13412,14 @@
                 "type": "null"
               }
             ],
+            "description": "File entries only.",
             "title": "Mime Type"
+          },
+          "modified_at": {
+            "description": "Date modified as the File Library showed it before the deletion; for a folder, the newest of its files. Entries deleted before this was recorded carry an approximation (the deleted version's creation time).",
+            "format": "date-time",
+            "title": "Modified At",
+            "type": "string"
           },
           "name": {
             "title": "Name",
@@ -13261,6 +13462,7 @@
           "original_path",
           "original_parent",
           "deleted_at",
+          "modified_at",
           "deleted_by",
           "size_bytes",
           "file_count",
@@ -13345,7 +13547,7 @@
         "type": "object"
       },
       "TrashListSchema": {
-        "description": "One page of the basket, by original location or newest first.",
+        "description": "One page of the basket: by original location, newest first, or a sorted table.",
         "properties": {
           "entries": {
             "items": {
@@ -13374,7 +13576,56 @@
                 "type": "null"
               }
             ],
+            "description": "The next page of the location and recent views (pass it as cursor).",
             "title": "Next Cursor"
+          },
+          "next_table_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The next page of the table view: pass it back unchanged as table_cursor with the same sort and order.",
+            "title": "Next Table Cursor"
+          },
+          "order": {
+            "anyOf": [
+              {
+                "enum": [
+                  "asc",
+                  "desc"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The table view's order.",
+            "title": "Order"
+          },
+          "sort": {
+            "anyOf": [
+              {
+                "enum": [
+                  "deleted_at",
+                  "name",
+                  "original_location",
+                  "size",
+                  "type",
+                  "modified_at"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The table view's sort.",
+            "title": "Sort"
           },
           "totals": {
             "$ref": "#/components/schemas/TrashTotalsSchema"
@@ -13382,7 +13633,8 @@
           "view": {
             "enum": [
               "location",
-              "recent"
+              "recent",
+              "table"
             ],
             "title": "View",
             "type": "string"
@@ -13680,6 +13932,70 @@
         "title": "TrashTotalsSchema",
         "type": "object"
       },
+      "UrlDownloadIngestSchema": {
+        "description": "Where the linked ingest job stands, read from its durable row.\n\n``chunks_total`` is ``null`` until the text is split; ``contextualized`` and\n``embedded`` count chunks and are ``null`` until that step reports.\n``context_skipped`` is true once ingestion moved past contextual retrieval\nwithout running it (no auxiliary model, or too many chunks).",
+        "properties": {
+          "chunks_total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chunks Total"
+          },
+          "context_skipped": {
+            "title": "Context Skipped",
+            "type": "boolean"
+          },
+          "contextualized": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Contextualized"
+          },
+          "embedded": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Embedded"
+          },
+          "stage": {
+            "enum": [
+              "queued",
+              "chunking",
+              "contextualizing",
+              "embedding",
+              "finishing",
+              "done",
+              "failed"
+            ],
+            "title": "Stage",
+            "type": "string"
+          }
+        },
+        "required": [
+          "stage",
+          "chunks_total",
+          "contextualized",
+          "embedded",
+          "context_skipped"
+        ],
+        "title": "UrlDownloadIngestSchema",
+        "type": "object"
+      },
       "UrlDownloadListSchema": {
         "description": "The account's downloads, newest first.",
         "properties": {
@@ -13824,6 +14140,17 @@
             "title": "Id",
             "type": "integer"
           },
+          "ingest": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UrlDownloadIngestSchema"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Ingestion progress once the file is stored; null before that."
+          },
           "ingest_job_id": {
             "anyOf": [
               {
@@ -13914,6 +14241,7 @@
           "mime_type",
           "file_id",
           "ingest_job_id",
+          "ingest",
           "error_code",
           "error_detail",
           "cancel_requested",
@@ -20646,7 +20974,7 @@
     },
     "/api/v1/files/chat-uploads": {
       "post": {
-        "description": "Save one chat-composer upload in the chat-upload folder and queue its ingest.\n\nThe same types and size limit as a Library upload apply. The returned\n``file_id`` is reserved at once, so a message can name the file before the\nworker has indexed it. ``folder_name`` (the composer's localized name) is\nused only when the folder does not exist yet.",
+        "description": "Save one chat-composer upload in the chat-upload folder and queue its ingest.\n\nThe same types and size limit as a Library upload apply. The returned\n``file_id`` is reserved at once, so a message can name the file before the\nworker has indexed it. The folder is the ``chat_upload`` system folder\n(``/Chat uploads``), created on the first upload.",
         "operationId": "uploadChatFile",
         "requestBody": {
           "content": {
@@ -25379,7 +25707,7 @@
     },
     "/api/v1/trash": {
       "get": {
-        "description": "One page of the basket: by original location (with deeper locations) or newest first.",
+        "description": "One page of the basket: by original location, newest first, or the sorted table.",
         "operationId": "listTrash",
         "parameters": [
           {
@@ -25390,7 +25718,8 @@
               "default": "location",
               "enum": [
                 "location",
-                "recent"
+                "recent",
+                "table"
               ],
               "title": "View",
               "type": "string"
@@ -25408,6 +25737,7 @@
             }
           },
           {
+            "description": "The location and recent views' next page (their next_cursor).",
             "in": "query",
             "name": "cursor",
             "required": false,
@@ -25421,6 +25751,7 @@
                   "type": "null"
                 }
               ],
+              "description": "The location and recent views' next page (their next_cursor).",
               "title": "Cursor"
             }
           },
@@ -25434,6 +25765,62 @@
               "minimum": 1,
               "title": "Limit",
               "type": "integer"
+            }
+          },
+          {
+            "description": "The table view's sort.",
+            "in": "query",
+            "name": "sort",
+            "required": false,
+            "schema": {
+              "default": "deleted_at",
+              "description": "The table view's sort.",
+              "enum": [
+                "deleted_at",
+                "name",
+                "original_location",
+                "size",
+                "type",
+                "modified_at"
+              ],
+              "title": "Sort",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The table view's order.",
+            "in": "query",
+            "name": "order",
+            "required": false,
+            "schema": {
+              "default": "desc",
+              "description": "The table view's order.",
+              "enum": [
+                "asc",
+                "desc"
+              ],
+              "title": "Order",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The table view's next page: its next_table_cursor, with the same sort and order.",
+            "in": "query",
+            "name": "table_cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 2048,
+                  "minLength": 1,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The table view's next page: its next_table_cursor, with the same sort and order.",
+              "title": "Table Cursor"
             }
           }
         ],
@@ -25560,6 +25947,90 @@
           }
         },
         "summary": "Empty Trash",
+        "tags": [
+          "trash"
+        ]
+      }
+    },
+    "/api/v1/trash/entries/delete-forever": {
+      "post": {
+        "description": "Erase up to 200 entries forever; each is reported, one failure does not stop the rest.",
+        "operationId": "deleteTrashEntriesForever",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrashBatchSchema"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrashBatchPurgeResultSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Trash Entries Forever",
+        "tags": [
+          "trash"
+        ]
+      }
+    },
+    "/api/v1/trash/entries/restore": {
+      "post": {
+        "description": "Restore up to 200 entries; each is reported, one failure does not stop the rest.",
+        "operationId": "restoreTrashEntries",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrashBatchSchema"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrashBatchRestoreResultSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Restore Trash Entries",
         "tags": [
           "trash"
         ]

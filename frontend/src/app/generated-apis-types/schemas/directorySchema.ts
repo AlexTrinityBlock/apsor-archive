@@ -4,6 +4,7 @@
  * Apsor Archive
  * OpenAPI spec version: 0.1.0
  */
+import type { DirectorySchemaSystemRole } from './directorySchemaSystemRole';
 
 /**
  * One directory in a path listing.
@@ -13,4 +14,5 @@ export interface DirectorySchema {
   id: number;
   name: string;
   path: string;
+  system_role: DirectorySchemaSystemRole;
 }

@@ -17,11 +17,20 @@ from app.module.knowledge.domain.path_domain import (
     normalize_directory_path,
     normalize_file_path,
 )
+from app.module.knowledge.domain.system_folder_domain import (
+    FOLDER_ROLE_DOWNLOADS,
+    system_folder_path,
+)
 from app.module.knowledge.exception.domain_error import (
     InvalidPathError,
     UrlDownloadBlockedAddressError,
     UrlDownloadInvalidUrlError,
     UrlDownloadUnsupportedTypeError,
+)
+from app.module.knowledge.protocol.url_download_protocol import IngestProgress
+from app.module.knowledge.schema.url_download_schema import (
+    UrlDownloadIngestSchema,
+    UrlDownloadIngestStage,
 )
 from app.shared.net.address_policy import (
     canonical_host,
@@ -32,7 +41,8 @@ from app.shared.net.address_policy import (
 )
 
 URL_MAX_CHARS = 2_048
-DEFAULT_DOWNLOAD_FOLDER = "/Downloads"
+# Without a folder, a download lands in the ``downloads`` system folder.
+DEFAULT_DOWNLOAD_FOLDER = system_folder_path(FOLDER_ROLE_DOWNLOADS)
 DEFAULT_FILE_STEM = "download"
 # Room is left for a " (n)" suffix within the 255-character segment limit.
 FILE_NAME_MAX_CHARS = 240
@@ -135,7 +145,7 @@ def log_url(url: str) -> str:
 
 
 def normalize_folder(raw: str | None) -> str:
-    """The destination folder (``/Downloads`` when none is given)."""
+    """The destination folder (the ``downloads`` system folder when none is given)."""
     if raw is None or not raw.strip():
         return DEFAULT_DOWNLOAD_FOLDER
     try:
@@ -264,6 +274,37 @@ def progress_pct(bytes_done: int, bytes_total: int | None) -> int | None:
     if bytes_total <= 0:
         return 100
     return max(0, min(100, bytes_done * 100 // bytes_total))
+
+
+def ingest_view(progress: IngestProgress) -> UrlDownloadIngestSchema:
+    """Map an ingest job's durable counters to the card's stage and counts.
+
+    Parsing and chunking are one ``chunking`` stage. Contextual retrieval
+    reports under the job's ``chunking`` status, so it is told apart by its own
+    counter; a job that reached embedding without ever reporting it skipped it.
+    """
+    status = progress.status
+    contextualized = progress.chunks_contextualized
+    stage: UrlDownloadIngestStage
+    if status == "queued":
+        stage = "queued"
+    elif status in ("parsing", "chunking"):
+        stage = "chunking" if contextualized is None else "contextualizing"
+    elif status == "embedding":
+        stage = "embedding"
+    elif status == "summarizing":
+        stage = "finishing"
+    elif status == "ready":
+        stage = "done"
+    else:
+        stage = "failed"
+    return UrlDownloadIngestSchema(
+        stage=stage,
+        chunks_total=progress.chunks_total,
+        contextualized=contextualized,
+        embedded=progress.chunks_embedded,
+        context_skipped=contextualized is None and status in ("embedding", "summarizing", "ready"),
+    )
 
 
 def is_downgrade(from_url: str, to_url: str) -> bool:

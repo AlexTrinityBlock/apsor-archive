@@ -440,7 +440,7 @@
 | 参数 | 类型 | 必填 | 默认／范围 |
 |---|---|---|---|
 | `url` | 字符串 | 是 | 1 到 2,048 个字符。公开的 `http` 或 `https` 网址。 |
-| `folder` | 字符串 | 否 | 1 到 1,024 个字符；默认 `/Downloads`。任何深度缺少的文件夹都会被创建。 |
+| `folder` | 字符串 | 否 | 1 到 1,024 个字符；默认为**下载系统文件夹**（`/Downloads`，缺少时会创建）。任何深度缺少的文件夹都会被创建。 |
 | `file_name` | 字符串 | 否 | 1 到 240 个字符，需带有支持的扩展名（例如 `report.pdf`）。默认：服务器给的名称（`Content-Disposition`），否则用网址的最后一段，再否则用 `download`；这类名称若没有支持的扩展名，会补上其内容类型所对应的扩展名（以 HTML 提供的页面会变成 `name.html`）。 |
 
 工作方式：
@@ -450,6 +450,7 @@
 - **大小与时间。** 一次下载的上限为 `APSOR_URL_DOWNLOAD_MAX_BYTES`（默认 1 GiB），且绝不超过上传上限 `APSOR_MAX_UPLOAD_BYTES`，因为这些字节会成为一次普通上传。声明的 `Content-Length` 超过上限时会在读取前就被拒绝；内容在传输中超过上限时会被中止，且部分字节会被移除。连接、空闲读取与整体下载的超时也都是设置（见[配置](./configuration.md)）。
 - **存放位置。** worker 把内容流式写入存储，再交给 `folder/name` 的一个普通导入任务。已被占用的名称会加上编号（`report (2).pdf`），因此不会覆盖任何东西。索引完成时下载变成 `ready` 并带有新的 `file_id`；若索引失败，下载会以导入任务的错误代码失败。
 - **状态：** `queued` → `downloading` → `ingesting` → `ready`，或 `failed`／`canceled`。用户可在下载排队或进行中时从聊天卡片取消；进行中的下载约在一秒内停止，且不保留任何东西。
+- **进度卡片。** 聊天卡片以三个阶段各一条进度条呈现：**下载**（字节；大小未知时为不确定条）、**理解内容**（上下文检索，`312 / 549 段`）与**建立索引**（嵌入，`96 / 549 段`）。段数未知前，进行中的条会来回滑动；没有辅助模型或文件段数过多时，**理解内容**显示“跳过”。两个导入阶段在下载为 `ingesting` 时显示，并按下方的 `ingest` 字段更新。
 - 下载途中停止的 worker 会留下一个逐渐到期的租约（lease）；该下载会被重新排入队列，总共最多尝试 3 次。
 
 **结果。** 在抓取任何东西之前立刻返回：
@@ -480,8 +481,9 @@
 **API。** 全部位于 `/api/v1` 之下，仅限所有者（其他账号的下载响应 `404 url_download_not_found`）：
 
 - `GET /url-downloads?conversation_id=` 列出账号的下载，最新的在前（最多 100 条），可只列某个对话的：`{ "downloads": [UrlDownload, ...] }`。
-- `GET /url-downloads/{download_id}` 返回一条 `UrlDownload`：`id`、`status`、`url`、`final_url`（重定向之后）、`host`、`conversation_id`、`folder_path`、`file_name`、`target_path`、`bytes_done`、`bytes_total`（大小未知时为 null）、`progress_pct`（大小未知时为 null）、`bytes_per_second`、`mime_type`、`file_id`、`ingest_job_id`、`error_code`、`error_detail`、`cancel_requested`、`attempts`、`created_at`、`updated_at`、`started_at`、`finished_at`。
-- `GET /url-downloads/{download_id}/events` 是 server-sent events 流：一个 `event: snapshot`，接着是 `event: progress` 帧（每个都是完整的 `UrlDownload` JSON），以及 `: keepalive` 注释；在 `ready`、`failed` 或 `canceled` 之后结束。进度大约每秒写入一次。
+- `GET /url-downloads/{download_id}` 返回一条 `UrlDownload`：`id`、`status`、`url`、`final_url`（重定向之后）、`host`、`conversation_id`、`folder_path`、`file_name`、`target_path`、`bytes_done`、`bytes_total`（大小未知时为 null）、`progress_pct`（大小未知时为 null）、`bytes_per_second`、`mime_type`、`file_id`、`ingest_job_id`、`ingest`、`error_code`、`error_detail`、`cancel_requested`、`attempts`、`created_at`、`updated_at`、`started_at`、`finished_at`。
+- `GET /url-downloads/{download_id}/events` 是 server-sent events 流：一个 `event: snapshot`，接着是 `event: progress` 帧（每个都是完整的 `UrlDownload` JSON），以及 `: keepalive` 注释；在 `ready`、`failed` 或 `canceled` 之后结束。进度大约每秒写入一次；下载处于 `ingesting` 时，只要导入任务的进度有变化，流也会发送帧（每秒最多约四次）。
+- `ingest` 在下载有关联的导入任务之前为 `null`，之后为 `{ stage, chunks_total, contextualized, embedded, context_skipped }`。`stage` 为 `queued`、`chunking`、`contextualizing`、`embedding`、`finishing`、`done` 或 `failed`；段数在得知前为 `null`；`context_skipped` 为 true 表示此文件不执行上下文检索。它由任务存储的状态构建，因此重新加载或轮询备援显示相同数字。
 - `POST /url-downloads/{download_id}/cancel` 会立刻取消排队中的下载，并要求进行中的下载停止；它是幂等的，已在 `ingesting` 或已结束的下载会原样返回。
 
 ### `move_file_directory`
@@ -506,7 +508,7 @@
 
 **结果。** `<move kind from_path to_path moved_files moved_folders merged_into created_folders access_gained access_lost>`，含一个 `<files>`（`file:<id> <新路径>` 行的列表，附计数，列表上限 50 行）、`<created_folders>`，以及一个 `<note>`，告诉代理继续使用相同的文件 id。
 
-**错误。** 拒绝在任何数据行改变前就发生，并带有稳定代码：`move_root`、`move_same_path`、`move_into_itself`、`move_onto_ancestor`、`move_destination_is_file`、`move_destination_is_folder`、`move_extension_change`、`move_name_taken`（附被占用的路径）、`move_source_missing`、`move_shared_folder_merge`（合并掉共享文件夹会终止其共享）、`move_too_large`，以及 `move_busy`（摄取任务仍在写入这些路径，或树锁未能及时获取；等文件就绪后再试）。写入时的唯一名称竞态会变成 `move_name_taken`。过期的文件 id 会得到 `file_version_replaced_error`。
+**错误。** 拒绝在任何数据行改变前就发生，并带有稳定代码：`move_root`、`move_same_path`、`move_into_itself`、`move_onto_ancestor`、`move_destination_is_file`、`move_destination_is_folder`、`move_extension_change`、`move_name_taken`（附被占用的路径）、`move_source_missing`、`move_shared_folder_merge`（合并掉共享文件夹会终止其共享）、`move_too_large`，以及 `system_folder_locked`（该项目是系统文件夹）、`move_busy`（摄取任务仍在写入这些路径，或树锁未能及时获取；等文件就绪后再试）。写入时的唯一名称竞态会变成 `move_name_taken`。过期的文件 id 会得到 `file_version_replaced_error`。
 
 **批准。** 会，若开启“移动前询问”。若某次移动的计划会通过文件夹共享给予或取消其他账号的访问权（`access_gained`／`access_lost`，以显示名称列出），则**一律**询问，未经批准时会以 `approval_required` 拒绝。
 
@@ -532,7 +534,7 @@
 
 **结果。** `<trash action="delete" deleted_files deleted_folders>`，含 `<item>` 项目与一条说明；`list` 一次显示一层**原始位置**（`<location path items>`、`<item ...>`、已删除文件夹内容的 `<inside>`）或 `<empty reason="basket_empty|nothing_here">`；`search` 返回 `<item>`、`<file ref=.. inside=..>` 或 `<folder path=.. inside=..>` 命中，或 `<empty reason="no_match">`；`restore` 返回 `<trash action="restore" kind original_path restored_path renamed renamed_files folders_recreated restored_files ref>`。已删除的文件命名为 `ref="file:<id> <path>"`；已删除的文件夹是一个 id 形如 `F7` 的项目。还原的文件夹会合并进该路径上已有的文件夹；只有路径被占用的文件会以 `name (restored).ext` 回到旁边；缺少的文件夹会重建。
 
-**错误。** `trash_path_is_file_error`（路径指向文件；消息给出应使用的 id）、`file_version_replaced_error`（旧版本 id；指出当前的 id）、`trash_entry_not_found_error`、`trash_file_not_found_error`、`trash_entry_busy_error`（有文件仍在建立索引）、`trash_restore_conflict_error`、`trash_changed_error`、`invalid_trash_request_error`。
+**错误。** `system_folder_locked`（该文件夹是系统文件夹）、`trash_path_is_file_error`（路径指向文件；消息给出应使用的 id）、`file_version_replaced_error`（旧版本 id；指出当前的 id）、`trash_entry_not_found_error`、`trash_file_not_found_error`、`trash_entry_busy_error`（有文件仍在建立索引）、`trash_restore_conflict_error`、`trash_changed_error`、`invalid_trash_request_error`。
 
 **批准。** `delete` 与 `restore` 在开启“放入纸篓前询问”时会等待用户。`list` 与 `search` 永不询问。
 

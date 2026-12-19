@@ -11,7 +11,8 @@ import type { DragEvent } from "react";
 
 import type { DirectorySchema, PathFileSchema } from "../../generated-apis-types/schemas";
 import { parentPath } from "../../../lib/format";
-import type { OwnClipboardItem } from "./library-clipboard";
+import { isSystemFolder } from "../../component/system-folder";
+import type { ClipboardItem, OwnClipboardItem } from "./library-clipboard";
 
 export const INTERNAL_DRAG_MIME = "application/x-apsor-archive-items";
 
@@ -33,7 +34,13 @@ export function fileItemRef(file: PathFileSchema): LibraryItemRef {
 
 /** An own folder as a drag/clipboard reference. */
 export function folderItemRef(folder: DirectorySchema): LibraryItemRef {
-  return { source: "own", kind: "folder", name: folder.name, path: folder.path };
+  return {
+    source: "own",
+    kind: "folder",
+    name: folder.name,
+    path: folder.path,
+    ...(isSystemFolder(folder) ? { locked: true } : {}),
+  };
 }
 
 export type DragKind = "items" | "external";
@@ -169,7 +176,13 @@ export function dragItemsFrom(
   selected: readonly LibraryItemRef[],
 ): readonly LibraryItemRef[] {
   const inSelection = selected.some((item) => sameItem(item, origin));
-  return inSelection ? selected : [origin];
+  // System folders never take part in a drag; the rest of a selection still does.
+  return (inSelection ? selected : [origin]).filter((item) => !isLockedItem(item));
+}
+
+/** True for a system folder reference, which cannot be cut, moved, or trashed. */
+export function isLockedItem(item: ClipboardItem): boolean {
+  return item.source === "own" && item.kind === "folder" && item.locked === true;
 }
 
 export function sameItem(left: LibraryItemRef, right: LibraryItemRef): boolean {

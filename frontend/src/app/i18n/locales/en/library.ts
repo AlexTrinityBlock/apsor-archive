@@ -130,16 +130,16 @@ export const library = {
     actions: "Actions",
     folder: "Folder",
   },
+  systemFolder: {
+    chatUpload: "Chat uploads",
+    downloads: "Downloads",
+    lockedHint: "System folder: it can't be renamed, moved, or deleted",
+  },
   selection: {
     aria: "Batch file selection",
     actionsAria: "Selection actions",
-    selected: "{count} selected",
-    breakdown: "({parts})",
-    partSeparator: ", ",
-    filesOne: "{count} file",
-    filesOther: "{count} files",
-    foldersOne: "{count} folder",
-    foldersOther: "{count} folders",
+    selectedOne: "{count} item selected",
+    selectedOther: "{count} items selected",
     visible: "{count} visible in this folder",
     clearSelection: "Clear selection",
     exitSelect: "Done selecting",
@@ -894,6 +894,7 @@ export const library = {
     generic: "The archive could not complete that request.",
     folderCopyTooLarge:
       "This folder is too large to copy in one request. Split it into smaller folders and try again.",
+    systemFolderLocked: "System folders can't be renamed, moved, or deleted.",
     spreadsheetArchiveTooLarge:
       "This workbook expands into too many rows, columns, or cells to index safely. Split it into smaller workbooks or remove repeated rows and columns.",
   },

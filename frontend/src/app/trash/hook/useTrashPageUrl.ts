@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { SetURLSearchParams } from "react-router-dom";
 
 import { TRASH_SEARCH_DEBOUNCE_MS } from "../trash-rules";
 
-const FOCUS_HIGHLIGHT_MS = 2_000;
+const FOCUS_HIGHLIGHT_MS = 3_000;
 
 function withoutParam(current: URLSearchParams, name: string): URLSearchParams {
   const updated = new URLSearchParams(current);
@@ -71,21 +71,28 @@ export function useSearchDraft(
 }
 
 /**
- * `?focus=` scrolls one loaded entry into view; the row stays highlighted
- * while the parameter is present, which is removed again after two seconds.
+ * `?focus=` scrolls one loaded entry into view and hands it to `onFound`
+ * (the page selects and focuses it); the row stays highlighted while the
+ * parameter is present, which is removed again after two seconds.
  */
 export function useFocusEntry(
   focus: number | null,
   loaded: boolean,
   setParams: SetURLSearchParams,
+  onFound: (id: number) => void,
 ): void {
+  const found = useRef(onFound);
+  useEffect(() => {
+    found.current = onFound;
+  }, [onFound]);
   useEffect(() => {
     if (focus === null || !loaded) {
       return;
     }
-    document
-      .getElementById(`trash-entry-${focus}`)
-      ?.scrollIntoView({ block: "center", behavior: "smooth" });
+    const row = document.getElementById(`trash-entry-${focus}`);
+    const reduced = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false;
+    row?.scrollIntoView({ block: "center", behavior: reduced ? "auto" : "smooth" });
+    found.current(focus);
     const handle = window.setTimeout(() => {
       setParams((current) => withoutParam(current, "focus"), { replace: true });
     }, FOCUS_HIGHLIGHT_MS);

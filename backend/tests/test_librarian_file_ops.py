@@ -420,6 +420,66 @@ def test_trash_deletes_one_file_by_id_and_a_folder_by_path(client: TestClient) -
     assert not any(path.startswith("/Desk/") for path in _paths(client))
 
 
+# --- system folders --------------------------------------------------------------------------
+
+
+def _system_folder(client: TestClient) -> int:
+    """The chat-upload system folder, made by a chat upload; returns the file id."""
+    uploaded = client.post(
+        "/api/v1/files/chat-uploads",
+        files={"file": ("pasted.md", b"# Pasted\nFrom the chat.", "text/markdown")},
+    )
+    assert uploaded.status_code == 202, uploaded.text
+    assert uploaded.json()["folder"]["system_role"] == "chat_upload"
+    _drain(client)
+    return int(uploaded.json()["file_id"])
+
+
+def test_the_librarian_can_never_move_or_trash_a_system_folder(client: TestClient) -> None:
+    file_id = _system_folder(client)
+    _text(client, "/Desk/note.md")
+    before = _paths(client)
+    body = _turn(
+        client,
+        [
+            tool_call_result(
+                "move_file_directory",
+                {"from_path": "/Chat uploads", "to_path": "/Desk/Chat uploads"},
+                call_id="c1",
+            ),
+            tool_call_result(
+                "move_file_directory",
+                {"from_path": "/Chat uploads", "to_path": "/Desk"},
+                call_id="c2",
+            ),
+            tool_call_result("trash", {"action": "delete", "path": "/Chat uploads"}, call_id="c3"),
+            text_result("I could not."),
+        ],
+    )
+    refused = [*_results(body, "move_file_directory"), *_results(body, "trash")]
+    assert [item["error_code"] for item in refused] == ["system_folder_locked"] * 3, refused
+    assert all("/Chat uploads" in item["detail"] for item in refused)
+    assert _paths(client) == before
+
+    # What is inside stays manageable, and anything may move into it.
+    moved_in = _move(client, "/Desk/note.md", "/Chat uploads/note.md")
+    assert moved_in["status"] == "ok", moved_in
+    merged = _move(client, "/Desk", "/Chat uploads")
+    assert merged["status"] == "ok" and merged["merge_into"] == "/Chat uploads", merged
+    moved_out = _move(client, "/Chat uploads/pasted.md", "/Desk/pasted.md")
+    assert moved_out["status"] == "ok", moved_out
+    body = _turn(
+        client,
+        [
+            tool_call_result("trash", {"action": "delete", "file_id": file_id}, call_id="c4"),
+            text_result("Set aside."),
+        ],
+    )
+    [trashed] = _results(body, "trash")
+    assert trashed["status"] == "ok", trashed
+    assert "/Chat uploads" in _paths(client)
+
+
 # --- Librarian access settings ----------------------------------------------------------------
 
 

@@ -5635,3 +5635,34 @@ a.chat-file:hover {
     );
   }
 }
+
+/* Download, Understand content, and Index stacked in the same meter language. */
+.url-download__stages {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.url-download__stage-row.is-stage-done .url-download__fill {
+  background: var(--accent-moss);
+}
+
+.url-download__stage-row.is-stage-done .url-download__stage {
+  color: var(--accent-moss);
+}
+
+.url-download__stage-row.is-stage-idle .url-download__stage,
+.url-download__stage-row.is-stage-idle .url-download__percent {
+  color: var(--mono-l3);
+}
+
+.url-download__meter-group {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 6px;
+}

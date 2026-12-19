@@ -20,6 +20,7 @@ const frame = {
   mime_type: null,
   file_id: null,
   ingest_job_id: null,
+  ingest: null,
   error_code: null,
   error_detail: null,
   cancel_requested: false,
@@ -64,5 +65,19 @@ describe("readUrlDownloadRow", () => {
     expect(row?.bytes_total).toBeNull();
     expect(row?.created_at).toBe("2026-12-19T10:00:00Z");
     expect(row?.cancel_requested).toBe(false);
+  });
+
+  test("reads the ingest progress and drops a malformed one", () => {
+    const ingest = {
+      stage: "contextualizing",
+      chunks_total: 549,
+      contextualized: 312,
+      embedded: null,
+      context_skipped: false,
+    };
+    expect(readUrlDownloadRow({ ...frame, ingest })?.ingest).toEqual(ingest);
+    expect(readUrlDownloadRow({ ...frame, ingest: { ...ingest, stage: "lost" } })?.ingest).toBeNull();
+    expect(readUrlDownloadRow({ ...frame, ingest: "x" })?.ingest).toBeNull();
+    expect(readUrlDownloadRow({ ...frame, ingest: undefined })?.ingest).toBeNull();
   });
 });

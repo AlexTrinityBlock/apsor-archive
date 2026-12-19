@@ -2,6 +2,7 @@ import { useState, type DragEvent } from "react";
 
 import { pathSegments } from "../../../lib/format";
 import { Icon } from "../../component/Icon";
+import { systemRootLabel } from "../../component/system-folder";
 import { useI18n } from "../../i18n";
 import {
   canDropAny,
@@ -103,6 +104,7 @@ export function LibraryBreadcrumbs({ path, onNavigate, onDropItems }: LibraryBre
         {segments.map((segment, index) => {
           const target = `/${segments.slice(0, index + 1).join("/")}`;
           const isCurrent = index === segments.length - 1;
+          const label = systemRootLabel(target, t) ?? segment;
           return (
             <li key={target}>
               <span className="library-crumbs__sep" aria-hidden="true">
@@ -110,7 +112,7 @@ export function LibraryBreadcrumbs({ path, onNavigate, onDropItems }: LibraryBre
               </span>
               {isCurrent ? (
                 <span className="library-crumb is-current" aria-current="page">
-                  {segment}
+                  {label}
                 </span>
               ) : (
                 <button
@@ -119,7 +121,7 @@ export function LibraryBreadcrumbs({ path, onNavigate, onDropItems }: LibraryBre
                   onClick={() => onNavigate(target)}
                   {...dropProps(target)}
                 >
-                  {segment}
+                  {label}
                 </button>
               )}
             </li>

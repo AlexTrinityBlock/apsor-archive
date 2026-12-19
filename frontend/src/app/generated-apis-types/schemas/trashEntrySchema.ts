@@ -22,7 +22,10 @@ export interface TrashEntrySchema {
   folder_count: number;
   id: number;
   kind: TrashEntrySchemaKind;
+  /** File entries only. */
   mime_type?: string | null;
+  /** Date modified as the File Library showed it before the deletion; for a folder, the newest of its files. Entries deleted before this was recorded carry an approximation (the deleted version's creation time). */
+  modified_at: string;
   name: string;
   original_parent: string;
   original_path: string;

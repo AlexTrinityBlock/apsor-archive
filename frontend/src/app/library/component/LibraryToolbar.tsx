@@ -2,6 +2,7 @@ import { useId, type FormEvent, type ReactNode } from "react";
 
 import { Button } from "../../component/Button";
 import { Icon } from "../../component/Icon";
+import { isSystemRootPath } from "../../component/system-folder";
 import { useI18n, type TranslationKey } from "../../i18n";
 import { LibraryBreadcrumbs } from "./LibraryBreadcrumbs";
 import { LibraryTabStrip, type LibraryCollection } from "./LibraryTabStrip";
@@ -36,6 +37,8 @@ interface LibraryToolbarProps {
   readonly onNewFolder: () => void;
   readonly onDeleteFolder: () => void;
   readonly onNewMarkdown: () => void;
+  /** The selection bar; while present it replaces the lead and tools row. */
+  readonly selectionBar?: ReactNode;
   /** Accept dragged Library items on the ancestor breadcrumbs. */
   readonly onDropItems?: (
     items: readonly LibraryItemRef[],
@@ -274,6 +277,8 @@ interface LibraryHeaderProps {
   readonly tools: ReactNode;
   readonly status: ReactNode;
   readonly controls: ReactNode;
+  /** Replaces the lead and tools row at the same position while present. */
+  readonly selectionBar?: ReactNode;
   readonly onSelectTab: (collection: LibraryCollection) => void;
 }
 
@@ -288,14 +293,19 @@ function LibraryHeader({
   tools,
   status,
   controls,
+  selectionBar = null,
   onSelectTab,
 }: LibraryHeaderProps) {
   return (
     <header className="library-topbar" data-library-tab={active}>
-      <div className="library-topbar__row">
-        <div className="library-topbar__lead">{lead}</div>
-        {tools}
-      </div>
+      {selectionBar ? (
+        <div className="library-topbar__row library-topbar__row--selection">{selectionBar}</div>
+      ) : (
+        <div className="library-topbar__row">
+          <div className="library-topbar__lead">{lead}</div>
+          {tools}
+        </div>
+      )}
 
       <div className="library-viewstrip">
         <LibraryTabStrip active={active} onSelect={onSelectTab} />
@@ -336,11 +346,13 @@ export function LibraryToolbar({
   onNewFolder,
   onDeleteFolder,
   onNewMarkdown,
+  selectionBar,
   onDropItems,
 }: LibraryToolbarProps) {
   return (
     <LibraryHeader
       active="files"
+      selectionBar={selectionBar}
       onSelectTab={(collection) => {
         if (collection === "shared") {
           onOpenShared();
@@ -354,7 +366,7 @@ export function LibraryToolbar({
           readOnly={false}
           rawQuery={rawQuery}
           sort={sort}
-          showDeleteFolder={path !== "/"}
+          showDeleteFolder={path !== "/" && !isSystemRootPath(path)}
           onQueryChange={onQueryChange}
           onQuerySubmit={onQuerySubmit}
           onClearQuery={onClearQuery}

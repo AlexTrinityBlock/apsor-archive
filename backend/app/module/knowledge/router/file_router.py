@@ -268,7 +268,6 @@ async def create_text_file_async(
 )
 async def upload_chat_file(
     file: Annotated[UploadFile, File()],
-    folder_name: Annotated[str | None, Form(max_length=200)] = None,
     service: ChatUploadService = Depends(get_chat_upload_service),
     settings: Settings = Depends(get_app_settings),
 ) -> ChatUploadSchema:
@@ -276,14 +275,13 @@ async def upload_chat_file(
 
     The same types and size limit as a Library upload apply. The returned
     ``file_id`` is reserved at once, so a message can name the file before the
-    worker has indexed it. ``folder_name`` (the composer's localized name) is
-    used only when the folder does not exist yet.
+    worker has indexed it. The folder is the ``chat_upload`` system folder
+    (``/Chat uploads``), created on the first upload.
     """
     return await service.upload(
         file_name=file.filename,
         chunks=upload_chunks(file, settings.max_upload_bytes),
         content_type=file.content_type,
-        folder_name=folder_name,
     )
 
 

@@ -205,6 +205,10 @@ class FileIngestJobModel(Base):
             "chunks_embedded IS NULL OR chunks_embedded >= 0",
             name="chunks_embedded_non_negative",
         ),
+        CheckConstraint(
+            "chunks_contextualized IS NULL OR chunks_contextualized >= 0",
+            name="chunks_contextualized_non_negative",
+        ),
         CheckConstraint("attempts >= 0", name="attempts_non_negative"),
         CheckConstraint("size_bytes >= 0", name="size_non_negative"),
     )
@@ -276,6 +280,8 @@ class FileIngestJobModel(Base):
     stage_unit: Mapped[str | None] = mapped_column(String(16), nullable=True)
     chunks_total: Mapped[int | None] = mapped_column(Integer, nullable=True)
     chunks_embedded: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # Contextual-retrieval progress; stays NULL when that step never runs.
+    chunks_contextualized: Mapped[int | None] = mapped_column(Integer, nullable=True)
     error_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
     error_detail: Mapped[str | None] = mapped_column(Text, nullable=True)
     attempts: Mapped[int] = mapped_column(

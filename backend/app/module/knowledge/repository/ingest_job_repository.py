@@ -412,6 +412,7 @@ class IngestJobRepository:
         job.stage_unit = None
         job.chunks_total = None
         job.chunks_embedded = None
+        job.chunks_contextualized = None
         job.started_at = None
         job.updated_at = utcnow()
         await self.session.flush()
@@ -480,6 +481,7 @@ class IngestJobRepository:
                 job.stage_unit = None
                 job.chunks_total = None
                 job.chunks_embedded = None
+                job.chunks_contextualized = None
                 job.started_at = None
         await self.session.flush()
         return len(jobs), terminal_payloads
