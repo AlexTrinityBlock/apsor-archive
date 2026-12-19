@@ -1,84 +1,69 @@
-import type { ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import { TreeMark } from "../../component/TreeMark";
-import { TreeRings } from "../../component/TreeRings";
 import { useI18n } from "../../i18n";
 import "../auth.css";
 
 interface AuthFrameProps {
-  readonly eyebrow: string;
   readonly title: string;
-  readonly description: string;
+  readonly description?: string;
   readonly children: ReactNode;
   readonly footer?: ReactNode;
 }
 
 /**
- * The public threshold of the archive: a paper field, an ink masthead, and one
- * quiet form. It deliberately sits outside AppShell so no navigation leaks
- * before sign-in.
+ * The public threshold of the archive: a full-bleed library cover and one
+ * parchment card holding the wordmark and form. It deliberately sits outside
+ * AppShell so no navigation leaks before sign-in.
  */
-export function AuthFrame({
-  eyebrow,
-  title,
-  description,
-  children,
-  footer,
-}: AuthFrameProps) {
+export function AuthFrame({ title, description, children, footer }: AuthFrameProps) {
   const { t } = useI18n();
+  const coverRef = useRef<HTMLImageElement>(null);
+  const [loaded, setLoaded] = useState(false);
+
+  // A cached image can finish before React attaches onLoad.
+  useEffect(() => {
+    if (coverRef.current?.complete) setLoaded(true);
+  }, []);
 
   return (
     <main className="auth-screen">
-      <div className="auth-screen__rings" aria-hidden="true">
-        <TreeRings variant="quiet" />
+      <div className="auth-cover" aria-hidden="true">
+        <img
+          className="auth-cover__placeholder"
+          src="/auth/library-cover-placeholder.avif"
+          alt=""
+          width={48}
+          height={32}
+        />
+        <img
+          ref={coverRef}
+          className="auth-cover__image"
+          data-loaded={loaded}
+          src="/auth/library-cover.avif"
+          srcSet="/auth/library-cover-768.avif 768w, /auth/library-cover.avif 1536w"
+          sizes="100vw"
+          alt=""
+          width={1536}
+          height={1024}
+          decoding="async"
+          fetchPriority="high"
+          onLoad={() => setLoaded(true)}
+        />
       </div>
 
-      <div className="auth-shell">
-        <section className="auth-aside" aria-label={t("core.auth.frame.asideAria")}>
-          <div className="auth-aside__rings" aria-hidden="true">
-            <TreeRings variant="quiet" />
-          </div>
-
-          <header className="auth-brand">
-            <span className="auth-brand__seal">
-              <TreeMark size={28} />
-            </span>
-            <span className="auth-brand__meta">
-              <span className="auth-brand__name">{t("core.app.name")}</span>
-              <span className="auth-brand__sub">{t("core.app.studio")}</span>
-            </span>
-          </header>
-
-          <div className="auth-aside__copy">
-            <p className="eyebrow">{t("core.auth.frame.asideEyebrow")}</p>
-            <p className="auth-aside__headline">
-              {t("core.auth.frame.asideHeadline")}
-              <span>{t("core.auth.frame.asideHeadlineAccent")}</span>
-            </p>
-            <p>{t("core.auth.frame.asideDescription")}</p>
-            <ul className="auth-aside__facts">
-              <li>{t("core.auth.frame.localFirst")}</li>
-              <li>{t("core.auth.frame.privateAccounts")}</li>
-              <li>{t("core.auth.frame.noTelemetry")}</li>
-            </ul>
-          </div>
-
-          <footer className="auth-aside__foot">
-            <span>{t("core.auth.frame.footerProtocol")}</span>
-            <span>{t("core.auth.frame.footerYear")}</span>
-          </footer>
-        </section>
-
-        <section className="auth-form-panel">
-          <div className="auth-form-panel__inner">
-            <p className="eyebrow">{eyebrow}</p>
-            <h1>{title}</h1>
-            <p className="auth-form-panel__description">{description}</p>
-            {children}
-            {footer ? <div className="auth-form-panel__footer">{footer}</div> : null}
-          </div>
-        </section>
-      </div>
+      <section className="auth-card">
+        <header className="auth-card__brand">
+          <span className="auth-card__seal">
+            <TreeMark size={26} />
+          </span>
+          <h1>{t("core.app.name")}</h1>
+        </header>
+        <p className="auth-card__title">{title}</p>
+        {description ? <p className="auth-card__description">{description}</p> : null}
+        {children}
+        {footer ? <div className="auth-card__footer">{footer}</div> : null}
+      </section>
     </main>
   );
 }

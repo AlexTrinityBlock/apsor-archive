@@ -101,24 +101,8 @@ export const core = {
     loadErrorEyebrow: "The archive did not answer",
     loadErrorTitle: "We could not check the session.",
     tryAgain: "Try again",
-    frame: {
-      asideAria: "Apsor Archive",
-      asideEyebrow: "Private field station · Vol. 01",
-      asideHeadline: "Memory is not data.",
-      asideHeadlineAccent: "It is growth.",
-      asideDescription:
-        "A local-first archive of files, memories, and the passages between them. Private accounts; no cloud workspace; the rings stay on this machine.",
-      localFirst: "Local-first",
-      privateAccounts: "Private accounts",
-      noTelemetry: "No telemetry",
-      footerProtocol: "0.7px hairline protocol",
-      footerYear: "MMXXVI",
-    },
     login: {
-      eyebrow: "Account sign-in",
       title: "Return to the archive.",
-      description:
-        "The archive is private. Sign in with your own account to read your files and memories; every account keeps its own archive.",
       footer:
         "There is no cloud recovery or self-service registration. The root account manages accounts on this machine.",
       username: "Username",
@@ -131,7 +115,6 @@ export const core = {
       submitting: "Opening the archive…",
     },
     setup: {
-      eyebrow: "First run · create root",
       title: "Press the first ring.",
       description:
         "This archive has no accounts yet. Create the root account; it manages accounts and global settings, and keeps its own private archive.",
