@@ -204,6 +204,7 @@ docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
 | [代理工具](docs/zh-TW/agent-tools.md) | 每個代理工具的參數、結果與錯誤 |
 | [背景工作](docs/zh-TW/background-work.md) | 匯入工作、worker 與每個背景迴圈 |
 | [安全性與隱私](docs/zh-TW/security.md) | 帳號隔離、金鑰、夥伴故事的例外 |
+| [美術風格](docs/zh-TW/art-direction.md) | 圖書館員的視覺語言、每件美術的位置，以及所有影像提示詞 |
 | [開發](docs/zh-TW/development.md) | 本機環境、檢查、專案結構 |
 | [圖書館員的世界](backend/app/module/companion/lore/zh-TW/world.md) | 夥伴背後的世界觀 |
 

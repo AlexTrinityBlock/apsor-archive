@@ -204,6 +204,7 @@ docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
 | [代理工具](docs/zh-CN/agent-tools.md) | 每个代理工具的参数、结果与错误 |
 | [后台工作](docs/zh-CN/background-work.md) | 摄取任务、worker 与每个后台循环 |
 | [安全与隐私](docs/zh-CN/security.md) | 账号隔离、密钥、伙伴故事的例外 |
+| [美术风格](docs/zh-CN/art-direction.md) | 图书馆员的视觉语言、每件美术的位置，以及所有图像提示词 |
 | [开发](docs/zh-CN/development.md) | 本地环境、检查、项目结构 |
 | [图书馆员的世界](backend/app/module/companion/lore/zh-CN/world.md) | 伙伴背后的世界观 |
 

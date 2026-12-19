@@ -55,6 +55,9 @@ whole figure even under a mask, so its frames do not register. Instead,
 (head tilt around the neck, chest rise, detached props floating), so every
 unchanged pixel stays identical and the loop is seamless.
 
+For the visual language, every prompt, and the regeneration rules see
+[docs/art-direction.md](../../../docs/art-direction.md).
+
 The librarians stand free. An earlier version drew a brass ring on top of each
 head and on each shoulder (marionette attachment points) and a thread tangle in
 the `confused` pose. Those were removed from every raw pose with masked edits:
@@ -78,7 +81,9 @@ world/<name>-placeholder.avif  32 px wide blur-up placeholder for the same image
 ```
 
 Each is a paper-toned opaque AVIF, at most 1280 px wide and 60 KB, with no text
-and no drawn faces.
+and no drawn faces. Their original prompts were not kept: `characters.json`
+holds reconstructed ones (`"reconstructed": true`), so `generate.py world`
+produces similar scenes, not the committed art.
 
 ## App icon and GitHub artwork
 
@@ -111,6 +116,15 @@ $post --work "$COMPANION_WORK_DIR" --only atlas                     # export AVI
 $gen icon --reference reference.png --n 4                 # pick one → icon/bust.png
 uv run --no-project --with pillow --with numpy python frontend/scripts/companion/icons.py --work "$COMPANION_WORK_DIR"
 ```
+
+```bash
+$gen world --n 2 [--only first-door]   # → $COMPANION_WORK_DIR/world/<name>-<k>.png
+$gen cover --n 3                       # → $COMPANION_WORK_DIR/cover/cover-<k>.png
+```
+
+`world` and `cover` take their references from `characters.json` (committed
+AVIFs, converted to PNG under `$COMPANION_WORK_DIR/refs`) and need no
+`--reference`. See [docs/art-direction.md](../../../docs/art-direction.md).
 
 `generate.py fix --image … --mask … --prompt …` repairs one region of a frame
 through the edit endpoint's mask.
