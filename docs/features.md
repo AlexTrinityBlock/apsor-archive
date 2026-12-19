@@ -1320,9 +1320,10 @@ and WebSocket servers.
   (on by default) forces Ask on every other tool; turn it off to allow them as
   well. Read-only, changes-things, and destructive badges are what the server
   claims, not guarantees.
-- **The agent's tool.** The agent finds each usable MCP tool with tool search
-  (`search_tools`, id `mcp.<server>.<tool>`), reads it with `get_tools`, and
-  runs it with `call_tool`, which becomes a call of the one fixed tool `mcp`.
+- **The agent's tool.** Inside a `run_code` program the agent finds each
+  usable MCP tool with `search_tools` (id `mcp.<server>.<tool>`), reads it
+  with `get_tools`, and runs it with `call_tool`, which becomes a call of the
+  one fixed tool `mcp`.
   `mcp(list_tools=true)` lists your enabled servers by a short id with each
   usable tool's name and a one-line description; adding `server` lists only
   that server, and adding `tool` as well returns that one tool's full

@@ -424,7 +424,7 @@ agent_conversation 1 --- * agent_entry（不可变日志）
 - **用途：** 一条不可变的逐字记录事件。
 - **访问：** 仅所有者。
 - **列：** `conversation_id`、`kind`（`pi.user`、`pi.assistant`、`pi.tool-result`、`pi.page-context`、`pi.system`、`pi.reset`、`pi.compaction`、`pi.full-summary`、`pi.compaction-request`、`ui.notice` 之一）、`model`（JSON：供应商所见的原样内容；消息类型必填）、`data`（给界面与诊断用的 JSON，绝不发给供应商）、`head_entry_id` 与 `edits`（更正如何指向被更正之处）、`by_run_id`，以及 `commit_seq`（来自 `agent_commit_seq` 序列；同一事务写入的条目共用一个值）。页面快照是同一份日志中的 `pi.page-context` 条目，不是独立数据表。
-- **不变式：** `pi.tool-result` 必须带有 `tool_call_id`。
+- **不变式：** `pi.tool-result` 必须带有 `tool_call_id`，但 `run_code` 程序的步骤例外：它的 `model` 是空的（提供者永远不会收到它），而它的 `data` 指出所属的 `run_code` 调用（`parent_call_id`）与它自己的 id（`call_id`，`<parent>#<n>`）。
 - **关联：** 复合 `(conversation_id, user_id)` 指向 `agent_conversation`（`CASCADE`）；`by_run_id` 指向 `agent_run`（`SET NULL`）。`source_kind = 'history'` 的 `chunk` 数据行为其文本建立索引。
 
 ### `agent_run`
@@ -439,8 +439,8 @@ agent_conversation 1 --- * agent_entry（不可变日志）
 
 - **用途：** 需要确认的工具调用所对应的持久人工决定（例如账号要求“先问我”时的写入）。运行会等待；批准或拒绝后才继续。
 - **访问：** 仅所有者。
-- **列：** `conversation_id`、`run_id`、`tool_call_id`、`tool_name`、`status`（`pending`、`approved`、`rejected` 或 `expired`）、`arguments`（已验证的 JSON）、`preview`（可安全显示）、`resume_state`（继续同一个运行所需的循环快照）、`resolved_by_entry_id`、`requested_at`、`resolved_at`。
-- **不变式：** 每个 `(run_id, tool_call_id)` 至多一条待决批准。逐字记录保持仅追加：助手的工具调用已存储，真正的工具结果只在批准被处理时才追加。
+- **列：** `conversation_id`、`run_id`、`tool_call_id`、`tool_name`、`status`（`pending`、`approved`、`rejected` 或 `expired`）、`arguments`（已验证的 JSON）、`preview`（可安全显示）、`resume_state`（继续同一个运行所需的循环快照）、`resolved_by_entry_id`、`requested_at`、`resolved_at`，以及 `sandbox_snapshot`（bytea，可为空）。当调用在 `run_code` 程序内等待时，`tool_call_id` 是 `run_code` 调用，`tool_name`、`arguments` 与 `preview` 描述嵌套调用，`resume_state.run_code` 保存程序的状态（代码、目前为止的输出、等待中的调用、尚待询问的调用），`sandbox_snapshot` 则是 Monty 解释器转储（最多 16 MiB）。转储会在批准被处理或过期时清除（迁移 `d4b8e1f6a2c3`）。
+- **不变式：** 每个 `(run_id, tool_call_id)` 至多一条待决批准。逐字记录保持仅追加：助手的工具调用已存储，真正的工具结果只在批准被处理时才追加。暂停中程序的批准按其在步骤中的位置排序（`resume_state.parallel_index`），因此再次暂停的程序会保有它的顺位。转储未经认证，因此只存在于这个仅所有者的行中，且只加载到新的沙箱；该沙箱除了三个宿主函数之外，没有任何宿主访问。
 
 ### `chat_upload_backfill`
 

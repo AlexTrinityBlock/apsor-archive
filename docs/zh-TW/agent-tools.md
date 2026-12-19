@@ -30,11 +30,11 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 
 ### 工具說明寫什麼，結果寫什麼
 
-模型透過 `get_tools` 讀取這些定義（見下方〈工具搜尋〉），所以它們保持精簡（全部約 25,000 個 JSON 字元，並有測試讓它們維持在 30,000 以下）。工具的說明只寫何時使用與主要行為；每個參數自己的說明寫它的意義、有效範圍，以及不能與哪些參數併用。多個工具共用的規則只寫一次：引用標籤寫在 `search_knowledge`，grep 的詞語規則寫在 `read_file` 的 `grep`，`scope: "self"` 的記憶池寫在 `search_knowledge`。說明從不列出錯誤代碼、修正提示，或結果回傳的欄位：這些在發生時由結果本身帶回。每個錯誤都附有不言自明的說明，需要解釋的結果則附有簡短註記（`<read_note>`、`<version_note>`、`<grep_note>`、`<search_note>`、`<timeline_note>`、`<self_scope_note>`、`<shared_note>`、`<fetch_hint>`、`<search_hint>` 等）。本參考文件為你記錄這些代碼與欄位；模型則從結果中得知它們。
+程式透過 `get_tools` 讀取這些定義（見下方〈`run_code` 與工具搜尋〉），所以它們保持精簡（全部約 25,000 個 JSON 字元，並有測試讓它們維持在 30,000 以下）。工具的說明只寫何時使用與主要行為；每個參數自己的說明寫它的意義、有效範圍，以及不能與哪些參數併用。多個工具共用的規則只寫一次：引用標籤寫在 `search_knowledge`，grep 的詞語規則寫在 `read_file` 的 `grep`，`scope: "self"` 的記憶池寫在 `search_knowledge`。說明從不列出錯誤代碼、修正提示，或結果回傳的欄位：這些在發生時由結果本身帶回。每個錯誤都附有不言自明的說明，需要解釋的結果則附有簡短註記（`<read_note>`、`<version_note>`、`<grep_note>`、`<search_note>`、`<timeline_note>`、`<self_scope_note>`、`<shared_note>`、`<fetch_hint>`、`<search_hint>` 等）。本參考文件為你記錄這些代碼與欄位；模型則從結果中得知它們。
 
 ## 總覽
 
-模型拿到三個工具：`search_tools`、`get_tools` 與 `call_tool`，並透過它們取得下列每個工具（見下方〈工具搜尋〉）。可搜尋的工具共有二十八個。
+模型拿到一個工具 `run_code`，其 Python 程式透過 `search_tools`、`get_tools` 與 `call_tool` 取得下列每個工具（見下方〈`run_code` 與工具搜尋〉）。可搜尋的工具共有二十八個。
 
 | 工具 | 分組 | 更動檔案庫？ | 可能詢問使用者？ |
 |---|---|---|---|
@@ -690,7 +690,7 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 
 **用途。** 使用你在 **MCP Library** 中連接的遠端工具（你自己選擇、透過 Streamable HTTP 連線的 Model Context Protocol 伺服器；絕不會執行本機指令或套件）。一個工具就能列出並執行它們全部，因此連接或移除伺服器從不會改變工具目錄。
 
-**模型如何使用它。** `mcp` 本身無法被搜尋到。每個可用的 MCP 工具各自以 `mcp.<server>.<tool>` 的 id 被搜尋（見下方〈工具搜尋〉），以該 id 呼叫 `call_tool` 會以 `mcp(server, tool, arguments)` 執行，因此下列的核准、權限與結果都不變。列出（`list_tools`）仍可為曾呼叫它的舊對話執行。
+**模型如何使用它。** `mcp` 本身無法被搜尋到。每個可用的 MCP 工具各自以 `mcp.<server>.<tool>` 的 id 被搜尋（見下方〈`run_code` 與工具搜尋〉），程式以該 id 呼叫 `call_tool` 會以 `mcp(server, tool, arguments)` 執行，因此下列的核准、權限與結果都不變。列出（`list_tools`）仍可為曾呼叫它的舊對話執行。
 
 | 參數 | 型別 | 必填 | 預設／範圍 |
 |---|---|---|---|
@@ -749,27 +749,48 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 
 ---
 
-## 工具搜尋
+## `run_code` 與工具搜尋
 
-**用途。** 過長的工具清單每一輪都會占用上下文。模型一律只拿到三個工具，其他每個工具（內建或 MCP）都靠搜尋找到。歷史中直接呼叫工具的舊對話會依儲存的原樣重播。
+**用途。** 過長的工具清單每一輪都會占用上下文，而需要多個工具的任務，每次呼叫都要讓模型來回一趟。模型一律只拿到一個工具 `run_code`，並撰寫一段簡短的 Python 程式，透過三個非同步函式取得其他每個工具（內建或 MCP）。彼此獨立的呼叫以 `asyncio.gather` 一起執行，對結果的迴圈、篩選與計算都在程式內進行，而不是在上下文中。歷史中直接呼叫工具，或呼叫已退役的提供者工具 `search_tools`、`get_tools` 與 `call_tool` 的舊對話，會依儲存的原樣重播。
 
-**工具 id。** 內建工具的 id 就是其名稱，例如 `read_file`。MCP 工具的 id 是 `mcp.<server>.<tool>`。`mcp` 工具與下列三個元工具本身絕不會成為 id。該次執行中被隱藏的工具（例如沒有提供者時的網路工具，或處於待核准、Off，或所屬伺服器已停用的 MCP 工具）絕不會被搜尋到。
+| 參數 | 型別 | 必填 | 預設／範圍 |
+|---|---|---|---|
+| `code` | string | 是 | Python 原始碼，1–20,000 個字元；`await` 可在最上層使用 |
 
-| 工具 | 參數 | 結果 |
+**沙箱。** 程式在 [Monty](https://github.com/pydantic/monty) 中執行；Monty 是 Pydantic 以 Rust 撰寫的 Python 直譯器（`pydantic-monty`，在 `backend/uv.lock` 中固定版本並鎖定雜湊），並在 worker 子行程中執行。每次執行都使用全新的 worker，並從零開始：變數不會延續到下一次 `run_code`。沒有檔案系統、網路、環境或子行程的存取；嘗試存取會在程式內引發錯誤。可使用 `json`、`re`、`math`、`datetime`、`collections` 與 `asyncio`。`asyncio.sleep` 會立即返回。
+
+**主機函式。** 工具說明以 Python stub 的形式列出它們：
+
+| 函式 | 回傳 | 說明 |
 |---|---|---|
-| `search_tools` | `query`（1–500 個字元）；選填 `limit`（1–30，預設為 `APSOR_AGENT_TOOL_SEARCH_MAX_RESULTS`，即 10）與 `offset`（0 以上） | 一頁結果，最佳者在前：跳過 `offset` 筆後取 `limit` 筆，讓模型擴大召回或翻到下一頁；`more="true"` 表示後面還有排序好的工具。每筆是一個工具 id 加上幾個字的用途；MCP 結果還會帶 `source="mcp"` 與 `runs`。上限 30 只限制單次結果的長度，不影響哪些工具參與排序。 |
-| `get_tools` | `ids`（1–5 個工具 id） | 每個工具的完整描述與參數 schema。未知的 id 會就地以 `error="unknown_tool"` 回應。 |
-| `call_tool` | `id`、`arguments`（物件） | 依 id 執行一個工具。 |
+| `search_tools(query, limit=10)` | 由 `{"id", "purpose"}` 組成的 `list[dict]`，最佳者在前（MCP 結果還帶有 `source`、`runs`） | `limit` 為 1–30；預設為 `APSOR_AGENT_TOOL_SEARCH_MAX_RESULTS`。 |
+| `get_tools(ids)` | `list[dict]`，每個 id 一筆：`id`、`description`、`parameters`（JSON schema） | 最多 20 個 id。MCP 工具保留 `mcp` 的不受信任標示與 `runs` 提示；未知的 id 會就地以 `error` 回應。 |
+| `call_tool(id, arguments)` | `str`，工具的結果文字 | 依 id 執行一個工具。 |
 
-**排序。** 查詢與每個工具（id、用途、描述，以及參數名稱與描述）都會被嵌入；向量排序會與同一批文字上的 BM25 排序以倒數排名融合（RRF）合併，回傳前 N 筆。沒有分數門檻。未設定嵌入模型或嵌入失敗時，只用 BM25 排序，結果會標示 `ranking="lexical"`。
+**工具 id。** 內建工具的 id 就是其名稱，例如 `read_file`。MCP 工具的 id 是 `mcp.<server>.<tool>`。`mcp` 工具與這三個主機函式本身絕不會成為 id。該次執行中被隱藏的工具（例如沒有提供者時的網路工具，或處於待核准、Off，或所屬伺服器已停用的 MCP 工具）絕不會被搜尋到，也無法被呼叫。
 
-**先讀再呼叫。** 搜尋結果只顯示用途。模型在首次呼叫前會先用 `get_tools` 讀取該工具。對 MCP 工具，結果保留與 `mcp` 相同的不受信任標示與 `runs` 提示（見下文），所以需要核准的工具在呼叫前就會被告知。
+**排序。** 查詢與每個工具（id、用途、描述，以及參數名稱與描述）都會被嵌入；向量排序會與同一批文字上的 BM25 排序以倒數排名融合（RRF）合併，回傳前 N 筆。沒有分數門檻。未設定嵌入模型或嵌入失敗時，只用 BM25 排序。
 
-**呼叫如何執行。** `call_tool` 在助理條目儲存之前就被改寫成真正的呼叫：`call_tool(id="read_file", arguments=A)` 變成 `read_file(A)`，`call_tool(id="mcp.weather.forecast", arguments=A)` 變成 `mcp(server="weather", tool="forecast", arguments=A)`。因此核准、MCP 權限、速率限制、工具卡片與歷史紀錄的行為都與直接呼叫完全一致。無效的 id、不在該次執行可搜尋範圍內的 id，或格式錯誤的引數，會讓呼叫維持為 `call_tool` 並回傳錯誤，指示改用 `search_tools` 或 `get_tools`；內建工具驗證失敗時會附上其參數 schema。直接以名稱呼叫可搜尋的內建工具仍會被接受。
+**呼叫如何執行。** `call_tool(id, arguments)` 走的路徑與直接呼叫完全相同：`call_tool("read_file", A)` 執行 `read_file(A)`，`call_tool("mcp.weather.forecast", A)` 執行 `mcp(server="weather", tool="forecast", arguments=A)`。引數驗證、帳號開關、MCP 權限、配額、速率限制，以及擁有者的 RLS 工作階段都不變，MCP 結果在回傳的文字中也保留其不受信任標示。失敗的呼叫會在程式內引發例外，程式可以捕捉它：引數無效為 `ValueError`，未知的 id 為 `LookupError`，核准被拒絕為 `PermissionError`，其他情況為 `RuntimeError`；訊息就是工具的錯誤說明。未被捕捉的例外會結束程式，並在其結果中回報。
+
+**上限。** 每次執行：30 秒的執行時間（等待工具的時間不計入）、256 MiB 的 heap、遞迴深度 200、100 次主機函式呼叫，以及 64,000 個字元的列印輸出（其餘部分會被捨棄並附上註記）。相關設定見 `configuration.md`。達到時間或記憶體上限，或其 worker 當機的執行會被停止，其 worker 會被丟棄，結果為錯誤；每個程序同時最多執行 `APSOR_AGENT_CODE_WORKERS` 個程式，等待空閒 worker 達 30 秒的執行會以忙碌失敗。
+
+**結果。** `<tool_result>` 包著一個 JSON 物件：`output`（程式列印的內容）、`result`（最後一個運算式的值，不為 `None` 時）、`error`（未捕捉的例外或達到的上限，附上診斷資訊）與 `notes`；什麼都沒有時為 `{}`。JSON 會被截斷至工具結果的額度。巢狀呼叫回傳的第一張圖片（例如帶 `read_image` 的 `read_file`）會附加到 `run_code` 的結果；之後的圖片會被略去並附上註記。
+
+**錯誤。** `invalid_tool_arguments`（沒有 `code` 字串）、`code_syntax_error`、`code_runtime_error`（未捕捉的例外）、`code_timeout`、`code_memory_limit`、`code_crashed`、`code_busy` 與 `code_limit`（其他沙箱上限）。
+
+**你會看到什麼。** `run_code` 卡片顯示程式（收合、等寬字型）、其輸出，以及最後的值或錯誤，它所做的每個工具呼叫都以該工具平常的卡片巢狀顯示在下方。這些巢狀步驟會儲存為模型永遠不會收到的工具結果：模型只看到自己的 `run_code` 呼叫與那一個結果，因此上下文維持只增不改。
+
+**核准。** `run_code` 本身從不詢問。需要核准的巢狀呼叫會暫停程式：直譯器會被傾印並儲存在待決核准上（`agent_approval.sandbox_snapshot`，僅擁有者；見 `data-model.md`），你會看到該巢狀呼叫平常的核准卡片與相同的預覽。核准時，呼叫會在新的工作階段中執行，程式則帶著呼叫結果在新的沙箱中還原；拒絕時，會在程式內以平常的拒絕文字引發 `PermissionError`。程式一起啟動的呼叫會先完成；一次只詢問一個暫停的呼叫，之後的呼叫會成為下一個核准。暫停和每個核准一樣能撐過重新啟動。在 agent 自己的壓縮回合中沒有任何東西能詢問，因此這樣的呼叫會改為引發 `PermissionError`。
+
+```json
+{ "code": "hits = await search_tools(\"weather forecast\")\nprint(hits)" }
+```
+```json
+{ "code": "import asyncio\nfirst, second = await asyncio.gather(\n    call_tool(\"read_file\", {\"file_id\": 12}),\n    call_tool(\"read_file\", {\"file_id\": 13}),\n)\nprint(first[:2000])\nprint(second[:2000])" }
+```
 
 **嵌入向量。** 內建工具的向量按需計算，並以嵌入模型、維度與工具索引文字的雜湊為鍵，快取在程序記憶體中。MCP 工具的向量儲存在 `mcp_server_tool` 資料列上，當模型、維度或工具定義改變時才延後重新嵌入（見 `data-model.md`）。
-
-**核准。** 本身沒有；`call_tool` 所執行的工具套用它自己的規則。
 
 ---
 

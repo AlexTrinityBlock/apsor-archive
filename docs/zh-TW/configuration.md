@@ -841,13 +841,17 @@ Pydantic 與對應的 PostgreSQL 檢查條件約束會強制執行範圍與一�
 的 SSE 執行會保留它啟動時的快照；之後的執行則使用已變更的設定。後端契約
 描述於 `backend/README.md`。
 
-### 工具搜尋
+### `run_code` 與工具搜尋
 
-代理人一律透過工具搜尋取得工具：模型只會拿到 `search_tools`、`get_tools` 與 `call_tool`（見 `agent-tools.md`）。這個環境變數在啟動時讀取，不存放於 PostgreSQL，也不會顯示在「設定」中。
+模型拿到一個工具 `run_code`，其 Python 程式在 Monty 沙箱中執行，並透過 `search_tools`、`get_tools` 與 `call_tool` 取得其他工具（見 `agent-tools.md`）。這些環境變數由 API 與 worker 在啟動時讀取，不存放於 PostgreSQL，也不會顯示在「設定」中。
 
 | 變數 | 預設值 | 範圍 | 作用 |
 |---|---|---|---|
-| `APSOR_AGENT_TOOL_SEARCH_MAX_RESULTS` | `10` | 1–30 | 模型沒有傳 `limit` 時，`search_tools` 回傳的工具 id 數量。 |
+| `APSOR_AGENT_TOOL_SEARCH_MAX_RESULTS` | `10` | 1–30 | 程式沒有傳 `limit` 時，`search_tools` 回傳的工具 id 數量。 |
+| `APSOR_AGENT_CODE_WORKERS` | `4` | 1–64 | 單一程序中同時執行的程式數；每個程式在自己的 worker 子行程中執行，按需啟動。等待 30 秒仍發現每個 worker 都忙碌的執行會失敗。 |
+| `APSOR_AGENT_CODE_MAX_DURATION_SECONDS` | `30` | 大於 0，最多 600 | 每次執行的執行秒數；等待工具的時間不計入。 |
+| `APSOR_AGENT_CODE_MAX_MEMORY_MB` | `256` | 16–4,096 | 每次執行的 heap 記憶體，單位為 MiB。 |
+| `APSOR_AGENT_CODE_MAX_TOOL_CALLS` | `100` | 1–1,000 | 每次執行的主機函式呼叫次數（`search_tools`、`get_tools`、`call_tool`）；超過後的呼叫會在程式內引發錯誤。 |
 
 工具搜尋使用已設定的嵌入模型排序工具；沒有可用的嵌入模型時，退回以詞彙排序。
 

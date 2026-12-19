@@ -7,7 +7,7 @@
 ## 送出訊息後會發生什麼事
 
 1. 你的訊息會被存成「只增不改」的對話紀錄中的新項目（紀錄中的內容永遠不會被修改或刪除）。
-2. 後端組出模型的上下文：凍結的系統提示詞、三個工具搜尋工具（`search_tools`、`get_tools`、`call_tool`，模型透過它們取得其他所有工具）、先前的項目，以及附上目前時間的新訊息。
+2. 後端組出模型的上下文：凍結的系統提示詞、唯一的工具 `run_code`（它的簡短 Python 程式透過 `search_tools`、`get_tools` 與 `call_tool` 取得其他所有工具）、先前的項目，以及附上目前時間的新訊息。
 3. 模型回覆一個答案，或是一個以上的**工具呼叫**（例如「在檔案庫搜尋『護照』」）。
 4. 後端驗證每個呼叫，以你的身分執行（在你帳號的資料庫情境中，因此只看得到你自己的檔案庫），並附加**工具結果**。
 5. 模型閱讀結果後，要不繼續呼叫工具，要不寫出最終答案，答案會串流到你的瀏覽器。
@@ -65,6 +65,7 @@ stateDiagram-v2
 
 `AgentService._run_loop`（`backend/app/module/agent/service/agent_service.py`）反覆進行：呼叫模型、保存它的回覆、執行它的工具呼叫、附加結果，直到模型不帶工具呼叫地作答。**沒有步數上限、沒有工具呼叫次數上限，也沒有每輪累計的 token 上限。** 一輪對話結束於最終答案、使用者取消，或復原機制無法修復的提供者失敗。
 
+- **`run_code`。** 模型唯一的工具在 Monty 沙箱中執行 Python 程式（每次執行使用全新的 worker 子行程，沒有檔案系統、網路或環境）。程式所做的每個工具呼叫都走直接呼叫的路徑，並儲存為模型永遠不會收到的巢狀步驟；模型只看到 `run_code` 呼叫與它的一個結果。上限與錯誤請見 [agent-tools.md](./agent-tools.md#run_code-與工具搜尋)。
 - **平行工具。** 同一則回覆中彼此獨立的呼叫會一起執行（`asyncio.gather` 加上 semaphore）。執行期預設一次 6 個（`max_parallel_tools`，1 到 24，位於 `agent_config`），也可以關閉平行模式。無論完成順序為何，結果的保存與 `tool_end` 事件都依模型呼叫的順序。
 - **唯一的上下文上限。** 壓縮門檻（帳號自己的值，否則為 `agent_config` 預設的 75,000 tokens）是唯一的上下文上限。當對話紀錄超過它的某個觸發百分比時，會請代理自己寫交接筆記；見 [memory-and-context.md](./memory-and-context.md)。
 - **工具結果上限。** 單一工具結果最多只能把門檻的四分之一放進上下文，且不少於 4,000 字元；同一批平行呼叫平均分攤這份額度（各自至少 4,000）。較長的結果會被截斷並附上明顯的 `<truncated>` 標記。模型透過每次呼叫尾端的 `<agent_status>` 區塊得知這些上限（上限、被隱藏的工具，以及上下文預算數字），此區塊絕不會進入快取的前綴。
@@ -120,7 +121,7 @@ stateDiagram-v2
 
 ## 工具目錄
 
-代理被提供十七個工具（`backend/app/module/agent/domain/tool_catalog.py`）。每個一行；參數、結果與錯誤碼請見 [agent-tools.md](./agent-tools.md)。
+代理透過 `run_code` 取得這些工具（目錄位於 `backend/app/module/agent/domain/tool_catalog.py`）。每個一行；參數、結果與錯誤碼請見 [agent-tools.md](./agent-tools.md)。
 
 **讀取檔案庫**
 
@@ -150,7 +151,7 @@ stateDiagram-v2
 - `web_search`、`web_fetch` - 公開網路研究，需已設定提供者且帳號允許。
 - `mcp` - 帳號所連接的遠端 MCP 伺服器上的工具。
 
-已退役的名稱（`present_resource`、`recall_my_memories`、`mcp_tools`、`mcp_call`）不再提供給任何人，但對它們的呼叫仍會執行，因此舊歷史與待處理的核准繼續有效。
+已退役的名稱（`present_resource`、`recall_my_memories`、`mcp_tools`、`mcp_call`，以及先前的提供者工具 `search_tools`、`get_tools` 與 `call_tool`）不再提供給任何人，但對它們的呼叫仍會執行，因此舊歷史與待處理的核准繼續有效。
 
 ## 檔案定址
 
@@ -183,6 +184,8 @@ stateDiagram-v2
 | `move_file_directory` | `ask_before_move` 開啟，或這次移動會改變誰能看到已分享的檔案（一律詢問） |
 | `trash` 的 `delete` / `restore` | `ask_before_trash` 開啟（`list` 與 `search` 從不詢問） |
 | `mcp` 呼叫 | MCP 資料庫未把該工具設為 Allow |
+
+**在 `run_code` 之內。** 程式中需要核准的呼叫會暫停整個程式。它的直譯器傾印儲存在核准列上（`sandbox_snapshot`，僅擁有者，核准被處理或過期時清除），卡片會以平常的預覽顯示該巢狀呼叫。核准時會執行該呼叫，並帶著結果在新的沙箱中還原程式；拒絕時會在程式內以平常的拒絕文字引發 `PermissionError`。接著程式繼續執行，直到結束（這會儲存它的 `run_code` 結果），或在另一個呼叫上暫停（該呼叫會在同一處成為下一個核准）。暫停能撐過重新啟動。
 
 在為檔案修改建立核准列之前，呼叫會先試跑（會回滾的 SAVEPOINT）。會失敗的呼叫會直接回傳它的錯誤，不會向你詢問。
 
