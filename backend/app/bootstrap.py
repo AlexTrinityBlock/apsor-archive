@@ -26,6 +26,7 @@ from app.infrastructure.ai.provider_factory import (
     provider_defaults_from_settings,
 )
 from app.infrastructure.ai.runtime import AiRuntime
+from app.infrastructure.cache.agent_run_bus import build_run_event_bus
 from app.infrastructure.cache.progress_bus import build_progress_bus
 from app.infrastructure.cache.resilient_cache import build_cache
 from app.infrastructure.config.settings import Settings
@@ -35,9 +36,15 @@ from app.infrastructure.queue.rabbitmq import RabbitMQJobConsumer
 from app.infrastructure.security.login_throttle import build_login_throttle
 from app.infrastructure.security.password_hasher import Argon2PasswordHasher
 from app.infrastructure.security.secret_cipher import SecretCipher
-from app.module.agent.dependencies import build_chat_upload_backfill
+from app.module.agent.dependencies import (
+    build_chat_upload_backfill,
+    build_headless_run_executor,
+    build_wakeup_dispatcher,
+)
 from app.module.agent.service.chat_upload_backfill import ChatUploadBackfill
+from app.module.agent.service.headless_run_executor import HeadlessRunExecutor
 from app.module.agent.service.history_indexer import AgentHistoryIndexer
+from app.module.agent.service.wakeup_dispatcher import WakeupDispatcher
 from app.module.auth.dependencies import auto_initialize_root
 from app.module.auth.service.password_work import run_password_work
 from app.module.companion.dependencies import (
@@ -101,6 +108,10 @@ async def open_process_state(state: State, settings: Settings) -> None:
     state.db = Database(settings.database_url, echo=settings.debug)
     state.cache = build_cache(settings.cache_url)
     state.progress_bus = build_progress_bus(settings.cache_url)
+    # Live events of headless agent runs (worker -> attach endpoint).
+    state.agent_run_bus = build_run_event_bus(
+        settings.cache_url, single_process=settings.ingest_worker_enabled
+    )
     state.login_throttle = build_login_throttle(
         settings.cache_url,
         limit=settings.login_attempt_limit,
@@ -199,6 +210,10 @@ async def close_process_state(state: State) -> None:
         progress_bus = getattr(state, "progress_bus", None)
         if progress_bus is not None:
             await progress_bus.close()
+        run_bus = getattr(state, "agent_run_bus", None)
+        close_run_bus = getattr(run_bus, "close", None)
+        if close_run_bus is not None:
+            await close_run_bus()
         cache = getattr(state, "cache", None)
         if cache is not None:
             await cache.close()
@@ -268,6 +283,10 @@ class BackgroundServices:
     chunk_range_backfill: ChunkRangeBackfill | None = None
     # Re-embeds after an embedding model change and keeps the HNSW index in step.
     vector_maintenance: VectorMaintenanceWorker | None = None
+    # Runs headless agent runs (wake-ups) with no browser attached.
+    headless_runs: HeadlessRunExecutor | None = None
+    # Delivers finished background work back to the agent (APSOR_AGENT_WAKEUP_*).
+    wakeups: WakeupDispatcher | None = None
     _tasks: list[asyncio.Task[None]] = field(default_factory=list)
 
     def _spawn(self, coroutine: Coroutine[Any, Any, None], name: str) -> None:
@@ -347,6 +366,13 @@ class BackgroundServices:
         if self.url_downloads is not None:
             self._spawn(self.url_downloads.run_forever(stop_event), "url-downloads")
 
+    def start_agent_wakeups(self, stop_event: asyncio.Event | None) -> None:
+        """Start the headless-run executor and the wake-up dispatcher."""
+        if self.headless_runs is not None:
+            self._spawn(self.headless_runs.run_forever(stop_event), "agent-headless-runs")
+        if self.wakeups is not None:
+            self._spawn(self.wakeups.run_forever(stop_event), "agent-wakeups")
+
     def start_worker_loop(self) -> None:
         """Run the ingestion poller as a background task (API dev mode)."""
         self._spawn(self.worker.run_forever(), "ingest-worker")
@@ -378,6 +404,17 @@ async def build_background_services(state: State, settings: Settings) -> Backgro
         cache=state.cache,
     )
     await worker.startup()
+    url_downloads = build_url_download_worker(state, database)
+    headless_runs = build_headless_run_executor(state)
+    wakeups = (
+        build_wakeup_dispatcher(state, on_run_created=headless_runs.nudge)
+        if settings.agent_wakeup_enabled
+        else None
+    )
+    if wakeups is not None:
+        # In-process hint: a download that just ended is looked at at once;
+        # the dispatcher's poll is the floor (an API cancel, another process).
+        url_downloads.on_settled = wakeups.nudge
     return BackgroundServices(
         worker=worker,
         chat_upload_backfill=build_chat_upload_backfill(state),
@@ -391,7 +428,9 @@ async def build_background_services(state: State, settings: Settings) -> Backgro
         file_index_rebuild=build_file_index_rebuild_worker(state, database),
         window_reindex=build_window_reindex_worker(state, database),
         storage_cleanup=build_storage_cleanup_worker(state, database),
-        url_downloads=build_url_download_worker(state, database),
+        url_downloads=url_downloads,
+        headless_runs=headless_runs,
+        wakeups=wakeups,
         chunk_range_backfill=build_chunk_range_backfill(state, database),
         vector_maintenance=build_vector_maintenance_worker(state, database),
         embedding_backfill=(

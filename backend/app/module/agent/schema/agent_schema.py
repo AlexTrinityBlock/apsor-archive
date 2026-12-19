@@ -36,6 +36,8 @@ AgentEntryKind = Literal[
 ]
 AgentRunStatus = Literal["running", "waiting", "completed", "failed", "cancelled"]
 AgentRunPurpose = Literal["message", "compaction"]
+# ``wakeup``: started by the wake-up dispatcher after background work ended.
+AgentRunOrigin = Literal["user", "wakeup"]
 AgentApprovalStatus = Literal["pending", "approved", "rejected", "expired"]
 # ``compaction``: the model-written summary of a compacted conversation segment.
 AgentHistoryRole = Literal["user", "assistant", "compaction"]
@@ -139,6 +141,18 @@ class AgentConversationSchema(BaseModel):
     last_entry_at: datetime | None
     archived_at: datetime | None
     deleted_at: datetime | None
+    # The unread marker: something happened without the person (a headless
+    # run settled, a wake-up notice was appended) after they last looked.
+    seen_at: datetime | None = None
+    background_activity_at: datetime | None = None
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def unread(self) -> bool:
+        """Whether background activity happened after the person last looked."""
+        if self.background_activity_at is None:
+            return False
+        return self.seen_at is None or self.seen_at < self.background_activity_at
 
 
 class AgentSpeakerSchema(BaseModel):
@@ -285,6 +299,31 @@ class AgentConversationDetailSchema(AgentConversationSchema):
     last_page_context_key: str | None = None
     # See ``AgentEntryPageSchema.compaction_run_statuses``.
     compaction_run_statuses: dict[int, AgentRunStatus] = Field(default_factory=dict)
+    # The conversation's running or waiting run, whatever started it.
+    active_run: "AgentRunSchema | None" = None
+
+
+class AgentActiveRunSchema(BaseModel):
+    """The conversation's running or waiting run, or ``null``."""
+
+    model_config = ConfigDict(frozen=True)
+
+    run: "AgentRunSchema | None" = None
+
+
+class AgentRunSnapshotSchema(BaseModel):
+    """The ``snapshot`` event of the attach stream.
+
+    ``entries`` are the run's opening entry and every entry the run wrote, in
+    ascending id order. ``live`` is false when no live events follow.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    run: "AgentRunSchema"
+    entries: list["AgentEntrySchema"]
+    pending_approvals: list["AgentApprovalSchema"]
+    live: bool = True
 
 
 class AgentHistoryMessageSchema(BaseModel):
@@ -327,6 +366,9 @@ class AgentRunSchema(BaseModel):
     request_id: str | None
     user_entry_id: int
     purpose: AgentRunPurpose = "message"
+    origin: AgentRunOrigin = "user"
+    # Executes in the worker with no browser request; attach to watch it live.
+    headless: bool = False
     status: AgentRunStatus
     abort_requested: bool
     last_entry_id: int | None
@@ -409,3 +451,10 @@ class AgentToolCatalogSchema(BaseModel):
     prompt_version: str
     tools_version: str
     tools: list[AgentToolSchema]
+
+
+# The detail and live-run schemas name run, entry, and approval schemas
+# defined further down this module.
+AgentConversationDetailSchema.model_rebuild()
+AgentActiveRunSchema.model_rebuild()
+AgentRunSnapshotSchema.model_rebuild()

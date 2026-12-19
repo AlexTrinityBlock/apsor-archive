@@ -29,6 +29,8 @@ import {
 } from "./CompactionTurnCard";
 import { ContextBoundaryCard } from "./ContextBoundaryCard";
 import { NoticeEntry } from "./NoticeEntry";
+import { WakeupDivider } from "./WakeupDivider";
+import { isWakeupEntry } from "../wakeup";
 import { ToolResultCard } from "./ToolResultCard";
 import { UserMarginalia } from "./UserMarginalia";
 
@@ -143,6 +145,9 @@ function ThreadEntry({
 }) {
   if (isPageContextEntry(entry)) {
     return <PageContextCard entry={entry} />;
+  }
+  if (isWakeupEntry(entry)) {
+    return <WakeupDivider entryId={entry.id} />;
   }
   const forkAction =
     onForkEntry && (entry.kind === "pi.user" || entry.kind === "pi.assistant") ? (

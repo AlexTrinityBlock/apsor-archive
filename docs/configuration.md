@@ -1344,3 +1344,16 @@ environment variables are ignored.
 | `APSOR_URL_DOWNLOAD_MAX_ATTEMPTS` | `3` | Claims of one download before a lost worker fails it. |
 | `APSOR_URL_DOWNLOAD_POLL_SECONDS` | `1` | How often the worker looks for queued downloads. |
 | `APSOR_URL_DOWNLOAD_CONCURRENCY` | `2` | Downloads one worker runs at once. |
+
+#### Agent wake-ups
+
+When background work the agent started (a `download_url` download) finishes, the worker can wake the agent in a headless run so it continues on its own ([the agent](./agent.md#wake-ups-and-headless-runs)). Timing is per deployment. There is no cap on consecutive wake-ups; the limits are the account's chat quota, the Stop button on a background run, and the download size and timeout limits.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `APSOR_AGENT_WAKEUP_ENABLED` | `true` | Turns wake-ups on. Off: `download_url` records no wake-up interest, no wake-up rows are written and no dispatcher runs. |
+| `APSOR_AGENT_WAKEUP_BARRIER_MARGIN_SECONDS` | `900` | Added to `APSOR_URL_DOWNLOAD_TOTAL_TIMEOUT_SECONDS` to get the longest wait for the other downloads of one run; then what finished is delivered and the rest is marked timed out (0 to 86,400). |
+| `APSOR_AGENT_WAKEUP_POLL_SECONDS` | `2` | How often the dispatcher looks for due wake-ups. |
+| `APSOR_AGENT_WAKEUP_RETRY_SECONDS` | `5` | How long a wake-up waits before looking again while the conversation has an active run. |
+| `APSOR_AGENT_HEADLESS_LEASE_SECONDS` | `60` | Lease of a headless run in the worker, renewed about every second; a run whose lease runs out fails as `interrupted` (5 to 3,600). |
+| `APSOR_AGENT_HEADLESS_CONCURRENCY` | `4` | Headless runs one worker executes at once (1 to 32). |

@@ -820,3 +820,117 @@ export async function streamAgentApproval({
     onEvent,
   });
 }
+
+/** The first frame of an attach stream: where the run stands right now. */
+export interface AgentAttachSnapshot {
+  /** The run, as `AgentRunSchema` (kept loose; the hook narrows it). */
+  readonly run: Readonly<Record<string, unknown>>;
+  readonly entries: readonly Readonly<Record<string, unknown>>[];
+  readonly pendingApprovals: readonly Readonly<Record<string, unknown>>[];
+  /** False when no live events follow and the client must poll. */
+  readonly live: boolean;
+}
+
+export interface StreamAgentAttachOptions {
+  readonly conversationId: number;
+  readonly runId: number;
+  readonly signal?: AbortSignal;
+  readonly onSnapshot: (snapshot: AgentAttachSnapshot) => void;
+  readonly onEvent: (event: AgentStreamEvent) => void;
+  /** The server has no live bus: poll the stored entries instead. */
+  readonly onLiveUnavailable?: () => void;
+}
+
+function recordList(value: unknown): readonly UnknownRecord[] {
+  return Array.isArray(value) ? value.filter(isRecord) : [];
+}
+
+/** Parse the `snapshot` frame of an attach stream; null when malformed. */
+export function parseAgentAttachSnapshot(
+  data: string,
+): AgentAttachSnapshot | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(data) as unknown;
+  } catch {
+    return null;
+  }
+  if (!isRecord(parsed) || !isRecord(parsed.run)) {
+    return null;
+  }
+  return {
+    run: parsed.run,
+    entries: recordList(parsed.entries),
+    pendingApprovals: recordList(parsed.pending_approvals),
+    live: parsed.live !== false,
+  };
+}
+
+/**
+ * Follow a run the browser did not start (a headless run) without owning it.
+ *
+ * Aborting `signal` only closes this view: the run keeps going on the server,
+ * and stopping it takes the cancel endpoint. The promise resolves when the
+ * server ends the stream; a `run_end` event arrives first when the run
+ * settled. A reconnect delivers a fresh snapshot, so callers replace their
+ * state from it and ignore live events already covered by its entries.
+ */
+export async function streamAgentAttach({
+  conversationId,
+  runId,
+  signal,
+  onSnapshot,
+  onEvent,
+  onLiveUnavailable,
+}: StreamAgentAttachOptions): Promise<void> {
+  let response: Response;
+  try {
+    response = await fetch(
+      `/api/v1/agent/conversations/${conversationId}/runs/${runId}/events`,
+      {
+        method: "GET",
+        credentials: "same-origin",
+        headers: { Accept: "text/event-stream" },
+        signal,
+      },
+    );
+  } catch (error) {
+    if (isAbortError(error)) {
+      throw error;
+    }
+    throw new ApiError(
+      0,
+      "network_error",
+      translate(getActiveLocale(), "chat.errors.network"),
+      null,
+    );
+  }
+  if (!response.ok) {
+    throw await readFailure(response);
+  }
+  if (!response.body) {
+    throw new ApiError(
+      502,
+      "stream_unavailable",
+      translate(getActiveLocale(), "chat.errors.streamUnavailable"),
+      null,
+    );
+  }
+  await readSseStream(response.body, (frame) => {
+    if (frame.event === "snapshot") {
+      const snapshot = parseAgentAttachSnapshot(frame.data);
+      if (snapshot !== null) {
+        onSnapshot(snapshot);
+      }
+      return;
+    }
+    if (frame.event === "live_unavailable") {
+      onLiveUnavailable?.();
+      return;
+    }
+    const event = toStreamEvent(frame);
+    if (event) {
+      onEvent(event);
+    }
+  });
+}

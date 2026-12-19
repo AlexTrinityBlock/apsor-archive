@@ -368,7 +368,13 @@ _PROMPT_VERSION_PREFIX = "archive-agent-v"
 # an ordinary ingest job at a free path (a taken name gets a number). The
 # person sees its progress in the chat. It is a library write, so the owner's
 # "ask before writing" Librarian access switch governs it like text_edit.
-TOOLS_VERSION = "archive-tools-v42"
+# v43 (wake-ups): download_url's description is unchanged; its result names
+# the calling run, and with wake-ups on its fixed <download_note> says the
+# agent is woken in this conversation when the download ends (ready, failed,
+# or canceled), so it must not poll or wait. The worker's dispatcher then
+# appends the result as a new <background_work_finished> message and runs the
+# agent headless. Stored results replay verbatim; only new results carry it.
+TOOLS_VERSION = "archive-tools-v43"
 # The first tools version whose conversations replay strict, well-formed XML
 # context wrappers. Earlier conversations keep their legacy rendering so their
 # replayed history, and the provider prompt cache, stay byte-identical.

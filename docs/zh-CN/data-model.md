@@ -336,7 +336,7 @@ file_index_rebuild_job <--rebuild_job_id-- chunk（暂存片段，非当前）
   摄取任务接手字节后清除）、`ingest_job_id` 与 `file_id`（摄取任务与保留文件的
   单纯 id，没有外键，所以之后的删除不会被挡住）、`error_code`／`error_detail`、
   `cancel_requested`、`attempts`、`attempt_token` 与 `lease_expires_at`
-  （进行中尝试的防护），以及时间戳。
+  （进行中尝试的防护）、`wake_agent` 与 `origin_run_id`（工具调用排入它的代理运行，单纯的 id、没有外键；只在唤醒开启时设置），以及时间戳。
 - **不变式：** 进行中尝试的每次写入都带着它的 `attempt_token`；租约到期会重新排入
   队列，总共最多认领三次，之后即失败。失败或已取消的下载不保留任何存储对象。
 - **关联：** `user_id` 指向 `app_user`，`(conversation_id, user_id)` 指向
@@ -416,7 +416,7 @@ agent_conversation 1 --- * agent_entry（不可变日志）
 
 - **用途：** 一场对话的范围，加上可编辑的元数据。提示词与工具存在条目中，不在此处。
 - **访问：** 仅所有者。
-- **列：** `title`、`provider` 与 `model`（回答者）、`provider_session_id`（UUID，每个账号唯一）、`status`（`active` 或 `archived`）、`parent_conversation_id` 与 `fork_at_entry_id`（对话从另一场分叉时设置）、`last_entry_at`、`archived_at`、`deleted_at`（软删除）。
+- **列：** `title`、`provider` 与 `model`（回答者）、`provider_session_id`（UUID，每个账号唯一）、`status`（`active` 或 `archived`）、`parent_conversation_id` 与 `fork_at_entry_id`（对话从另一场分叉时设置）、`last_entry_at`、`archived_at`、`deleted_at`（软删除）、`seen_at`（用户上次打开的时间）与 `background_activity_at`（无头运行结算或追加了唤醒通知；API 的 `unread` 在它比 `seen_at` 新时为 true）。
 - **关联：** 父链接与分叉条目链接都是使用 `SET NULL (列)` 的复合 `(id, user_id)` 引用。
 
 ### `agent_entry`
@@ -431,7 +431,7 @@ agent_conversation 1 --- * agent_entry（不可变日志）
 
 - **用途：** 一次提交的持久运行状态。
 - **访问：** 仅所有者。
-- **列：** `conversation_id`、`request_id`（每场对话的幂等键）、`user_entry_id`、`purpose`（`message` 或 `compaction`）、`status`（`running`、`waiting`、`completed`、`failed` 或 `cancelled`）、`abort_requested`、`last_entry_id`、`error_code`、`error_detail`、token 用量计数器（`prompt_tokens`、`completion_tokens`、`total_tokens`、`cached_tokens`、`api_calls`）与时间戳。
+- **列：** `conversation_id`、`request_id`（每场对话的幂等键）、`user_entry_id`、`purpose`（`message` 或 `compaction`）、`status`（`running`、`waiting`、`completed`、`failed` 或 `cancelled`）、`abort_requested`、`last_entry_id`、`error_code`、`error_detail`、token 用量计数器（`prompt_tokens`、`completion_tokens`、`total_tokens`、`cached_tokens`、`api_calls`）、`origin`（`user` 或 `wakeup`）、`headless`（由 worker 执行、没有浏览器连着；批准后继续会让它变回 `false`）、`attempt_token` 与 `lease_expires_at`（无头执行器的防护与租约），以及时间戳。
 - **不变式：** 一场对话至多一个 `running` 的运行（`uq_agent_run_running`），且请求 id 在其中唯一。
 - **关联：** 复合键指向 `agent_conversation`（`CASCADE`）与 `agent_entry`。
 
@@ -450,6 +450,14 @@ agent_conversation 1 --- * agent_entry（不可变日志）
 - **关联：** 复合键指向 `agent_conversation` 与 `agent_entry`（`SET NULL` 只作用于 id 列）。
 
 用户条目在 `data.attachments` 中列出随它发送的文件：每个文件一项 `{file_id, file_name, mime_type, size_bytes, image_ref?}`，其中 `image_ref` 描述模型看到的图像副本。无法移动的已退役图片，其项目保留旧的 `{id, ...}` 形式。
+
+### `agent_wakeup`
+
+- **用途：** 应该唤醒代理的后台工作账本。每个完成的工作一条数据行，由触发器 `trg_url_download_wakeup` 在下载终止状态转换（`ready` 只会在它的摄取任务完成之后，或 `failed`、`canceled`）的同一个事务中写入；由 worker 中的调度器投递（[代理](./agent.md#唤醒与无头运行)）。
+- **访问：** 仅所有者（`agent_wakeup_owner`，强制 RLS）。调度器在维护会话中认领数据行（只有 id 与一个防护令牌），其余工作都在所有者的会话中进行。
+- **列：** `conversation_id`、`origin_run_id`（工具调用启动该工作的运行；共用它的数据行会一起投递）、`source_kind`（`url_download`）、`source_id`、`wakeup_key`（`url_download:<id>`）、`status`（`pending`、`waiting_barrier`、`delivered`、`merged`、`canceled` 或 `failed`）、`payload`（JSON：告诉代理的终止状态、文件 id、路径、大小与错误）、`reason`（数据行为何没有启动运行就结束）、`created_at`、`deliver_after`（调度器何时再看一次）、`delivered_at`、`delivered_run_id`、`attempt_token` 与 `lease_expires_at`。
+- **不变式：** `UNIQUE (user_id, wakeup_key)` 让重复的终止转换不会插入任何东西（幂等）。触发器也会把该运行处于 `waiting_barrier` 的数据行的 `deliver_after` 移到现在，让屏障在下一个下载结束时重新查看。
+- **关联：** `user_id` 指向 `app_user`（`ON DELETE CASCADE`，所以账号硬删除会一并移除），并以所有者安全的复合键指向 `agent_conversation`（`CASCADE`）与 `agent_run`（`origin_run_id` 为 `CASCADE`；`delivered_run_id` 为 `SET NULL`）。
 
 ### `agent_web_source`
 

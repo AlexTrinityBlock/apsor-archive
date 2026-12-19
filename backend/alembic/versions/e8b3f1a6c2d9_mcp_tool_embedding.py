@@ -1,7 +1,7 @@
 """mcp tool embeddings: vectors for the agent's experimental tool search
 
 Revision ID: e8b3f1a6c2d9
-Revises: c5e1a8f3d7b4
+Revises: d4f8b2a6e9c1
 Create Date: 2026-12-19 18:00:00.000000
 
 Adds three nullable columns to the private ``mcp_server_tool`` table:
@@ -24,7 +24,7 @@ from pgvector.sqlalchemy import HALFVEC
 from alembic import op
 
 revision: str = "e8b3f1a6c2d9"
-down_revision: str | None = "c5e1a8f3d7b4"
+down_revision: str | None = "d4f8b2a6e9c1"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

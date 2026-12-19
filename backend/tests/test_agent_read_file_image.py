@@ -211,7 +211,7 @@ def test_read_file_new_arguments_validate() -> None:
 
 
 def test_read_file_schema_is_extended_only_in_the_new_tools_version() -> None:
-    assert TOOLS_VERSION == "archive-tools-v42"
+    assert TOOLS_VERSION == "archive-tools-v43"
     names = [item["function"]["name"] for item in tool_definitions()]
     assert "view_image" not in names
     function = next(
@@ -667,14 +667,10 @@ def test_a_replayed_ref_to_another_accounts_file_is_never_loaded(
         data={"image_ref": ref.to_data()},
     )
 
-    class _Request:
-        def __init__(self, app: Any) -> None:
-            self.app = app
-
     service = ToolImageService(
         user_id=bob.user_id,
         reader_scope=_ToolImageReaderScope(
-            _Request(bob.client.app),  # type: ignore[arg-type]
+            bob.client.app.state,
             user_id=bob.user_id,
             role="user",
         ),

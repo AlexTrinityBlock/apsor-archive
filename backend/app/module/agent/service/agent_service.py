@@ -221,6 +221,7 @@ from app.module.agent.protocol.companion_protocol import (
 from app.module.agent.protocol.tool_image_protocol import ToolImageServiceProtocol
 from app.module.agent.protocol.usage_quota_protocol import AgentQuotaProtocol
 from app.module.agent.schema.agent_schema import (
+    AgentActiveRunSchema,
     AgentApprovalSchema,
     AgentConversationCreateSchema,
     AgentConversationDetailSchema,
@@ -233,6 +234,7 @@ from app.module.agent.schema.agent_schema import (
     AgentPageContextSchema,
     AgentRetrySchema,
     AgentRunSchema,
+    AgentRunSnapshotSchema,
     AgentRunStatus,
     AgentToolCatalogSchema,
     AgentToolSchema,
@@ -777,6 +779,120 @@ class AgentService:
             entries_has_previous=page.has_previous,
             last_page_context_key=last_page_context_key,
             compaction_run_statuses=await self._compaction_run_statuses(page.entries),
+            active_run=await self._active_run_schema(conversation_id),
+        )
+
+    async def _active_run_schema(self, conversation_id: int) -> AgentRunSchema | None:
+        run = await self.repository.get_active_run(conversation_id)
+        return _run_schema(run) if run is not None else None
+
+    async def active_run(self, conversation_id: int) -> AgentActiveRunSchema:
+        """The conversation's running or waiting run (request-bound or headless)."""
+        conversation = await self.repository.get_conversation(conversation_id)
+        if conversation is None:
+            raise AgentConversationNotFoundError(conversation_id)
+        return AgentActiveRunSchema(run=await self._active_run_schema(conversation_id))
+
+    async def _owned_run(self, conversation_id: int, run_id: int) -> AgentRunSchema:
+        conversation = await self.repository.get_conversation(conversation_id)
+        if conversation is None:
+            raise AgentConversationNotFoundError(conversation_id)
+        run = await self.repository.get_run(run_id)
+        if run is None or run.conversation_id != conversation_id:
+            raise AgentRunNotFoundError(run_id)
+        return _run_schema(run)
+
+    async def run_status(self, conversation_id: int, run_id: int) -> AgentRunSchema:
+        """One of this conversation's runs; 404 for another conversation's."""
+        return await self._owned_run(conversation_id, run_id)
+
+    async def run_snapshot(
+        self,
+        conversation_id: int,
+        run_id: int,
+        *,
+        live: bool,
+    ) -> AgentRunSnapshotSchema:
+        """What a client attaching to a run needs before live events.
+
+        The run, its opening entry (the message or wake-up notification it
+        answers), every entry it wrote so far, and its pending approvals.
+        """
+        run = await self._owned_run(conversation_id, run_id)
+        rows = await self.repository.list_run_entries(run_id)
+        entries = [_entry_schema(row) for row in rows]
+        if not any(entry.id == run.user_entry_id for entry in entries):
+            opening = await self.repository.get_entry(run.user_entry_id)
+            if opening is not None:
+                entries.insert(0, _entry_schema(opening))
+        entries.sort(key=lambda entry: entry.id)
+        pending = await self.repository.list_pending_approvals(run_id)
+        return AgentRunSnapshotSchema(
+            run=run,
+            entries=entries,
+            pending_approvals=[_approval_schema(item) for item in pending],
+            live=live,
+        )
+
+    async def cancel_run(self, conversation_id: int, run_id: int) -> AgentRunSchema:
+        """Ask a run to stop (headless or request-bound); idempotent."""
+        await self._owned_run(conversation_id, run_id)
+        run = await self.repository.request_cancel(conversation_id, run_id, now=utcnow())
+        logger.info(
+            "agent run cancel requested run_id=%s conversation_id=%s status=%s headless=%s",
+            run_id,
+            conversation_id,
+            run.status,
+            run.headless,
+        )
+        return _run_schema(run)
+
+    async def mark_seen(self, conversation_id: int) -> AgentConversationSchema:
+        """Record that the person has seen the conversation."""
+        return _conversation_schema(await self.repository.mark_seen(conversation_id, now=utcnow()))
+
+    async def begin_headless(self, conversation_id: int, run_id: int) -> AgentTurnState:
+        """Load a headless run the worker claimed, as a turn to stream.
+
+        The run and its opening entry already exist (the wake-up dispatcher
+        wrote both in one transaction). Configuration errors raise exactly as
+        they do before a message turn's SSE response starts.
+        """
+        self._ensure_configured()
+        conversation = await self.repository.get_conversation(conversation_id)
+        if conversation is None:
+            raise AgentConversationNotFoundError(conversation_id)
+        run = await self.repository.get_run(run_id)
+        if run is None or run.conversation_id != conversation_id:
+            raise AgentRunNotFoundError(run_id)
+        user_entry = await self.repository.get_entry(run.user_entry_id)
+        if user_entry is None:
+            raise AgentRunNotFoundError(run_id)
+        await self._ensure_chat_allowed()
+        return AgentTurnState(
+            conversation=_conversation_schema(conversation),
+            run=_run_schema(run),
+            user_entry=_entry_schema(user_entry),
+            cutoff_entry_id=run.last_entry_id or user_entry.id,
+            page_context_entry_id=None,
+        )
+
+    async def fail_headless(
+        self,
+        conversation_id: int,
+        run_id: int,
+        *,
+        code: str,
+        detail: str,
+    ) -> None:
+        """Settle a headless run that could not start (configuration, quota)."""
+        await self.repository.fail_run(
+            conversation_id=conversation_id,
+            run_id=run_id,
+            error_code=code,
+            error_detail=detail,
+            last_entry_id=None,
+            now=utcnow(),
         )
 
     async def _compaction_run_statuses(
@@ -2574,6 +2690,8 @@ class AgentService:
                         "page_context_attached": turn.page_context_entry_id is not None,
                         "resumed": resumed,
                         "purpose": turn.run.purpose,
+                        "origin": turn.run.origin,
+                        "headless": turn.run.headless,
                     },
                 )
             last_compaction_entry_id: int | None = None

@@ -144,6 +144,8 @@ All three `source_kind` values go through the same worker pipeline and the same 
 | Chunk range backfill | `chunk-range-backfill` | batches of 20 back to back; 300 s when idle | worker only |
 | Vector maintenance | `vector-maintenance` | back to back while re-embedding; 30 s when idle or paused | worker only |
 | URL downloads | `url-downloads` | 1 s poll; at most 2 downloads at once | worker; API dev mode |
+| Agent wake-ups | `agent-wakeups` | `APSOR_AGENT_WAKEUP_POLL_SECONDS` (2 s); a nudge when a download settles | worker; API dev mode |
+| Headless agent runs | `agent-headless-runs` | 1 s poll, with a nudge when the dispatcher creates a run; at most 4 at once | worker; API dev mode |
 
 A failing cycle is logged (ids and counts only, never content) and the loop continues; one bad item never stops a loop.
 
@@ -196,6 +198,23 @@ See [section 7](#7-rabbitmq). After a crash the unacknowledged message is redeli
 ### 4.12 URL downloads
 
 *What it does* (`backend/app/module/knowledge/service/url_download_service.py`). Runs the downloads the agent's `download_url` tool queued. The tool only inserts a `url_download` row; this loop holds the HTTP connection. *Cadence.* Polls every `APSOR_URL_DOWNLOAD_POLL_SECONDS` (1 s) and runs at most `APSOR_URL_DOWNLOAD_CONCURRENCY` (2) downloads at once; there is no RabbitMQ message. *Style.* A claim in the maintenance session returns ids and a fresh `attempt_token` (`FOR UPDATE SKIP LOCKED`); everything else runs in the owner's `user_session`. No database transaction is open across network I/O: the guarded fetcher (public addresses only, pinned connection, manual redirects re-vetted per hop) opens the URL, the body is streamed into storage under the byte cap, and progress is written in a short owner transaction at most about once a second. Each progress write renews the lease, reads `cancel_requested`, and is published to Valkey (`apsor:url-download:progress:<id>`) for the chat's SSE stream. The stored bytes are then handed to an ordinary upload ingest job at a free path (a taken name gets a number) and the row becomes `ingesting`; each cycle settles rows whose ingest job finished (`ready` with the file id, or `failed` with the job's error code). A refused, failed, or canceled download deletes its partial object. *Crash.* An expired lease (at least 120 s, and twice the idle-read timeout plus 30 s) is requeued with its bytes reset, at most `APSOR_URL_DOWNLOAD_MAX_ATTEMPTS` (3) claims in all; then it fails with `url_download_failed`. `apsor-archive worker --once` drains the queue before the ingest pass. Details: [agent tools](./agent-tools.md#download_url).
+
+### 4.13 Agent wake-ups and headless runs
+
+*What it does* (`backend/app/module/agent/service/wakeup_dispatcher.py`, `headless_run_executor.py`). Two loops start together (`start_agent_wakeups`) and turn finished background work into an agent turn. The worker never knows the model, and the dispatcher never knows how the work was done: a database trigger on `url_download` writes one `agent_wakeup` row when a download ends (`ready` only after its ingestion job finished, `failed`, or `canceled`), in the same transaction as that transition, so a repeat inserts nothing. With `APSOR_AGENT_WAKEUP_ENABLED=false` no dispatcher is built and `download_url` records no interest; the headless executor still runs any headless run that exists.
+
+*Dispatcher cadence.* It looks for due rows every `APSOR_AGENT_WAKEUP_POLL_SECONDS` (2 s), and at once when a download in the same process settles; the poll is the floor for an API-side cancel or another process. *Style.* A claim in the maintenance session returns ids only: every open row of one origin run under one lease (attempt token, `FOR UPDATE SKIP LOCKED`, at most 20 runs per cycle). Everything else happens in the owner's own session. For one origin run it:
+
+1. **Barrier.** While another download of that run is still running the rows stay `waiting_barrier`, and the producer trigger releases them the moment the next one ends. The TTL, `APSOR_URL_DOWNLOAD_TOTAL_TIMEOUT_SECONDS` plus `APSOR_AGENT_WAKEUP_BARRIER_MARGIN_SECONDS` (900 s), ends the wait: what finished is delivered and each missing download is reported as `timed_out`.
+2. **Active run.** While the conversation has a `running` or `waiting` run, request-bound or headless, the rows wait `APSOR_AGENT_WAKEUP_RETRY_SECONDS` (5 s) and try again. A message from the person in the meantime marks the delivery `merged`.
+3. **Quota.** An account out of chat allowance gets a `wakeup_failed` notice (no model call) and the rows become `failed`. A deleted conversation or a disabled account ends the rows too (`reason` says why).
+4. Otherwise it appends one notification entry (append-only) and creates a headless `agent_run` (`origin = wakeup`) in the same transaction; the rows become `delivered` with `delivered_run_id`.
+
+There is no cap on consecutive wake-ups. The remaining limits are the account's chat quota, the Stop button on a background run, and the download size and timeout limits.
+
+*Headless executor.* It polls for `headless` runs with no attempt token (`ix_agent_run_headless_running`), every 1 s or at once when the dispatcher creates one, and runs at most `APSOR_AGENT_HEADLESS_CONCURRENCY` (4) at a time. A claim in the maintenance session returns the run id and a fresh `attempt_token` with a lease of `APSOR_AGENT_HEADLESS_LEASE_SECONDS` (60 s). The owner's `AgentService` is then built outside any request and drives the ordinary turn loop; each `AgentStreamEvent` is published, best effort, on a per-run Valkey channel for the attach endpoint. A heartbeat about once a second renews the lease (fenced by the token) and reads `abort_requested`; a stop request cancels the loop and the run settles as `cancelled`. A run that pauses for approval ends here as `waiting`; the approval endpoints resume it request-bound. A run whose lease ran out (the worker died) is failed as `interrupted` and never re-run. A settled run sets the conversation's `background_activity_at`.
+
+*Failure.* A failing cycle is logged (ids and counts only) and the loop continues. If the model cannot be reached (no endpoint assigned, endpoint inactive, quota), the run fails with the matching code and the person sees the failure in the chat. Wake-up rows and runs are private rows in the owner's archive and are removed with the account. See [The agent](./agent.md#wake-ups-and-headless-runs) for the product behaviour.
 
 ## 5. Explicit maintenance commands
 

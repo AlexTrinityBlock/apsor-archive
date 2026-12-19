@@ -276,3 +276,32 @@ class AgentRepositoryProtocol(Protocol):
     ) -> None: ...
 
     async def is_abort_requested(self, conversation_id: int, run_id: int) -> bool: ...
+
+    async def get_active_run(self, conversation_id: int) -> AgentRunModel | None: ...
+
+    async def request_cancel(
+        self,
+        conversation_id: int,
+        run_id: int,
+        *,
+        now: datetime,
+    ) -> AgentRunModel: ...
+
+    async def mark_seen(self, conversation_id: int, *, now: datetime) -> AgentConversationModel: ...
+
+    async def renew_headless_lease(
+        self,
+        run_id: int,
+        token: str,
+        *,
+        until: datetime,
+    ) -> tuple[bool, bool]: ...
+
+    async def release_headless_run(
+        self,
+        conversation_id: int,
+        run_id: int,
+        token: str,
+        *,
+        now: datetime,
+    ) -> None: ...

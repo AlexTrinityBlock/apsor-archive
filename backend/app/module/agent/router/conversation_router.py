@@ -14,11 +14,13 @@ from app.module.agent.dependencies import (
     get_agent_service,
     get_companion_persona_loader,
     get_current_user_profile,
+    get_run_attach_service,
 )
 from app.module.agent.domain.agent_domain import AgentStreamEvent
 from app.module.agent.domain.user_profile_domain import UserProfile
 from app.module.agent.protocol.companion_protocol import CompanionPersonaLoaderProtocol
 from app.module.agent.schema.agent_schema import (
+    AgentActiveRunSchema,
     AgentApprovalSchema,
     AgentApprovalStatus,
     AgentConversationCreateSchema,
@@ -31,10 +33,12 @@ from app.module.agent.schema.agent_schema import (
     AgentEntrySchema,
     AgentMessageCreateSchema,
     AgentRetrySchema,
+    AgentRunSchema,
     AgentTurnResultSchema,
     AgentWebSourceSchema,
 )
 from app.module.agent.service.agent_service import AgentService
+from app.module.agent.service.run_attach_service import AgentRunAttachService
 from app.shared.types.list_response import ListResponseSchema
 
 router = APIRouter(
@@ -335,6 +339,83 @@ async def retry_run(
         media_type="text/event-stream",
         headers=SSE_HEADERS,
     )
+
+
+@router.get(
+    "/{conversation_id}/active-run",
+    response_model=AgentActiveRunSchema,
+    operation_id="getAgentActiveRun",
+)
+async def get_active_run(
+    conversation_id: int,
+    agent_service: AgentService = Depends(get_agent_service),
+) -> AgentActiveRunSchema:
+    """Return the conversation's running or waiting run, request-bound or headless."""
+    return await agent_service.active_run(conversation_id)
+
+
+_ATTACH_RESPONSES: dict[int | str, dict[str, Any]] = {
+    200: {
+        "description": (
+            "A server-sent event stream: one `snapshot` event (AgentRunSnapshotSchema), "
+            "then the run's live events, keepalive comments, and a final `run_end`; or "
+            "`live_unavailable` when no live view exists (poll the entries instead)."
+        ),
+        "content": {"text/event-stream": {"schema": {"type": "string"}}},
+    }
+}
+
+
+@router.get(
+    "/{conversation_id}/runs/{run_id}/events",
+    response_class=StreamingResponse,
+    responses=_ATTACH_RESPONSES,
+    operation_id="attachAgentRun",
+)
+async def attach_run(
+    conversation_id: int,
+    run_id: int,
+    attach: AgentRunAttachService = Depends(get_run_attach_service),
+) -> StreamingResponse:
+    """Watch a run the browser did not start (a wake-up run in the worker).
+
+    The stream starts with a snapshot of the run and its entries, then
+    forwards the live events, and ends at a terminal state. Reconnecting gives
+    a fresh snapshot.
+    """
+    await attach.check(conversation_id, run_id)
+    return StreamingResponse(
+        _sse(attach.stream(conversation_id, run_id)),
+        media_type="text/event-stream",
+        headers=SSE_HEADERS,
+    )
+
+
+@router.post(
+    "/{conversation_id}/runs/{run_id}/cancel",
+    response_model=AgentRunSchema,
+    operation_id="cancelAgentRun",
+)
+async def cancel_run(
+    conversation_id: int,
+    run_id: int,
+    agent_service: AgentService = Depends(get_agent_service),
+) -> AgentRunSchema:
+    """Stop a run: headless runs stop within about a second; idempotent."""
+    return await agent_service.cancel_run(conversation_id, run_id)
+
+
+@router.post(
+    "/{conversation_id}/seen",
+    response_model=AgentConversationSchema,
+    operation_id="markAgentConversationSeen",
+)
+async def mark_seen(
+    conversation_id: int,
+    agent_service: AgentService = Depends(get_agent_service),
+) -> AgentConversationSchema:
+    """Record that the person has seen the conversation (clears ``unread``)."""
+    return await agent_service.mark_seen(conversation_id)
 
 
 def _wants_json(accept: str | None) -> bool:

@@ -919,6 +919,11 @@ export const chat = {
       retryAfter: "Retry-After (seconds)",
     },
   },
+  wakeup: {
+    divider: "Background work finished — continuing",
+    failed: "The agent could not continue after background work finished — send a message to continue",
+    unread: "Open conversation with new background activity",
+  },
   notice: {
     fallback: "A quiet note was added to this thread.",
     providerFailure: {

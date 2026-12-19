@@ -7,6 +7,10 @@ import { useQueryClient } from "@tanstack/react-query";
 
 import { ApiError } from "../../../apis/fetch-client";
 import {
+  cancelAgentRun,
+  getAgentActiveRun,
+} from "../../generated-apis-types/agent/agent";
+import {
   streamAgentApproval,
   streamAgentCompaction,
   streamAgentMessage,
@@ -20,7 +24,8 @@ import {
   translateApiErrorWithActiveLocale,
 } from "../../i18n";
 import type { AgentApprovalSchema } from "../../generated-apis-types/schemas";
-import { invalidateConversation } from "../query";
+import { followRun } from "./follow-run";
+import { invalidateConversation, invalidateConversationDetail } from "../query";
 import type { ChatFileView } from "../types";
 import {
   applyStreamEvents,
@@ -47,7 +52,7 @@ interface UseChatStreamResult {
     content: string,
     pageContext?: AgentPageContextPayload,
     attachments?: readonly ChatFileView[],
-  ) => Promise<void>;
+  ) => Promise<boolean>;
   readonly retry: (conversationId: number, userContent?: string) => Promise<void>;
   /** Ask the agent to compact its own context now, streamed like a turn. */
   readonly compact: (conversationId: number) => Promise<void>;
@@ -56,7 +61,17 @@ interface UseChatStreamResult {
     approval: AgentApprovalSchema,
     decision: "approve" | "reject",
   ) => Promise<boolean>;
+  /**
+   * Follow a headless run (one the worker executes, such as a wake-up) and
+   * render it like a live turn. Closing the view never stops the run.
+   */
+  readonly attach: (conversationId: number, runId: number) => Promise<void>;
+  /** Stops the run: cancels an attached run, aborts a request-bound one. */
   readonly stop: () => void;
+  /** Closes the live view only; the run keeps going when it is attached. */
+  readonly detach: () => void;
+  /** Id of the headless run being followed, or null. */
+  readonly attachedRunId: number | null;
   /** How the most recent turn ended; null while a turn runs or before any. */
   readonly outcome: StreamOutcome | null;
 }
@@ -85,6 +100,11 @@ export function useChatStream(
   const [stream, setStream] = useState<ChatStreamView | null>(null);
   const [outcome, setOutcome] = useState<StreamOutcome | null>(null);
   const controllerRef = useRef<AbortController | null>(null);
+  const attachedRef = useRef<{ conversationId: number; runId: number } | null>(
+    null,
+  );
+  const stopRequestedRef = useRef(false);
+  const [attachedRunId, setAttachedRunId] = useState<number | null>(null);
   const activeRef = useRef(false);
   const mountedRef = useRef(true);
   const onErrorRef = useRef(onError);
@@ -113,12 +133,14 @@ export function useChatStream(
       ) => Promise<void>,
       seed?: (view: ChatStreamView) => ChatStreamView,
       purpose: ChatStreamPurpose = "message",
+      handleFailure?: (error: unknown) => boolean,
     ): Promise<boolean> => {
       if (activeRef.current) {
         return false;
       }
 
       activeRef.current = true;
+      stopRequestedRef.current = false;
       setOutcome(null);
       let ok = true;
       const controller = new AbortController();
@@ -192,7 +214,9 @@ export function useChatStream(
       } catch (error) {
         if (!controller.signal.aborted) {
           ok = false;
-          onErrorRef.current(describeError(error));
+          if (handleFailure?.(error) !== true) {
+            onErrorRef.current(describeError(error));
+          }
         }
       } finally {
         flush();
@@ -210,7 +234,7 @@ export function useChatStream(
           activeRef.current = false;
           if (mountedRef.current) {
             let settled: StreamOutcome = "complete";
-            if (controller.signal.aborted) {
+            if (controller.signal.aborted || stopRequestedRef.current) {
               settled = "stopped";
             } else if (!ok) {
               settled = "failed";
@@ -228,6 +252,70 @@ export function useChatStream(
     [queryClient],
   );
 
+  const attach = useCallback(
+    async (conversationId: number, runId: number) => {
+      if (activeRef.current) {
+        return;
+      }
+      attachedRef.current = { conversationId, runId };
+      setAttachedRunId(runId);
+      try {
+        await runTurn(
+          conversationId,
+          "",
+          [],
+          null,
+          (signal, onEvent) =>
+            followRun({
+              conversationId,
+              runId,
+              signal,
+              onEvent,
+              onSnapshot: (reconnect) => {
+                if (reconnect && mountedRef.current) {
+                  // Finished steps now come from the stored entries.
+                  setStream((current) =>
+                    current
+                      ? {
+                          ...createStreamView(conversationId, "", [], null),
+                          runId,
+                        }
+                      : current,
+                  );
+                }
+                void invalidateConversationDetail(queryClient, conversationId);
+              },
+              onPoll: () => {
+                void invalidateConversationDetail(queryClient, conversationId);
+              },
+            }),
+          (view) => ({ ...view, runId }),
+        );
+      } finally {
+        attachedRef.current = null;
+        if (mountedRef.current) {
+          setAttachedRunId(null);
+        }
+      }
+    },
+    [queryClient, runTurn],
+  );
+
+  /** Attach to the conversation's active headless run, if it has one. */
+  const followActiveRun = useCallback(
+    async (conversationId: number) => {
+      try {
+        const { run } = await getAgentActiveRun(conversationId);
+        if (run && run.headless && run.status === "running") {
+          await attach(conversationId, run.id);
+        }
+      } catch {
+        // The page's own idle polling finds the run on its next tick.
+      }
+    },
+    [attach],
+  );
+
   const start = useCallback(
     async (
       conversationId: number,
@@ -237,8 +325,9 @@ export function useChatStream(
     ) => {
       const trimmed = content.trim();
       if (trimmed.length === 0 && attachments.length === 0) {
-        return;
+        return false;
       }
+      let busy = false;
       await runTurn(
         conversationId,
         trimmed,
@@ -255,9 +344,25 @@ export function useChatStream(
             signal,
             onEvent,
           }),
+        undefined,
+        "message",
+        (error) => {
+          // A headless run is working on this conversation: follow it instead
+          // of reporting an error.
+          busy =
+            error instanceof ApiError &&
+            error.status === 409 &&
+            error.code === "agent_conversation_busy";
+          return busy;
+        },
       );
+      if (busy) {
+        await followActiveRun(conversationId);
+      }
+      // True when the message was not sent because a headless run is busy.
+      return busy;
     },
-    [runTurn],
+    [followActiveRun, runTurn],
   );
 
   const retry = useCallback(
@@ -295,7 +400,24 @@ export function useChatStream(
     [runTurn],
   );
 
+  const detach = useCallback(() => {
+    controllerRef.current?.abort();
+  }, []);
+
   const stop = useCallback(() => {
+    const attached = attachedRef.current;
+    if (attached !== null) {
+      // The run belongs to the worker: ask it to stop and let the attach
+      // stream end with its `run_end`.
+      stopRequestedRef.current = true;
+      void cancelAgentRun(attached.conversationId, attached.runId).catch(
+        (error: unknown) => {
+          stopRequestedRef.current = false;
+          onErrorRef.current(describeError(error));
+        },
+      );
+      return;
+    }
     controllerRef.current?.abort();
   }, []);
 
@@ -340,7 +462,10 @@ export function useChatStream(
     retry,
     compact,
     resolveApproval,
+    attach,
     stop,
+    detach,
+    attachedRunId,
     outcome,
   };
 }

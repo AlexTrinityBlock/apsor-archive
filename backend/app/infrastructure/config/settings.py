@@ -185,6 +185,23 @@ class Settings(BaseSettings):
     url_download_max_attempts: int = Field(default=3, ge=1, le=10)
     url_download_poll_seconds: float = Field(default=1.0, gt=0, le=60)
     url_download_concurrency: int = Field(default=2, ge=1, le=16)
+    # Agent wake-ups: when background work the agent started (a download_url
+    # download) finishes, the worker's dispatcher appends the result to the
+    # conversation and runs the agent headless so it can continue on its own.
+    # Off: download_url records no wake-up interest and no dispatcher runs.
+    agent_wakeup_enabled: bool = True
+    # The fan-in barrier waits for every download one run started at most
+    # ``url_download_total_timeout_seconds`` plus this margin (for indexing),
+    # then delivers what finished and marks the rest as timed out.
+    agent_wakeup_barrier_margin_seconds: float = Field(default=900.0, ge=0, le=86_400)
+    # How often the dispatcher looks for due wake-ups, and how long a wake-up
+    # waits before it looks again while the conversation has an active run.
+    agent_wakeup_poll_seconds: float = Field(default=2.0, gt=0, le=60)
+    agent_wakeup_retry_seconds: float = Field(default=5.0, gt=0, le=3_600)
+    # Headless agent runs (wake-ups) execute in the worker under a lease that
+    # the executor renews; a run whose lease runs out fails as interrupted.
+    agent_headless_lease_seconds: float = Field(default=60.0, ge=5, le=3_600)
+    agent_headless_concurrency: int = Field(default=4, ge=1, le=32)
     contextual_retrieval_enabled: bool = True
     contextual_retrieval_max_chunks: int = Field(default=2_000, ge=0)
     contextual_retrieval_concurrency: int = Field(default=4, ge=1, le=32)

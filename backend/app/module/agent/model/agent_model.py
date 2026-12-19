@@ -100,6 +100,13 @@ class AgentConversationModel(Base):
     last_entry_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # The conversation's unread marker: ``background_activity_at`` moves when
+    # something happened without the person (a headless run settled, a
+    # wake-up notice was appended); ``seen_at`` when the person opened it.
+    seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    background_activity_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
 
 class AgentEntryModel(Base):
@@ -315,6 +322,7 @@ class AgentRunModel(Base):
             "purpose IN ('message', 'compaction')",
             name="purpose_valid",
         ),
+        CheckConstraint("origin IN ('user', 'wakeup')", name="origin_valid"),
         CheckConstraint(
             "prompt_tokens >= 0 AND completion_tokens >= 0 AND total_tokens >= 0 "
             "AND cached_tokens >= 0 AND api_calls >= 0",
@@ -346,6 +354,11 @@ class AgentRunModel(Base):
             "conversation_id",
             unique=True,
             postgresql_where=text("status = 'running'"),
+        ),
+        Index(
+            "ix_agent_run_headless_running",
+            "id",
+            postgresql_where=text("headless AND status = 'running'"),
         ),
     )
 
@@ -381,6 +394,28 @@ class AgentRunModel(Base):
         nullable=False,
         default=False,
         server_default=text("false"),
+    )
+    # ``user`` answers the person (a message, a retry, a compaction);
+    # ``wakeup`` was started by the wake-up dispatcher after background work.
+    origin: Mapped[str] = mapped_column(
+        String(16),
+        nullable=False,
+        default="user",
+        server_default="user",
+    )
+    # A headless run executes in the worker with no browser request. The
+    # executor claims it once (``attempt_token``) and renews
+    # ``lease_expires_at`` while it runs; a run whose lease runs out fails as
+    # interrupted. An approval resume makes it request-bound again.
+    headless: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=text("false"),
+    )
+    attempt_token: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    lease_expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
     )
     last_entry_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     error_code: Mapped[str | None] = mapped_column(String(64), nullable=True)
