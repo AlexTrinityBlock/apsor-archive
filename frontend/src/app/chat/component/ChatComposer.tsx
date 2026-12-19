@@ -69,6 +69,112 @@ function isCoarsePointer(): boolean {
   );
 }
 
+interface AttachmentChipProps {
+  readonly item: ComposerAttachment;
+  readonly onRemove: (key: string) => void;
+}
+
+/**
+ * One attachment card: a thumbnail or file icon, then the name over a short
+ * status line, then the remove button in its own trailing column so no text
+ * ever runs under it. Upload and ingest progress run along the bottom edge.
+ */
+function AttachmentChip({ item, onRemove }: AttachmentChipProps) {
+  const { t, formatBytes } = useI18n();
+  const removeLabel =
+    item.status === "uploading"
+      ? t("chat.attachments.cancelUploadAria", { name: item.fileName })
+      : t("chat.attachments.remove");
+  const errorText =
+    item.error ?? t("chat.attachments.uploadFailed", { name: item.fileName });
+
+  let status: string;
+  let percent: number | null = null;
+  let progressLabel: string | null = null;
+  if (item.status === "uploading") {
+    percent = item.progress;
+    status = t("chat.attachments.uploadingPercent", { percent });
+    progressLabel = t("chat.attachments.progressAria", {
+      name: item.fileName,
+      percent,
+    });
+  } else if (item.status === "processing") {
+    percent = item.ingestPct;
+    status =
+      percent === null
+        ? t("chat.attachments.processing")
+        : t("chat.attachments.processingPercent", { percent });
+    progressLabel =
+      percent === null
+        ? t("chat.attachments.processingAria", { name: item.fileName })
+        : t("chat.attachments.processingPercentAria", {
+            name: item.fileName,
+            percent,
+          });
+  } else if (item.status === "error") {
+    status = errorText;
+  } else {
+    status = `${fileTypeLabel(item.fileName)} · ${formatBytes(item.sizeBytes)}`;
+  }
+
+  let media;
+  if (item.status === "error") {
+    media = <Icon name="info" size={16} />;
+  } else if (item.previewUrl) {
+    media = (
+      <img className="chat-attachment-chip__thumb" src={item.previewUrl} alt="" />
+    );
+  } else {
+    media = <Icon name="file" size={16} />;
+  }
+
+  return (
+    <div
+      className={`chat-attachment-chip chat-attachment-chip--${item.status}`}
+      title={item.status === "error" ? `${item.fileName}\n${errorText}` : item.fileName}
+    >
+      <span className="chat-attachment-chip__media" aria-hidden="true">
+        {media}
+      </span>
+      <span className="chat-attachment-chip__text">
+        <span className="chat-attachment-chip__name">{item.fileName}</span>
+        <span
+          className="chat-attachment-chip__status"
+          aria-hidden={progressLabel === null ? undefined : true}
+        >
+          {status}
+        </span>
+      </span>
+      <button
+        type="button"
+        className="chat-attachment-chip__remove"
+        onClick={() => onRemove(item.key)}
+        aria-label={removeLabel}
+        title={removeLabel}
+      >
+        <Icon name="close" size={10} />
+      </button>
+      {progressLabel === null ? null : (
+        <span
+          className={`chat-attachment-chip__track${
+            percent === null ? " chat-attachment-chip__track--indeterminate" : ""
+          }`}
+          role="progressbar"
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={percent ?? undefined}
+          aria-label={progressLabel}
+        >
+          <span
+            className="chat-attachment-chip__bar"
+            style={percent === null ? undefined : { width: `${percent}%` }}
+          />
+        </span>
+      )}
+    </div>
+  );
+}
+
 /**
  * A sticky composer. A hardware keyboard keeps Enter-to-send and Shift+Enter
  * for a newline; touch-first phones and narrow windows use Enter as a newline
@@ -236,125 +342,13 @@ export function ChatComposer({
         />
         {attachments.length > 0 ? (
           <div className="chat-composer__attachments">
-            {attachments.map((item) => {
-              const removingLabel =
-                item.status === "uploading"
-                  ? t("chat.attachments.cancelUploadAria", {
-                      name: item.fileName,
-                    })
-                  : t("chat.attachments.remove");
-              return (
-                <div
-                  key={item.key}
-                  className={`chat-attachment-chip chat-attachment-chip--${item.status}${
-                    item.previewUrl ? "" : " chat-attachment-chip--file"
-                  }`}
-                  title={
-                    item.status === "error"
-                      ? (item.error ?? item.fileName)
-                      : item.fileName
-                  }
-                >
-                  {(item.status === "ready" || item.status === "processing") &&
-                  item.previewUrl ? (
-                    <img
-                      className="chat-attachment-chip__thumb"
-                      src={item.previewUrl}
-                      alt={item.fileName}
-                    />
-                  ) : null}
-                  {item.previewUrl ? null : (
-                    <span className="chat-attachment-chip__file">
-                      <span className="chat-attachment-chip__name">
-                        {item.fileName}
-                      </span>
-                      <span className="chat-attachment-chip__type">
-                        {fileTypeLabel(item.fileName)}
-                      </span>
-                    </span>
-                  )}
-                  {item.status === "ready" ? null : (
-                    <span className="chat-attachment-chip__state">
-                      {item.status === "uploading" ? (
-                        <span
-                          className="chat-attachment-chip__progress"
-                          role="progressbar"
-                          aria-valuemin={0}
-                          aria-valuemax={100}
-                          aria-valuenow={item.progress}
-                          aria-label={t("chat.attachments.progressAria", {
-                            name: item.fileName,
-                            percent: item.progress,
-                          })}
-                        >
-                          {t("chat.attachments.progress", {
-                            percent: item.progress,
-                          })}
-                        </span>
-                      ) : null}
-                      {item.status === "processing" ? (
-                        <span
-                          className="chat-attachment-chip__progress chat-attachment-chip__processing"
-                          role="progressbar"
-                          aria-valuemin={0}
-                          aria-valuemax={100}
-                          aria-valuenow={item.ingestPct ?? undefined}
-                          aria-label={
-                            item.ingestPct === null
-                              ? t("chat.attachments.processingAria", {
-                                  name: item.fileName,
-                                })
-                              : t("chat.attachments.processingPercentAria", {
-                                  name: item.fileName,
-                                  percent: item.ingestPct,
-                                })
-                          }
-                        >
-                          {item.ingestPct === null
-                            ? t("chat.attachments.processing")
-                            : t("chat.attachments.processingPercent", {
-                                percent: item.ingestPct,
-                              })}
-                        </span>
-                      ) : null}
-                      {item.status === "error" ? (
-                        <Icon name="info" size={14} />
-                      ) : null}
-                    </span>
-                  )}
-                  {item.status === "uploading" ? (
-                    <span
-                      className="chat-attachment-chip__bar"
-                      style={{ width: `${item.progress}%` }}
-                      aria-hidden="true"
-                    />
-                  ) : null}
-                  {item.status === "processing" ? (
-                    <span
-                      className="chat-attachment-chip__bar"
-                      style={{ width: `${item.ingestPct ?? 0}%` }}
-                      aria-hidden="true"
-                    />
-                  ) : null}
-                  {item.status === "error" ? (
-                    <span className="visually-hidden">
-                      {t("chat.attachments.uploadFailed", {
-                        name: item.fileName,
-                      })}
-                    </span>
-                  ) : null}
-                  <button
-                    type="button"
-                    className="chat-attachment-chip__remove"
-                    onClick={() => onRemoveAttachment(item.key)}
-                    aria-label={removingLabel}
-                    title={removingLabel}
-                  >
-                    <Icon name="close" size={10} />
-                  </button>
-                </div>
-              );
-            })}
+            {attachments.map((item) => (
+              <AttachmentChip
+                key={item.key}
+                item={item}
+                onRemove={onRemoveAttachment}
+              />
+            ))}
           </div>
         ) : null}
         <textarea
