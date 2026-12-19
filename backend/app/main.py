@@ -51,6 +51,9 @@ from app.module.knowledge.router.health_router import router as health_router
 from app.module.knowledge.router.ingest_progress_router import (
     router as ingest_progress_router,
 )
+from app.module.knowledge.router.url_download_router import (
+    router as url_download_router,
+)
 from app.module.mcp.exception.handler import register_exceptions as register_mcp_exceptions
 from app.module.mcp.router import lan_router as mcp_lan_router
 from app.module.mcp.router import router as mcp_router
@@ -114,6 +117,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 background.start_worker_loop()
                 background.start_side_loops(resolved_settings, None)
                 background.start_storage_cleanup(None)
+                background.start_url_downloads(None)
                 app.state.job_consumer = background.consumer
             yield
         finally:
@@ -228,6 +232,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         # Ingestion progress is SSE. It deliberately stays outside the
         # knowledge aggregate so the request-scoped require_authenticated guard
         # does not hold get_db_session open for the stream's lifetime.
+        dependencies=[Depends(require_stateless_authenticated)],
+    )
+    app.include_router(
+        url_download_router,
+        prefix="/api/v1",
+        # URL downloads stream progress (SSE) and open their own short owner
+        # sessions, so they stay outside the request-scoped session guard too.
         dependencies=[Depends(require_stateless_authenticated)],
     )
     app.include_router(

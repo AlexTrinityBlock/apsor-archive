@@ -136,6 +136,7 @@ from app.module.knowledge.dependencies import (
     build_text_edit_service,
     build_timeline_service,
     build_trash_service,
+    build_url_download_service,
 )
 from app.module.knowledge.domain.provider_runtime_domain import ProviderConfig
 from app.module.knowledge.exception.domain_error import (
@@ -148,6 +149,10 @@ from app.module.knowledge.schema.trash_schema import (
     TrashRestoreResultSchema,
     TrashSearchSchema,
 )
+from app.module.knowledge.schema.url_download_schema import (
+    UrlDownloadPlanSchema,
+    UrlDownloadSchema,
+)
 from app.module.knowledge.service.chat_upload_service import ChatUploadService
 from app.module.knowledge.service.file_service import FileService
 from app.module.knowledge.service.svg_rasterizer import (
@@ -155,6 +160,7 @@ from app.module.knowledge.service.svg_rasterizer import (
     svg_renderer_version,
 )
 from app.module.knowledge.service.trash_service import TrashMoveOutcome, TrashService
+from app.module.knowledge.service.url_download_service import UrlDownloadService
 from app.module.mcp.dependencies import build_mcp_agent_service
 from app.module.web_research.dependencies import get_web_research_service
 from app.shared.byte_stream import StreamLimitExceeded, iterate_bytes
@@ -517,8 +523,32 @@ class _ToolServiceScope:
                 shared_files=build_shared_file_reader(
                     session, user_id=self.user_id, file_service=file_service
                 ),
+                url_downloads=_AgentUrlDownloads(
+                    build_url_download_service(
+                        state, self.database, user_id=self.user_id, role=self.role
+                    ),
+                    conversation_id=conversation_id,
+                ),
             )
             yield services
+
+
+class _AgentUrlDownloads:
+    """URL downloads bound to one tool call's conversation."""
+
+    def __init__(self, downloads: UrlDownloadService, *, conversation_id: int | None) -> None:
+        self.downloads = downloads
+        self.conversation_id = conversation_id
+
+    def plan(self, url: str, *, folder: str | None, file_name: str | None) -> UrlDownloadPlanSchema:
+        return self.downloads.plan(url, folder=folder, file_name=file_name)
+
+    async def enqueue(
+        self, url: str, *, folder: str | None, file_name: str | None
+    ) -> UrlDownloadSchema:
+        return await self.downloads.enqueue(
+            url, folder=folder, file_name=file_name, conversation_id=self.conversation_id
+        )
 
 
 class _AgentTrash:

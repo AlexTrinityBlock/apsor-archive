@@ -528,6 +528,35 @@ class TextEditArgs(_ToolArgs):
         return self
 
 
+class DownloadUrlArgs(_ToolArgs):
+    """Arguments for downloading one public URL into the File Library."""
+
+    url: str = Field(
+        min_length=1,
+        max_length=2048,
+        description="Public http(s) URL of the file to download.",
+    )
+    folder: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=1024,
+        description=(
+            "File Library folder to save it in, such as /Papers (missing folders are "
+            "created). Default /Downloads."
+        ),
+    )
+    file_name: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=240,
+        description=(
+            "Name to save it under, with its extension, such as report.pdf. Default: "
+            "the name the server gives, else the URL's last segment. A taken name "
+            "gets a number."
+        ),
+    )
+
+
 class CalculateArgs(_ToolArgs):
     """Arguments for one arithmetic expression."""
 

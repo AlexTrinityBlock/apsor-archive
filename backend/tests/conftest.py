@@ -127,6 +127,7 @@ PRIVATE_TABLES: tuple[str, ...] = (
     "storage_cleanup_notice",
     "storage_cleanup_tombstone",
     "trash_entry",
+    "url_download",
     "user_profile_card",
 )
 # Private companion tables root may also read and write under the companion

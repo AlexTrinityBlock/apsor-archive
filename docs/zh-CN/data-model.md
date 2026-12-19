@@ -36,7 +36,7 @@
 
 这一切都标有你的 `user_id`，因此其他账号完全看不到。
 
-**数据表如何分组。** 56 张应用程序数据表分成十组，即下方的编号章节。第 57 张数据表 `alembic_version` 属于迁移工具。
+**数据表如何分组。** 57 张应用程序数据表分成十组，即下方的编号章节。第 58 张数据表 `alembic_version` 属于迁移工具。
 
 | # | 分组 | 数据表 |
 |---|------|--------|
@@ -44,7 +44,7 @@
 | 2 | 档案馆的文件与文件夹 | `file`、`folder`、`file_thumbnail` |
 | 3 | 检索索引 | `chunk` |
 | 4 | 记忆与摘要 | `memory`、`memory_summary` |
-| 5 | 摄取与维护任务 | `file_ingest_job`、`file_index_rebuild_job` |
+| 5 | 摄取与维护任务 | `file_ingest_job`、`file_index_rebuild_job`、`url_download` |
 | 6 | 纸篓、共享与清理 | `trash_entry`、`file_share`、`storage_cleanup_run`、`storage_cleanup_notice`、`storage_cleanup_tombstone` |
 | 7 | 代理对话 | `agent_conversation`、`agent_entry`、`agent_run`、`agent_approval`、`chat_upload_backfill`、`agent_web_source`、`saved_question` |
 | 8 | 代理工具与集成 | `mcp_server`、`mcp_server_tool`、`mcp_lan_host` |
@@ -321,6 +321,27 @@ file_index_rebuild_job <--rebuild_job_id-- chunk（暂存片段，非当前）
 - **列：** `status`（`queued`、`running`、`paused`、`cancelling`、`cancelled`、`completed`、`failed`）、`scope`（`outdated` 或 `all`）、`cancel_requested`、`cursor_file_id`（续行位置）、计数器（`files_total`、`files_done`、`files_skipped`、`chunks_written`、`contexts_generated`、`contexts_missing`）、`estimate`（JSON）、`error_code`、`attempts`、`lease_until` 与时间戳。
 - **不变式：** 每个账号只能有一个进行中的重建（`queued`、`running`、`paused` 或 `cancelling`）。运行期间，新片段以 `is_current = false` 与此任务的 id 暂存，让搜索忽略它们。
 - **关联：** 通过 `(rebuild_job_id, user_id)` 成为暂存 `chunk` 数据行的父表。
+
+### `url_download`
+
+- **用途：** 代理的 `download_url` 工具排入的一次下载：worker 抓取一个公开网址、
+  将它流式写入存储，再交给一个普通的上传摄取任务。
+- **访问：** 仅限所有者（`url_download_owner`）。worker 在维护会话中认领与
+  回收数据行（只有 id 与一个防护令牌），其余工作都在所有者的会话中进行。
+- **列：** `url`（原本请求的网址，最多 2,048 个字符）、`final_url`（重定向之后）、
+  `folder_path`、`requested_file_name`、`file_name`、`target_path`、`status`
+  （`queued`、`downloading`、`ingesting`、`ready`、`failed`、`canceled`）、
+  `bytes_done`、`bytes_total`（大小未知时为 NULL）、`bytes_per_second`、
+  `mime_type`、`storage_key`／`storage_backend`（一起设置，只在有部分对象时存在；
+  摄取任务接手字节后清除）、`ingest_job_id` 与 `file_id`（摄取任务与保留文件的
+  单纯 id，没有外键，所以之后的删除不会被挡住）、`error_code`／`error_detail`、
+  `cancel_requested`、`attempts`、`attempt_token` 与 `lease_expires_at`
+  （进行中尝试的防护），以及时间戳。
+- **不变式：** 进行中尝试的每次写入都带着它的 `attempt_token`；租约到期会重新排入
+  队列，总共最多认领三次，之后即失败。失败或已取消的下载不保留任何存储对象。
+- **关联：** `user_id` 指向 `app_user`，`(conversation_id, user_id)` 指向
+  `agent_conversation`，两者都是 `ON DELETE CASCADE`。删除账号时会把 `storage_key`
+  与其他存储对象一起列出，并在某个下载仍持有有效租约时等待。
 
 ---
 

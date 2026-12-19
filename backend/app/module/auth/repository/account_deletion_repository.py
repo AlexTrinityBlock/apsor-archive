@@ -20,6 +20,7 @@ STORED_OBJECT_COLUMNS: tuple[tuple[str, str, str], ...] = (
     ("companion_frame", "storage_key", "storage_backend"),
     ("file", "storage_key", "storage_backend"),
     ("file_ingest_job", "storage_key", "storage_backend"),
+    ("url_download", "storage_key", "storage_backend"),
 )
 
 _RUNNING_WORK = text(
@@ -49,6 +50,12 @@ _RUNNING_WORK = text(
               AND status = 'running'
               AND started_at > now() - interval '1 hour'
         )
+        OR EXISTS (
+            SELECT 1 FROM url_download
+            WHERE user_id = :user_id
+              AND status = 'downloading'
+              AND lease_expires_at > now()
+        )
     """
 )
 
@@ -68,6 +75,9 @@ _STORED_OBJECTS = text(
     UNION
     SELECT storage_key, storage_backend
     FROM file_ingest_job WHERE user_id = :user_id AND storage_key IS NOT NULL
+    UNION
+    SELECT storage_key, storage_backend
+    FROM url_download WHERE user_id = :user_id AND storage_key IS NOT NULL
     """
 )
 

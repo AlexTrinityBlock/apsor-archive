@@ -15,6 +15,7 @@ from pydantic import BaseModel
 from app.module.agent.domain.tool_args import (
     CalculateArgs,
     CompanionActionArgs,
+    DownloadUrlArgs,
     HistoryMessageScopedArgs,
     McpArgs,
     McpCallArgs,
@@ -360,7 +361,14 @@ _PROMPT_VERSION_PREFIX = "archive-agent-v"
 # PROMPT_VERSION stays: tools are always the latest for every conversation,
 # whereas a system prompt is frozen per conversation. Stored results replay
 # verbatim; only new results carry the notes.
-TOOLS_VERSION = "archive-tools-v41"
+# v42 (URL downloads): download_url(url, folder?, file_name?) saves one public
+# http(s) file into the File Library. The call only queues the download and
+# returns at once with its download id; the worker holds the connection,
+# streams the bytes into storage under the download limit, and hands them to
+# an ordinary ingest job at a free path (a taken name gets a number). The
+# person sees its progress in the chat. It is a library write, so the owner's
+# "ask before writing" Librarian access switch governs it like text_edit.
+TOOLS_VERSION = "archive-tools-v42"
 # The first tools version whose conversations replay strict, well-formed XML
 # context wrappers. Earlier conversations keep their legacy rendering so their
 # replayed history, and the provider prompt cache, stay byte-identical.
@@ -371,6 +379,7 @@ MCP_TOOL_NAMES = frozenset({MCP_TOOL_NAME, *LEGACY_MCP_TOOL_NAMES})
 TRASH_TOOL_NAME = "trash"
 TEXT_EDIT_TOOL_NAME = "text_edit"
 MOVE_TOOL_NAME = "move_file_directory"
+DOWNLOAD_URL_TOOL_NAME = "download_url"
 # search_knowledge's default number of memories and summaries.
 DEFAULT_SEARCH_RESULT_NUMBER = 8
 _TOOLS_VERSION_PREFIX = "archive-tools-v"
@@ -631,6 +640,19 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         ),
         args_model=TrashArgs,
         required_fields=("action",),
+    ),
+    ToolSpec(
+        name=DOWNLOAD_URL_TOOL_NAME,
+        description=(
+            "Download one file from a public http(s) URL into the File Library, when "
+            "the user asks to save, keep, or download a file from the web. It only "
+            "queues the download and returns at once: the download runs in the "
+            "background, the person sees its progress in the chat, and the file "
+            "appears in the library when it finishes. Call it once per file and "
+            "never again for the same URL; read the file with read_file only after "
+            "it is ready. " + _APPROVAL_NOTE
+        ),
+        args_model=DownloadUrlArgs,
     ),
     ToolSpec(
         name="present_resource",

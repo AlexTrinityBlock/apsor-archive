@@ -21,13 +21,13 @@ Results are clipped to a per-result character budget derived from the context li
 
 ### Which tools change your library, and which may ask you
 
-Tools that change the File Library (`text_edit`, `move_file_directory`, `trash` delete/restore) follow your **Librarian access** settings (three personal switches: ask before writing, ask before moving, ask before setting files aside). The default is automatic. When a switch is on, the call pauses as an approval card in the chat with a preview of exactly what will happen; if you decline, nothing changes and the model is told so. The tools are always offered either way. A move that would change who can see files through a shared folder always asks, whatever the switch says. Nothing the agent can do erases anything permanently: deleting moves to the paper basket, and only you can delete forever.
+Tools that change the File Library (`text_edit`, `download_url`, `move_file_directory`, `trash` delete/restore) follow your **Librarian access** settings (three personal switches: ask before writing, ask before moving, ask before setting files aside). The default is automatic. When a switch is on, the call pauses as an approval card in the chat with a preview of exactly what will happen; if you decline, nothing changes and the model is told so. The tools are always offered either way. A move that would change who can see files through a shared folder always asks, whatever the switch says. Nothing the agent can do erases anything permanently: deleting moves to the paper basket, and only you can delete forever.
 
 `save_memory` for your archive and `mcp` tool calls have their own approval rules (see their sections).
 
 ### Tools are always the latest
 
-Every conversation is sent the current tool definitions, whatever tools version it started with (the current label is `archive-tools-v41`, `TOOLS_VERSION` in `backend/app/module/agent/domain/tool_catalog.py`). There is no per-conversation tool gating: old transcripts replay exactly as stored, but new calls use today's tools. A tool the model cannot use right now (for example web tools with no provider configured, or `mcp` with no usable server) is withheld for that run and reported to the model in a `<tool_status>` element.
+Every conversation is sent the current tool definitions, whatever tools version it started with (the current label is `archive-tools-v42`, `TOOLS_VERSION` in `backend/app/module/agent/domain/tool_catalog.py`). There is no per-conversation tool gating: old transcripts replay exactly as stored, but new calls use today's tools. A tool the model cannot use right now (for example web tools with no provider configured, or `mcp` with no usable server) is withheld for that run and reported to the model in a `<tool_status>` element.
 
 ### What a tool description says, and what a result says
 
@@ -35,7 +35,7 @@ Every request carries the definitions of every offered tool, so they are kept sh
 
 ## Summary
 
-Seventeen tools are offered.
+Eighteen tools are offered.
 
 | Tool | Group | Changes the library? | May ask the person? |
 |---|---|---|---|
@@ -48,6 +48,7 @@ Seventeen tools are offered.
 | `read_summary` | Memories and timeline | No | No |
 | `save_memory` | Memories and timeline | Writes memories, not files | Yes for `subject: "user"` (root setting); never for `subject: "agent"` |
 | `text_edit` | Changing the library | Yes (new file or new version) | Yes, if "ask before writing" is on |
+| `download_url` | Changing the library | Yes (a new file, in the background) | Yes, if "ask before writing" is on |
 | `move_file_directory` | Changing the library | Yes (paths only) | Yes, if "ask before moving" is on; always when access to shared files would change |
 | `trash` | Changing the library | `delete` and `restore` yes; `list`, `search` no | `delete` and `restore` if "ask before setting files aside" is on; `list` and `search` never |
 | `web_search` | Web | No | No |
@@ -377,7 +378,7 @@ The tool data also carries `chunk_span`, the range of the chunk (or page's first
 
 ## Changing the library
 
-All three tools here follow the Librarian access switches described above. When a switch is on, the preview card shows what will happen (a dry run of the same service code), and the approved call recomputes a **fingerprint** of what the card showed; if anything changed in between, it refuses with `approval_stale`. A call that would fail anyway fails at once and never asks.
+All four tools here follow the Librarian access switches described above. When a switch is on, the preview card shows what will happen (a dry run of the same service code), and the approved call of `text_edit`, `move_file_directory`, or `trash` recomputes a **fingerprint** of what the card showed; if anything changed in between, it refuses with `approval_stale`. (`download_url` overwrites nothing, so its card has no fingerprint.) A call that would fail anyway fails at once and never asks.
 
 ### `text_edit`
 
@@ -430,6 +431,59 @@ Offsets are characters of the original file text of the version named on the wra
 ```json
 { "file_id": 42, "old_str": "- Plant the plum tree", "new_str": "- Plant two plum trees" }
 ```
+
+### `download_url`
+
+**Purpose.** Save one file from a public web address into the File Library.
+
+**When to use.** The person asked to download, save, or keep a file from the web (a paper, a manual, a data file). Call it once per file; the call only queues the download and returns at once. The download runs in the background, the person watches its progress in the chat, and the file appears in the library when it finishes (searchable once indexed).
+
+| Parameter | Type | Required | Default / bounds |
+|---|---|---|---|
+| `url` | string | yes | 1 to 2,048 characters. A public `http` or `https` address. |
+| `folder` | string | no | 1 to 1,024 characters; default `/Downloads`. Missing folders at any depth are created. |
+| `file_name` | string | no | 1 to 240 characters, with a supported extension (for example `report.pdf`). Default: the name the server gives (`Content-Disposition`), else the last segment of the URL, else `download`; such a name without a supported extension gets the one its content type stands for (a page served as HTML becomes `name.html`). |
+
+How it works:
+
+- **Only public addresses.** The URL may not carry a user name or password, name `localhost` or a `.local`/`.internal` host, or point at a private, loopback, link-local, or other non-public address. The host is resolved once and the connection is pinned to the vetted address, so a DNS answer that changes later cannot move it. There is no home-network allowlist for downloads (unlike MCP servers), and proxy environment variables are ignored.
+- **Redirects** are followed by hand, at most 5, and each hop is checked again like the first. A redirect from `https` to plain `http` is refused.
+- **Size and time.** A download is limited to `APSOR_URL_DOWNLOAD_MAX_BYTES` (default 1 GiB), and never more than the upload limit `APSOR_MAX_UPLOAD_BYTES`, because the bytes become an ordinary upload. A declared `Content-Length` over the limit is refused before reading; a body that grows past it is stopped and the partial bytes are removed. The connect, idle-read, and whole-download timeouts are settings too (see [configuration](./configuration.md)).
+- **Where it lands.** The worker streams the body into storage and hands it to an ordinary ingestion job at `folder/name`. A name that is already taken gets a number (`report (2).pdf`), so nothing is overwritten. When indexing finishes the download is `ready` and carries the new `file_id`; if indexing fails, the download fails with the ingestion job's error code.
+- **Statuses:** `queued` → `downloading` → `ingesting` → `ready`, or `failed` / `canceled`. The person can cancel from the chat card while it is queued or downloading; a running download stops within about a second and keeps nothing.
+- A worker that stops mid-download leaves a lease that runs out; the download is queued again and tried at most 3 times in all.
+
+**Result.** Returned at once, before anything is fetched:
+
+```xml
+<download id="dl_123" download_id="123" status="queued" url="https://example.com/paper.pdf" path="/Downloads/paper.pdf"><download_note>The download runs in the background …</download_note></download>
+```
+
+`path` is the expected destination; the server's name or a taken name may still change it. The note tells the model that the download runs in the background, that the person sees its progress, that the file appears in the library when it is done and is searchable after indexing, not to call `download_url` again for the same URL, and that `read_path` and `read_file` work once it is ready. The UI-only `data` of the result carries `download_id` (an integer) and `download` (the queued download as the API returns it): the stored `pi.tool-result` entry has `data.download_id`, and the live `tool_end` event has it at `data.data.download_id`. The chat follows the download through the API below.
+
+**Errors.** Refusals of the request itself come back at once and queue nothing:
+
+| Code | Meaning |
+|---|---|
+| `url_download_invalid_url` | Not an `http`/`https` URL, carries credentials, or cannot be read. |
+| `url_download_blocked_address` | The host is local or the address is not public. |
+| `url_download_unsupported_type` | `file_name` does not end in an extension the File Library stores. |
+| `invalid_path_error` | `folder` or `file_name` is not a valid library path. |
+
+Failures while downloading are recorded on the download (its `error_code` and `error_detail`), not in the tool result: `url_download_blocked_address` (also for a redirect hop), `url_download_invalid_url` (for example an `https` to `http` redirect), `url_download_http_error` (a non-2xx answer or too many redirects), `url_download_timeout`, `url_download_too_large`, `url_download_unsupported_type` (no supported name could be derived), `url_download_failed` (the connection broke, storage was unreachable, or the last attempt was lost), `url_download_canceled`, or the ingestion job's code when indexing failed.
+
+**Approval.** Yes, if "ask before writing" is on. The card (`mode: "url_download"`) shows the URL, its host, the destination folder, the expected name and path, whether the server may still name the file, and the size limit. A request that would be refused anyway fails at once and never asks.
+
+```json
+{ "url": "https://example.com/papers/attention.pdf", "folder": "/Papers" }
+```
+
+**API.** All under `/api/v1`, owner-only (another account's download answers `404 url_download_not_found`):
+
+- `GET /url-downloads?conversation_id=` lists the account's downloads, newest first (at most 100), optionally of one conversation: `{ "downloads": [UrlDownload, ...] }`.
+- `GET /url-downloads/{download_id}` returns one `UrlDownload`: `id`, `status`, `url`, `final_url` (after redirects), `host`, `conversation_id`, `folder_path`, `file_name`, `target_path`, `bytes_done`, `bytes_total` (null when the size is unknown), `progress_pct` (null when the size is unknown), `bytes_per_second`, `mime_type`, `file_id`, `ingest_job_id`, `error_code`, `error_detail`, `cancel_requested`, `attempts`, `created_at`, `updated_at`, `started_at`, `finished_at`.
+- `GET /url-downloads/{download_id}/events` is a server-sent event stream: one `event: snapshot`, then `event: progress` frames, each a whole `UrlDownload` as JSON, and `: keepalive` comments; it ends after `ready`, `failed`, or `canceled`. Progress is written about once a second.
+- `POST /url-downloads/{download_id}/cancel` cancels a queued download at once and asks a running one to stop; it is idempotent, and a download already `ingesting` or finished is returned unchanged.
 
 ### `move_file_directory`
 

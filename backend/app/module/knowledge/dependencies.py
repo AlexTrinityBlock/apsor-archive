@@ -15,6 +15,7 @@ import asyncio
 from collections.abc import Awaitable, Callable, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import AbstractAsyncContextManager
+from datetime import timedelta
 from typing import Any, cast
 
 from fastapi import Depends, Query, Request
@@ -51,6 +52,7 @@ from app.infrastructure.database.session import (
     get_db_session,
     system_session,
 )
+from app.infrastructure.net.url_fetcher import GuardedUrlFetcher
 from app.infrastructure.queue.rabbitmq import RabbitMQJobConsumer, RabbitMQJobNotifier
 from app.module.auth.dependencies import build_auth_service
 from app.module.auth.repository.auth_repository import UserRepository
@@ -82,6 +84,7 @@ from app.module.knowledge.protocol.job_notifier_protocol import (
 from app.module.knowledge.protocol.progress_bus_protocol import (
     NullProgressBus,
     ProgressBusProtocol,
+    UrlDownloadProgressBusProtocol,
 )
 from app.module.knowledge.protocol.provider_tester_protocol import ProviderTesterProtocol
 from app.module.knowledge.protocol.secret_cipher_protocol import SecretCipherProtocol
@@ -90,6 +93,7 @@ from app.module.knowledge.protocol.text_generator_protocol import (
     BriefTextGeneratorProtocol,
     TextGeneratorProtocol,
 )
+from app.module.knowledge.protocol.url_fetcher_protocol import UrlFetcherProtocol
 from app.module.knowledge.protocol.vision_extractor_protocol import VisionExtractorProtocol
 from app.module.knowledge.repository.agent_memory_search_repository import (
     AgentMemorySearchRepository,
@@ -133,6 +137,10 @@ from app.module.knowledge.repository.storage_cleanup_repository import (
 )
 from app.module.knowledge.repository.summary_repository import SummaryRepository
 from app.module.knowledge.repository.trash_repository import TrashRepository
+from app.module.knowledge.repository.url_download_repository import (
+    UrlDownloadQueueRepository,
+    UrlDownloadRepository,
+)
 from app.module.knowledge.repository.vector_index_repository import (
     ChunkMaintenanceRepository,
     VectorIndexRepository,
@@ -204,6 +212,11 @@ from app.module.knowledge.service.text_edit_service import TextEditService, Text
 from app.module.knowledge.service.thumbnail_backfill import FileThumbnailBackfill
 from app.module.knowledge.service.timeline_service import TimelineService
 from app.module.knowledge.service.trash_service import TrashPurgeService, TrashService
+from app.module.knowledge.service.url_download_service import (
+    UrlDownloadProgressService,
+    UrlDownloadService,
+    UrlDownloadWorker,
+)
 from app.module.knowledge.service.vector_maintenance_worker import VectorMaintenanceWorker
 from app.module.knowledge.service.vector_search_service import VectorSearchSettingsService
 from app.module.knowledge.service.window_reindex_worker import (
@@ -1981,4 +1994,107 @@ def build_storage_cleanup_worker(state: State, database: Database) -> StorageCle
         owner_repository=StorageCleanupRepository,
         trash=lambda session, owner_id: build_trash_service(state, session, user_id=owner_id),
         storage=cast(FileStorageProtocol, state.storage),
+    )
+
+
+def url_download_limit(settings: Settings) -> int:
+    """The byte cap of one URL download.
+
+    ``APSOR_URL_DOWNLOAD_MAX_BYTES``, but never more than the upload limit,
+    because the ingest job the download is handed to refuses a larger file.
+    """
+    return max(1, min(settings.url_download_max_bytes, settings.max_upload_bytes))
+
+
+def _download_progress_bus(state: State) -> UrlDownloadProgressBusProtocol | None:
+    bus = getattr(state, "progress_bus", None)
+    if bus is None or not hasattr(bus, "publish_download"):
+        return None
+    return cast(UrlDownloadProgressBusProtocol, bus)
+
+
+def build_url_download_service(
+    state: State,
+    database: Database,
+    *,
+    user_id: int,
+    role: str,
+) -> UrlDownloadService:
+    """One owner's downloads on short owner sessions (agent tool and API)."""
+    settings = cast(Settings, state.settings)
+    return UrlDownloadService(
+        user_id=user_id,
+        session_scope=lambda: database.user_session(user_id, role),
+        repository=UrlDownloadRepository,
+        max_bytes=url_download_limit(settings),
+        progress_bus=_download_progress_bus(state),
+    )
+
+
+def get_url_download_service(
+    request: Request,
+    user: UserSchema = Depends(require_stateless_authenticated),
+) -> UrlDownloadService:
+    return build_url_download_service(
+        request.app.state,
+        cast(Database, request.app.state.db),
+        user_id=user.user_id,
+        role=user.role,
+    )
+
+
+def get_url_download_progress_service(
+    request: Request,
+    user: UserSchema = Depends(require_stateless_authenticated),
+) -> UrlDownloadProgressService:
+    database = cast(Database, request.app.state.db)
+    return UrlDownloadProgressService(
+        user_id=user.user_id,
+        session_scope=lambda: database.user_session(user.user_id, user.role),
+        repository=UrlDownloadRepository,
+        progress_bus=_download_progress_bus(request.app.state),
+    )
+
+
+def build_url_fetcher(state: State) -> UrlFetcherProtocol:
+    """The guarded fetcher; tests install ``app.state.url_fetcher`` (offline)."""
+    injected = getattr(state, "url_fetcher", None)
+    if injected is not None:
+        return cast(UrlFetcherProtocol, injected)
+    settings = cast(Settings, state.settings)
+    return GuardedUrlFetcher(
+        connect_timeout_seconds=settings.url_download_connect_timeout_seconds,
+        read_timeout_seconds=settings.url_download_read_timeout_seconds,
+    )
+
+
+def build_url_download_worker(state: State, database: Database) -> UrlDownloadWorker:
+    """Compose the worker-only URL download loop.
+
+    Claims and recovery run in the maintenance session and return ids only;
+    reads, progress, and the hand-over to an ingest job run in the owner's
+    ``user_session``. The lease outlasts the idle read timeout, so a quiet
+    but live connection never loses its row.
+    """
+    settings = cast(Settings, state.settings)
+
+    async def ingest_jobs(session: AsyncSession, user_id: int) -> IngestJobService:
+        return await build_ingest_job_service(state, session, user_id=user_id)
+
+    lease_seconds = max(120.0, settings.url_download_read_timeout_seconds * 2 + 30.0)
+    return UrlDownloadWorker(
+        maintenance_scope=database.maintenance_session,
+        owner_scope=_owner_scope(database),
+        queue=UrlDownloadQueueRepository,
+        repository=UrlDownloadRepository,
+        fetcher=build_url_fetcher(state),
+        storage=cast(FileStorageProtocol, state.storage),
+        ingest_jobs=ingest_jobs,
+        max_bytes=url_download_limit(settings),
+        total_timeout_seconds=settings.url_download_total_timeout_seconds,
+        lease=timedelta(seconds=lease_seconds),
+        progress_bus=_download_progress_bus(state),
+        max_attempts=settings.url_download_max_attempts,
+        poll_seconds=settings.url_download_poll_seconds,
+        concurrency=settings.url_download_concurrency,
     )

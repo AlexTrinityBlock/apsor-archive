@@ -11,8 +11,9 @@ from typing import Any, Literal
 
 Capability = Literal["write", "move", "trash"]
 
-# The tools whose calls change the owner's File Library.
-FILE_CHANGE_TOOLS = frozenset({"text_edit", "move_file_directory", "trash"})
+# The tools whose calls change the owner's File Library. ``download_url``
+# writes a new file, so the writing switch governs it like ``text_edit``.
+FILE_CHANGE_TOOLS = frozenset({"text_edit", "move_file_directory", "trash", "download_url"})
 # The trash actions that change the library; list and search never ask.
 TRASH_CHANGING_ACTIONS = frozenset({"delete", "restore"})
 
@@ -35,7 +36,7 @@ class LibrarianAccess:
 
 def file_change_capability(name: str, arguments: Mapping[str, Any]) -> Capability | None:
     """The switch that governs one tool call, or ``None`` for a call that never asks."""
-    if name == "text_edit":
+    if name in {"text_edit", "download_url"}:
         return "write"
     if name == "move_file_directory":
         return "move"

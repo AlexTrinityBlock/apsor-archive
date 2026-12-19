@@ -60,8 +60,8 @@ bytes go to object storage under an opaque key such as
 
 Everything is tagged with your `user_id`, so no other account can see any of it.
 
-**How the tables group.** The 56 application tables fall into ten groups, which
-are the numbered sections below. The 57th table, `alembic_version`, belongs to
+**How the tables group.** The 57 application tables fall into ten groups, which
+are the numbered sections below. The 58th table, `alembic_version`, belongs to
 the migration tool.
 
 | # | Group | Tables |
@@ -70,7 +70,7 @@ the migration tool.
 | 2 | Archive files and folders | `file`, `folder`, `file_thumbnail` |
 | 3 | Retrieval index | `chunk` |
 | 4 | Memories and summaries | `memory`, `memory_summary` |
-| 5 | Ingestion and maintenance jobs | `file_ingest_job`, `file_index_rebuild_job` |
+| 5 | Ingestion and maintenance jobs | `file_ingest_job`, `file_index_rebuild_job`, `url_download` |
 | 6 | Paper basket, sharing, and cleanup | `trash_entry`, `file_share`, `storage_cleanup_run`, `storage_cleanup_notice`, `storage_cleanup_tombstone` |
 | 7 | Agent conversations | `agent_conversation`, `agent_entry`, `agent_run`, `agent_approval`, `chat_upload_backfill`, `agent_web_source`, `saved_question` |
 | 8 | Agent tools and integrations | `mcp_server`, `mcp_server_tool`, `mcp_lan_host` |
@@ -652,6 +652,33 @@ file_index_rebuild_job <--rebuild_job_id-- chunk (staged chunks, not current)
   `cancelling`) per account. While running, new chunks are staged with
   `is_current = false` and this job's id so searches ignore them.
 - **Links:** parent of staged `chunk` rows through `(rebuild_job_id, user_id)`.
+
+### `url_download`
+
+- **Purpose:** one download the agent's `download_url` tool queued: the worker
+  fetches a public URL, streams it into storage, and hands it to an ordinary
+  upload ingest job.
+- **Access:** owner only (`url_download_owner`). The worker claims and recovers
+  rows in the maintenance session (ids and a fence token only) and does all
+  other work in the owner's session.
+- **Columns:** `url` (as requested, at most 2,048 characters), `final_url`
+  (after redirects), `folder_path`, `requested_file_name`, `file_name`,
+  `target_path`, `status` (`queued`, `downloading`, `ingesting`, `ready`,
+  `failed`, `canceled`), `bytes_done`, `bytes_total` (NULL when the size is
+  unknown), `bytes_per_second`, `mime_type`, `storage_key` / `storage_backend`
+  (set together, only while a partial object exists; cleared when the ingest
+  job takes the bytes over), `ingest_job_id` and `file_id` (plain ids of the
+  ingest job and the reserved file, without foreign keys, so a later delete
+  never blocks), `error_code` / `error_detail`, `cancel_requested`,
+  `attempts`, `attempt_token` and `lease_expires_at` (the fence of a running
+  attempt), and timestamps.
+- **Invariants:** every write of a running attempt carries its
+  `attempt_token`; an expired lease is requeued at most three claims in all,
+  then failed. A failed or canceled download keeps no stored object.
+- **Links:** `user_id` to `app_user` and `(conversation_id, user_id)` to
+  `agent_conversation`, both `ON DELETE CASCADE`. Account deletion lists
+  `storage_key` with the other stored objects and waits while a download holds
+  a live lease.
 
 ---
 

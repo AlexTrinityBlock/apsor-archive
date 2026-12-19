@@ -23,6 +23,7 @@ import { McpCallPreviewBody, McpListPreviewBody } from "./McpToolPreview";
 import { MemoryStepCard } from "./MemoryStepCard";
 import { MoveStepCard } from "./MoveStepCard";
 import { TrashStepCard } from "./TrashStepCard";
+import { UrlDownloadCard } from "./UrlDownloadCard";
 import { PlotBlock } from "./PlotBlock";
 import { PlotSummary } from "./PlotSummary";
 import { ResourceCard } from "./ResourceCard";
@@ -572,6 +573,18 @@ export function ToolStepCard(props: ToolStepCardProps) {
   if (props.meta.tool === "move_file_directory") {
     return (
       <MoveStepCard
+        meta={props.meta}
+        step={props.step}
+        entryId={props.entryId}
+        callId={props.callId}
+        selected={props.selected}
+        onSelect={props.onSelect}
+      />
+    );
+  }
+  if (props.meta.tool === "download_url") {
+    return (
+      <UrlDownloadCard
         meta={props.meta}
         step={props.step}
         entryId={props.entryId}

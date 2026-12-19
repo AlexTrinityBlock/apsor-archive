@@ -168,6 +168,19 @@ class Settings(BaseSettings):
     # ``apsor-archive recontextualize``. Files with more chunks than the limit
     # are indexed without context. Concurrency is shared by every job in the
     # worker process.
+    # URL downloads (the agent's download_url tool). The dedicated worker holds
+    # the HTTP connection, streams the body into storage, and hands it to an
+    # ordinary ingest job. A download is also capped by ``max_upload_bytes``,
+    # because the ingest job refuses anything larger.
+    url_download_max_bytes: int = Field(default=1024 * 1024 * 1024, ge=1)
+    url_download_connect_timeout_seconds: float = Field(default=15.0, gt=0, le=300)
+    # The longest silence between two received chunks.
+    url_download_read_timeout_seconds: float = Field(default=60.0, gt=0, le=3_600)
+    # The whole download, redirects and body included.
+    url_download_total_timeout_seconds: float = Field(default=3_600.0, gt=0, le=86_400)
+    url_download_max_attempts: int = Field(default=3, ge=1, le=10)
+    url_download_poll_seconds: float = Field(default=1.0, gt=0, le=60)
+    url_download_concurrency: int = Field(default=2, ge=1, le=16)
     contextual_retrieval_enabled: bool = True
     contextual_retrieval_max_chunks: int = Field(default=2_000, ge=0)
     contextual_retrieval_concurrency: int = Field(default=4, ge=1, le=32)

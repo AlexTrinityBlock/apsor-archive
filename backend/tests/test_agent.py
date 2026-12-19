@@ -87,7 +87,7 @@ READ_USAGE = {
     "prompt_cache_miss_tokens": 7,
 }
 PROMPT_VERSION = "archive-agent-v35"
-TOOLS_VERSION = "archive-tools-v41"
+TOOLS_VERSION = "archive-tools-v42"
 PAGE_KEY = "/library"
 PAGE_PATH = "/library"
 PAGE_TITLE = "File Library"
@@ -106,6 +106,7 @@ TOOL_NAMES = [
     "text_edit",
     "move_file_directory",
     "trash",
+    "download_url",
     "calculate",
     "render_plot",
     "web_search",

@@ -44,6 +44,7 @@ from app.module.agent.domain.plot_spec_domain import (
 from app.module.agent.domain.tool_args import (
     CalculateArgs,
     CompanionActionArgs,
+    DownloadUrlArgs,
     HistoryMessageArgs,
     HistoryMessageScopedArgs,
     McpArgs,
@@ -70,6 +71,7 @@ from app.module.agent.domain.tool_args import (
 )
 from app.module.agent.domain.tool_catalog import (
     DEFAULT_SEARCH_RESULT_NUMBER,
+    DOWNLOAD_URL_TOOL_NAME,
     MCP_TOOL_NAMES,
     MOVE_TOOL_NAME,
     TOOL_SPECS,
@@ -104,6 +106,7 @@ from app.module.agent.exception.domain_error import (
     AgentError,
     AgentSelfScopeUnavailableError,
     AgentTextEditUnavailableError,
+    AgentUrlDownloadUnavailableError,
     MemoryNotFoundInScopeError,
 )
 from app.module.agent.protocol.companion_protocol import (
@@ -122,6 +125,7 @@ from app.module.agent.protocol.tool_service_protocol import (
 from app.module.agent.service.file_approval import (
     STALE_CODE,
     current_fingerprint,
+    download_url_preview,
     move_changes_access,
     move_preview,
     text_edit_preview,
@@ -165,6 +169,7 @@ from app.module.knowledge.exception.domain_error import (
     TextEditAmbiguousMatchError,
     TextEditNoMatchError,
     TextEditSpan,
+    UrlDownloadError,
 )
 from app.module.knowledge.schema.file_schema import (
     ChunkGrepHitSchema,
@@ -290,6 +295,16 @@ SEARCH_NOTE = (
 )
 # Notes on a timeline (archive-tools-v41): how to read the rest of it.
 TIMELINE_DAY_MORE_NOTE = "This day has more events: read on with page=next_page."
+# Fixed note after a queued download (archive-tools-v42): the result explains
+# what happens next, so the tool description does not have to.
+DOWNLOAD_NOTE = (
+    "The download runs in the background and the person sees its progress in the "
+    "chat; this call does not wait for it. The file appears in the File Library "
+    "when the download finishes and is searchable after indexing. Its name may "
+    "still change: the server may name the file, and a name already taken gets a "
+    "number. Do not call download_url again for this URL. Once it is ready, "
+    "read_path lists it in its folder and read_file opens it."
+)
 TIMELINE_SAMPLED_NOTE = (
     "A sampled overview: a few events of each kind spread over the range, with "
     "counts of the rest. Read one day with day_range=1 to list all of its events."
@@ -374,6 +389,8 @@ class AgentToolRegistry:
                     card = await move_preview(parsed, services)
                 elif isinstance(parsed, TrashArgs):
                     card = await trash_preview(parsed, services)
+                elif isinstance(parsed, DownloadUrlArgs):
+                    card = download_url_preview(parsed, services)
                 if card is not None:
                     # The stored approval says which rules it was made under:
                     # one without this mark predates file ids (legacy_path).
@@ -949,6 +966,8 @@ async def _dispatch(
         return await run_trash(args, services, legacy_path=legacy_path)
     if name == MOVE_TOOL_NAME and isinstance(args, MoveFileDirectoryArgs):
         return await run_move(args, services)
+    if name == DOWNLOAD_URL_TOOL_NAME and isinstance(args, DownloadUrlArgs):
+        return await _download_url(args, services)
     if name == "present_resource" and isinstance(args, PresentResourceArgs):
         return await _present_resource(args, services)
     if name == "calculate" and isinstance(args, CalculateArgs):
@@ -962,6 +981,38 @@ async def _dispatch(
     if name == "companion_action" and isinstance(args, CompanionActionArgs):
         return await _companion_action(args)
     raise ValueError(f"No handler is registered for tool {name!r}.")
+
+
+async def _download_url(
+    args: DownloadUrlArgs,
+    services: AgentToolServices,
+) -> tuple[str, dict[str, Any], None]:
+    """Queue one download and return at once; the worker runs it.
+
+    ``data.download_id`` (and the whole queued row in ``data.download``) lets
+    the chat render the live download card, also after a reload.
+    """
+    if services.url_downloads is None:
+        raise AgentUrlDownloadUnavailableError()
+    download = await services.url_downloads.enqueue(
+        args.url, folder=args.folder, file_name=args.file_name
+    )
+    element = attributes(
+        {
+            "id": f"dl_{download.id}",
+            "download_id": download.id,
+            "status": download.status,
+            "url": download.url,
+            "path": download.target_path,
+        }
+    )
+    note = f"<download_note>{xml_text(DOWNLOAD_NOTE)}</download_note>"
+    content = f"<download{element}>{note}</download>"
+    data: dict[str, Any] = {
+        "download_id": download.id,
+        "download": download.model_dump(mode="json"),
+    }
+    return content, data, None
 
 
 def _search_limits(
@@ -3648,6 +3699,9 @@ def _exception_code(exc: Exception) -> str:
         return "memory_not_found"
     if isinstance(exc, AgentApprovalStaleError):
         return STALE_CODE
+    if isinstance(exc, UrlDownloadError):
+        # The download codes are the stable API codes (url_download_*).
+        return exc.code
     return re.sub(r"(?<!^)(?=[A-Z])", "_", type(exc).__name__).lower()
 
 

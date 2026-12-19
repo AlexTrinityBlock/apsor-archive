@@ -21,6 +21,10 @@ describe("toolStepLabel", () => {
     expect(toolStepLabel("read_file", "file", t)).toBe("read_file");
   });
 
+  test("names a download step", () => {
+    expect(toolStepLabel("download_url", null, t)).toBe("chat.urlDownload.label");
+  });
+
   test("falls back to the generic result label for a missing tool", () => {
     expect(toolStepLabel(null, null, t)).toBe("chat.tool.resultFallback");
   });

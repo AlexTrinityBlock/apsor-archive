@@ -322,7 +322,7 @@ The schema follows three rules: source metadata lives in its owning table, the
 unified chunk table stores only the source key, and every private row carries
 exactly one owner. Files, folders, memories, summaries, and agent history
 entries all feed one `chunk` table (text plus embedding; no stored keyword
-index). There are 56 application tables. Private tables carry `user_id` with forced
+index). There are 57 application tables. Private tables carry `user_id` with forced
 row-level security; global configuration tables are read-all and root-write; the
 auth tables (`app_user`, `user_session`) sit outside RLS because sign-in happens
 before a user context exists. The one root-only table is `storage_cleanup_run`.
