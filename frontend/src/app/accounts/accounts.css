@@ -920,9 +920,11 @@
   line-height: 1.55;
 }
 
+/* One column, read top to bottom: each backup sits right under the slot it
+   backs, so every endpoint's details get the full width. */
 .accounts-model__slots {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
   align-items: start;
 }
@@ -939,8 +941,11 @@
   border-radius: 4px;
 }
 
-/* A backup sits beside its slot; the dashed edge marks it optional. */
+/* A backup belongs to the slot above it: indented and pulled closer, with a
+   dashed edge that marks it optional. */
 .accounts-model__slot--backup {
+  margin-top: -6px;
+  margin-left: 24px;
   background: transparent;
   border-style: dashed;
 }
@@ -1200,9 +1205,12 @@
   }
 
   .account-card__model-grid,
-  .accounts-model__slots,
   .accounts-model__budget-grid {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .accounts-model__slot--backup {
+    margin-left: 12px;
   }
 
   .accounts-quota {
