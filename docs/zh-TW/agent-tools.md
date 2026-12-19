@@ -20,13 +20,13 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 
 ### 哪些工具會更動你的檔案庫、哪些可能詢問你
 
-更動檔案庫（File Library）的工具（`text_edit`、`move_file_directory`、`trash` 的 delete／restore）遵循你的**館員權限（Librarian access）**設定（三個個人開關：寫入前詢問、移動前詢問、收進紙簍前詢問）。預設為自動。開關開啟時，該呼叫會在聊天中暫停成一張核准卡片，預覽將會發生的確切內容；若你拒絕，不會有任何更動，且模型會被告知。無論如何這些工具一律會提供。若某次移動會改變透過共享資料夾能看到檔案的人，不論開關為何都一定會詢問。agent 能做的事沒有一項會永久抹除任何東西：刪除只是移到紙簍，只有你能永久刪除。
+更動檔案庫（File Library）的工具（`text_edit`、`download_url`、`move_file_directory`、`trash` 的 delete／restore）遵循你的**館員權限（Librarian access）**設定（三個個人開關：寫入前詢問、移動前詢問、收進紙簍前詢問）。預設為自動。開關開啟時，該呼叫會在聊天中暫停成一張核准卡片，預覽將會發生的確切內容；若你拒絕，不會有任何更動，且模型會被告知。無論如何這些工具一律會提供。若某次移動會改變透過共享資料夾能看到檔案的人，不論開關為何都一定會詢問。agent 能做的事沒有一項會永久抹除任何東西：刪除只是移到紙簍，只有你能永久刪除。
 
 針對你的檔案庫的 `save_memory` 與 `mcp` 工具呼叫有各自的核准規則（見各自章節）。
 
 ### 工具永遠是最新版
 
-每個對話收到的都是目前的工具定義，無論它是以哪個工具版本開始的（目前標籤為 `archive-tools-v41`，即 `backend/app/module/agent/domain/tool_catalog.py` 中的 `TOOLS_VERSION`）。沒有逐對話的工具限制：舊的對話紀錄依原樣重播，但新的呼叫使用今天的工具。模型此刻無法使用的工具（例如沒有設定提供者時的網路工具，或沒有可用伺服器時的 `mcp`）會在該次執行中被隱藏，並以 `<tool_status>` 元素告知模型。
+每個對話收到的都是目前的工具定義，無論它是以哪個工具版本開始的（目前標籤為 `archive-tools-v42`，即 `backend/app/module/agent/domain/tool_catalog.py` 中的 `TOOLS_VERSION`）。沒有逐對話的工具限制：舊的對話紀錄依原樣重播，但新的呼叫使用今天的工具。模型此刻無法使用的工具（例如沒有設定提供者時的網路工具，或沒有可用伺服器時的 `mcp`）會在該次執行中被隱藏，並以 `<tool_status>` 元素告知模型。
 
 ### 工具說明寫什麼，結果寫什麼
 
@@ -34,7 +34,7 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 
 ## 總覽
 
-共提供十七個工具。
+共提供十八個工具。
 
 | 工具 | 分組 | 更動檔案庫？ | 可能詢問使用者？ |
 |---|---|---|---|
@@ -47,6 +47,7 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 | `read_summary` | 記憶與時間軸 | 否 | 否 |
 | `save_memory` | 記憶與時間軸 | 寫入記憶，不寫檔案 | `subject: "user"` 會（root 設定）；`subject: "agent"` 永不 |
 | `text_edit` | 更動檔案庫 | 是（新檔案或新版本） | 會，若開啟「寫入前詢問」 |
+| `download_url` | 更動檔案庫 | 是（新檔案，在背景進行） | 會，若開啟「寫入前詢問」 |
 | `move_file_directory` | 更動檔案庫 | 是（只改路徑） | 會，若開啟「移動前詢問」；若會改變共享檔案的存取權則一律詢問 |
 | `trash` | 更動檔案庫 | `delete` 與 `restore` 是；`list`、`search` 否 | `delete` 與 `restore` 在開啟「收進紙簍前詢問」時會；`list` 與 `search` 永不 |
 | `web_search` | 網路 | 否 | 否 |
@@ -376,7 +377,7 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 
 ## 更動檔案庫
 
-這裡的三個工具都遵循上述館員權限開關。開關開啟時，預覽卡片會顯示將發生的事（以同一份服務程式碼做的試跑），而已核准的呼叫會重新計算卡片所示內容的**指紋（fingerprint）**；若期間有任何改變，便以 `approval_stale` 拒絕。本來就會失敗的呼叫會立刻失敗，不會詢問。
+這裡的四個工具都遵循上述館員權限開關。開關開啟時，預覽卡片會顯示將發生的事（以同一份服務程式碼做的試跑），而 `text_edit`、`move_file_directory` 或 `trash` 已核准的呼叫會重新計算卡片所示內容的**指紋（fingerprint）**；若期間有任何改變，便以 `approval_stale` 拒絕。（`download_url` 不會覆蓋任何東西，因此它的卡片沒有指紋。）本來就會失敗的呼叫會立刻失敗，不會詢問。
 
 ### `text_edit`
 
@@ -429,6 +430,59 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 ```json
 { "file_id": 42, "old_str": "- Plant the plum tree", "new_str": "- Plant two plum trees" }
 ```
+
+### `download_url`
+
+**用途。** 把一個公開網址上的檔案存進檔案庫。
+
+**何時使用。** 使用者要求從網路下載、儲存或保留一個檔案（一篇論文、一份手冊、一個資料檔）。每個檔案只呼叫一次；這個呼叫只會把下載排入佇列並立刻回傳。下載在背景執行，使用者會在聊天中看到進度，完成後檔案就會出現在檔案庫中（索引完成後即可搜尋）。
+
+| 參數 | 型別 | 必填 | 預設／範圍 |
+|---|---|---|---|
+| `url` | 字串 | 是 | 1 到 2,048 個字元。公開的 `http` 或 `https` 網址。 |
+| `folder` | 字串 | 否 | 1 到 1,024 個字元；預設 `/Downloads`。任何深度缺少的資料夾都會被建立。 |
+| `file_name` | 字串 | 否 | 1 到 240 個字元，需帶有支援的副檔名（例如 `report.pdf`）。預設：伺服器給的名稱（`Content-Disposition`），否則用網址的最後一段，再否則用 `download`；這類名稱若沒有支援的副檔名，會補上其內容類型所對應的副檔名（以 HTML 提供的頁面會變成 `name.html`）。 |
+
+運作方式：
+
+- **只限公開位址。** 網址不可帶使用者名稱或密碼，不可指名 `localhost` 或 `.local`／`.internal` 主機，也不可指向私有、loopback、link-local 或其他非公開位址。主機只解析一次，連線會固定在已審核的位址上，因此之後改變的 DNS 回應無法把它移走。下載沒有家用網路允許清單（與 MCP 伺服器不同），且會忽略 proxy 環境變數。
+- **重新導向**以手動方式跟隨，最多 5 次，每一跳都像第一跳一樣再檢查一次。從 `https` 導向純 `http` 會被拒絕。
+- **大小與時間。** 一次下載的上限為 `APSOR_URL_DOWNLOAD_MAX_BYTES`（預設 1 GiB），且絕不超過上傳上限 `APSOR_MAX_UPLOAD_BYTES`，因為這些位元組會成為一次普通上傳。宣告的 `Content-Length` 超過上限時會在讀取前就被拒絕；內容在傳輸中超過上限時會被中止，且部分位元組會被移除。連線、閒置讀取與整體下載的逾時也都是設定（見[設定](./configuration.md)）。
+- **存放位置。** worker 把內容串流進儲存空間，再交給 `folder/name` 的一個普通匯入工作。已被占用的名稱會加上編號（`report (2).pdf`），因此不會覆蓋任何東西。索引完成時下載變成 `ready` 並帶有新的 `file_id`；若索引失敗，下載會以匯入工作的錯誤代碼失敗。
+- **狀態：** `queued` → `downloading` → `ingesting` → `ready`，或 `failed`／`canceled`。使用者可在下載排隊或進行中時從聊天卡片取消；進行中的下載約在一秒內停止，且不保留任何東西。
+- 下載途中停止的 worker 會留下一個逐漸到期的租約（lease）；該下載會被重新排入佇列，總共最多嘗試 3 次。
+
+**結果。** 在抓取任何東西之前立刻回傳：
+
+```xml
+<download id="dl_123" download_id="123" status="queued" url="https://example.com/paper.pdf" path="/Downloads/paper.pdf"><download_note>The download runs in the background …</download_note></download>
+```
+
+`path` 是預期的目的地；伺服器給的名稱或名稱已被占用時仍可能改變它。這段說明會告訴模型：下載在背景執行、使用者看得到進度、完成後檔案會出現在檔案庫且索引後可搜尋、不要對同一網址再次呼叫 `download_url`，以及檔案就緒後 `read_path` 與 `read_file` 即可使用。結果中僅供介面使用的 `data` 帶有 `download_id`（整數）與 `download`（API 所回傳的已排隊下載）：儲存的 `pi.tool-result` 項目有 `data.download_id`，即時的 `tool_end` 事件則在 `data.data.download_id`。聊天介面會透過下方的 API 追蹤這次下載。
+
+**錯誤。** 請求本身被拒絕時會立刻回傳，且不會排入任何東西：
+
+| 代碼 | 意義 |
+|---|---|
+| `url_download_invalid_url` | 不是 `http`／`https` 網址、帶有帳密，或無法解讀。 |
+| `url_download_blocked_address` | 主機是本機名稱，或位址不是公開的。 |
+| `url_download_unsupported_type` | `file_name` 的結尾不是檔案庫會儲存的副檔名。 |
+| `invalid_path_error` | `folder` 或 `file_name` 不是有效的檔案庫路徑。 |
+
+下載過程中的失敗會記錄在下載本身（其 `error_code` 與 `error_detail`），而不是工具結果中：`url_download_blocked_address`（重新導向的某一跳也算）、`url_download_invalid_url`（例如從 `https` 導向 `http`）、`url_download_http_error`（非 2xx 的回應或重新導向次數過多）、`url_download_timeout`、`url_download_too_large`、`url_download_unsupported_type`（無法得出受支援的名稱）、`url_download_failed`（連線中斷、儲存空間無法連上，或最後一次嘗試遺失）、`url_download_canceled`，或索引失敗時匯入工作的代碼。
+
+**核准。** 會，若開啟「寫入前詢問」。卡片（`mode: "url_download"`）會顯示網址、其主機、目的資料夾、預期的名稱與路徑、伺服器是否仍可能為檔案命名，以及大小上限。本來就會被拒絕的請求會立刻失敗，不會詢問。
+
+```json
+{ "url": "https://example.com/papers/attention.pdf", "folder": "/Papers" }
+```
+
+**API。** 全部位於 `/api/v1` 之下，僅限擁有者（其他帳號的下載回應 `404 url_download_not_found`）：
+
+- `GET /url-downloads?conversation_id=` 列出帳號的下載，最新的在前（最多 100 筆），可只列某個對話的：`{ "downloads": [UrlDownload, ...] }`。
+- `GET /url-downloads/{download_id}` 回傳一筆 `UrlDownload`：`id`、`status`、`url`、`final_url`（重新導向之後）、`host`、`conversation_id`、`folder_path`、`file_name`、`target_path`、`bytes_done`、`bytes_total`（大小未知時為 null）、`progress_pct`（大小未知時為 null）、`bytes_per_second`、`mime_type`、`file_id`、`ingest_job_id`、`error_code`、`error_detail`、`cancel_requested`、`attempts`、`created_at`、`updated_at`、`started_at`、`finished_at`。
+- `GET /url-downloads/{download_id}/events` 是 server-sent events 串流：一個 `event: snapshot`，接著是 `event: progress` 訊框（每個都是完整的 `UrlDownload` JSON），以及 `: keepalive` 註解；在 `ready`、`failed` 或 `canceled` 之後結束。進度大約每秒寫入一次。
+- `POST /url-downloads/{download_id}/cancel` 會立刻取消排隊中的下載，並要求進行中的下載停止；它是冪等的，已在 `ingesting` 或已結束的下載會原樣回傳。
 
 ### `move_file_directory`
 

@@ -81,7 +81,7 @@ class ChatUploadService:
         )
         try:
             folder = await self.ensure_folder(folder_name)
-            path = await self._free_path(folder.path, name)
+            path = await self.free_path(folder.path, name)
         except Exception:
             await self.ingest_jobs.discard_staged(staged)
             raise
@@ -134,7 +134,7 @@ class ChatUploadService:
             return folder
         raise TreePathConflictError("/" + base)
 
-    async def _free_path(self, folder_path: str, name: str) -> str:
+    async def free_path(self, folder_path: str, name: str) -> str:
         """The first ``name`` variant in the folder that no file, folder, or job holds.
 
         Each candidate's path lock is held until the transaction ends, so two

@@ -11,6 +11,7 @@ from contextlib import AbstractAsyncContextManager
 from typing import Protocol
 
 from app.module.knowledge.schema.file_schema import IngestProgressEventSchema
+from app.module.knowledge.schema.url_download_schema import UrlDownloadProgressEventSchema
 
 
 class ProgressBusUnavailable(RuntimeError):
@@ -44,6 +45,25 @@ class ProgressBusProtocol(Protocol):
         ...
 
 
+class UrlDownloadProgressBusProtocol(Protocol):
+    """Publish and subscribe to compact URL-download progress events.
+
+    The ``url_download`` row stays the source of truth; a lost event costs one
+    UI update and the stream falls back to short owner-scoped polling.
+    """
+
+    async def publish_download(self, event: UrlDownloadProgressEventSchema) -> None:
+        """Publish one event. Implementations must not raise on a broken broker."""
+        ...
+
+    def subscribe_download(
+        self,
+        download_id: int,
+    ) -> AbstractAsyncContextManager[AsyncIterator[UrlDownloadProgressEventSchema]]:
+        """Open one dedicated subscription for a download."""
+        ...
+
+
 class NullProgressBus:
     """No-op publisher for memory-only deployments and tests."""
 
@@ -58,6 +78,17 @@ class NullProgressBus:
             f"Live ingestion progress is unavailable for job {job_id}."
         )
 
+    async def publish_download(self, event: UrlDownloadProgressEventSchema) -> None:
+        del event
+
+    def subscribe_download(
+        self,
+        download_id: int,
+    ) -> AbstractAsyncContextManager[AsyncIterator[UrlDownloadProgressEventSchema]]:
+        raise ProgressBusUnavailable(
+            f"Live download progress is unavailable for download {download_id}."
+        )
+
     async def close(self) -> None:
         return None
 
@@ -66,4 +97,5 @@ __all__ = [
     "NullProgressBus",
     "ProgressBusProtocol",
     "ProgressBusUnavailable",
+    "UrlDownloadProgressBusProtocol",
 ]

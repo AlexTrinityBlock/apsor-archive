@@ -1093,3 +1093,19 @@ GitHub-Flavored Markdown 措辭，回應也會帶回警告。
 擷取與索引成功後建立新檔案版本；在此之前，舊版本仍是最新且可讀取。原始
 位元組會共用，不會被工作複製或刪除。若路徑已變更，或已有較新的上傳成為
 最新，工作會以 `409 ingest_source_stale` 失敗，較新的檔案維持最新。
+
+#### 網址下載
+
+agent 的 `download_url` 工具會把下載排入佇列；專用的 worker 負責抓取、將它串流進儲存
+空間，再交給一個普通的上傳匯入工作（[agent 工具](./agent-tools.md#download_url)）。
+只能連到公開的網際網路位址：下載沒有家用網路允許清單，且會忽略 proxy 環境變數。
+
+| 變數 | 預設 | 意義 |
+|---|---|---|
+| `APSOR_URL_DOWNLOAD_MAX_BYTES` | `1073741824`（1 GiB） | 最大的下載量。實際上限絕不超過 `APSOR_MAX_UPLOAD_BYTES`，因為匯入工作會拒絕更大的檔案。 |
+| `APSOR_URL_DOWNLOAD_CONNECT_TIMEOUT_SECONDS` | `15` | 連線到伺服器（每一跳重新導向）。 |
+| `APSOR_URL_DOWNLOAD_READ_TIMEOUT_SECONDS` | `60` | 兩次收到資料之間最長的靜默時間。 |
+| `APSOR_URL_DOWNLOAD_TOTAL_TIMEOUT_SECONDS` | `3600` | 整個下載，包含重新導向與內容。 |
+| `APSOR_URL_DOWNLOAD_MAX_ATTEMPTS` | `3` | 一個下載在遺失的 worker 讓它失敗之前可被認領的次數。 |
+| `APSOR_URL_DOWNLOAD_POLL_SECONDS` | `1` | worker 多久找一次排隊中的下載。 |
+| `APSOR_URL_DOWNLOAD_CONCURRENCY` | `2` | 一個 worker 同時執行的下載數。 |

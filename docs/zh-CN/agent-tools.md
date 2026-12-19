@@ -20,13 +20,13 @@
 
 ### 哪些工具会更改你的文件库、哪些可能询问你
 
-更改文件库（File Library）的工具（`text_edit`、`move_file_directory`、`trash` 的 delete／restore）遵循你的**馆员权限（Librarian access）**设置（三个个人开关：写入前询问、移动前询问、放入纸篓前询问）。默认为自动。开关开启时，该调用会在聊天中暂停成一张批准卡片，预览将会发生的确切内容；若你拒绝，不会有任何更改，且模型会被告知。无论如何这些工具一律会提供。若某次移动会改变通过共享文件夹能看到文件的人，不论开关如何都一定会询问。代理能做的事没有一项会永久抹除任何东西：删除只是移到纸篓，只有你能永久删除。
+更改文件库（File Library）的工具（`text_edit`、`download_url`、`move_file_directory`、`trash` 的 delete／restore）遵循你的**馆员权限（Librarian access）**设置（三个个人开关：写入前询问、移动前询问、放入纸篓前询问）。默认为自动。开关开启时，该调用会在聊天中暂停成一张批准卡片，预览将会发生的确切内容；若你拒绝，不会有任何更改，且模型会被告知。无论如何这些工具一律会提供。若某次移动会改变通过共享文件夹能看到文件的人，不论开关如何都一定会询问。代理能做的事没有一项会永久抹除任何东西：删除只是移到纸篓，只有你能永久删除。
 
 针对你的档案馆的 `save_memory` 与 `mcp` 工具调用有各自的批准规则（见各自章节）。
 
 ### 工具永远是最新版
 
-每个对话收到的都是当前的工具定义，无论它是以哪个工具版本开始的（当前标签为 `archive-tools-v41`，即 `backend/app/module/agent/domain/tool_catalog.py` 中的 `TOOLS_VERSION`）。没有按对话的工具限制：旧的对话记录按原样重放，但新的调用使用今天的工具。模型此刻无法使用的工具（例如没有配置供应商时的网络工具，或没有可用服务器时的 `mcp`）会在该次运行中被隐藏，并以 `<tool_status>` 元素告知模型。
+每个对话收到的都是当前的工具定义，无论它是以哪个工具版本开始的（当前标签为 `archive-tools-v42`，即 `backend/app/module/agent/domain/tool_catalog.py` 中的 `TOOLS_VERSION`）。没有按对话的工具限制：旧的对话记录按原样重放，但新的调用使用今天的工具。模型此刻无法使用的工具（例如没有配置供应商时的网络工具，或没有可用服务器时的 `mcp`）会在该次运行中被隐藏，并以 `<tool_status>` 元素告知模型。
 
 ### 工具说明写什么，结果写什么
 
@@ -34,7 +34,7 @@
 
 ## 总览
 
-共提供十七个工具。
+共提供十八个工具。
 
 | 工具 | 分组 | 更改文件库？ | 可能询问用户？ |
 |---|---|---|---|
@@ -47,6 +47,7 @@
 | `read_summary` | 记忆与时间线 | 否 | 否 |
 | `save_memory` | 记忆与时间线 | 写入记忆，不写文件 | `subject: "user"` 会（root 设置）；`subject: "agent"` 永不 |
 | `text_edit` | 更改文件库 | 是（新文件或新版本） | 会，若开启“写入前询问” |
+| `download_url` | 更改文件库 | 是（新文件，在后台进行） | 会，若开启“写入前询问” |
 | `move_file_directory` | 更改文件库 | 是（只改路径） | 会，若开启“移动前询问”；若会改变共享文件的访问权则一律询问 |
 | `trash` | 更改文件库 | `delete` 与 `restore` 是；`list`、`search` 否 | `delete` 与 `restore` 在开启“放入纸篓前询问”时会；`list` 与 `search` 永不 |
 | `web_search` | 网络 | 否 | 否 |
@@ -376,7 +377,7 @@
 
 ## 更改文件库
 
-这里的三个工具都遵循上述馆员权限开关。开关开启时，预览卡片会显示将发生的事（以同一份服务代码做的试运行），而已批准的调用会重新计算卡片所示内容的**指纹（fingerprint）**；若期间有任何改变，便以 `approval_stale` 拒绝。本来就会失败的调用会立刻失败，不会询问。
+这里的四个工具都遵循上述馆员权限开关。开关开启时，预览卡片会显示将发生的事（以同一份服务代码做的试运行），而 `text_edit`、`move_file_directory` 或 `trash` 已批准的调用会重新计算卡片所示内容的**指纹（fingerprint）**；若期间有任何改变，便以 `approval_stale` 拒绝。（`download_url` 不会覆盖任何东西，因此它的卡片没有指纹。）本来就会失败的调用会立刻失败，不会询问。
 
 ### `text_edit`
 
@@ -429,6 +430,59 @@
 ```json
 { "file_id": 42, "old_str": "- Plant the plum tree", "new_str": "- Plant two plum trees" }
 ```
+
+### `download_url`
+
+**用途。** 把一个公开网址上的文件存进文件库。
+
+**何时使用。** 用户要求从网络下载、保存或保留一个文件（一篇论文、一份手册、一个数据文件）。每个文件只调用一次；这个调用只会把下载排入队列并立刻返回。下载在后台运行，用户会在聊天中看到进度，完成后文件就会出现在文件库中（索引完成后即可搜索）。
+
+| 参数 | 类型 | 必填 | 默认／范围 |
+|---|---|---|---|
+| `url` | 字符串 | 是 | 1 到 2,048 个字符。公开的 `http` 或 `https` 网址。 |
+| `folder` | 字符串 | 否 | 1 到 1,024 个字符；默认 `/Downloads`。任何深度缺少的文件夹都会被创建。 |
+| `file_name` | 字符串 | 否 | 1 到 240 个字符，需带有支持的扩展名（例如 `report.pdf`）。默认：服务器给的名称（`Content-Disposition`），否则用网址的最后一段，再否则用 `download`；这类名称若没有支持的扩展名，会补上其内容类型所对应的扩展名（以 HTML 提供的页面会变成 `name.html`）。 |
+
+工作方式：
+
+- **只限公开地址。** 网址不可带用户名或密码，不可指名 `localhost` 或 `.local`／`.internal` 主机，也不可指向私有、loopback、link-local 或其他非公开地址。主机只解析一次，连接会固定在已审核的地址上，因此之后改变的 DNS 应答无法把它移走。下载没有家庭网络允许列表（与 MCP 服务器不同），且会忽略 proxy 环境变量。
+- **重定向**以手动方式跟随，最多 5 次，每一跳都像第一跳一样再检查一次。从 `https` 重定向到纯 `http` 会被拒绝。
+- **大小与时间。** 一次下载的上限为 `APSOR_URL_DOWNLOAD_MAX_BYTES`（默认 1 GiB），且绝不超过上传上限 `APSOR_MAX_UPLOAD_BYTES`，因为这些字节会成为一次普通上传。声明的 `Content-Length` 超过上限时会在读取前就被拒绝；内容在传输中超过上限时会被中止，且部分字节会被移除。连接、空闲读取与整体下载的超时也都是设置（见[配置](./configuration.md)）。
+- **存放位置。** worker 把内容流式写入存储，再交给 `folder/name` 的一个普通导入任务。已被占用的名称会加上编号（`report (2).pdf`），因此不会覆盖任何东西。索引完成时下载变成 `ready` 并带有新的 `file_id`；若索引失败，下载会以导入任务的错误代码失败。
+- **状态：** `queued` → `downloading` → `ingesting` → `ready`，或 `failed`／`canceled`。用户可在下载排队或进行中时从聊天卡片取消；进行中的下载约在一秒内停止，且不保留任何东西。
+- 下载途中停止的 worker 会留下一个逐渐到期的租约（lease）；该下载会被重新排入队列，总共最多尝试 3 次。
+
+**结果。** 在抓取任何东西之前立刻返回：
+
+```xml
+<download id="dl_123" download_id="123" status="queued" url="https://example.com/paper.pdf" path="/Downloads/paper.pdf"><download_note>The download runs in the background …</download_note></download>
+```
+
+`path` 是预期的目的地；服务器给的名称或名称已被占用时仍可能改变它。这段说明会告诉模型：下载在后台运行、用户看得到进度、完成后文件会出现在文件库且索引后可搜索、不要对同一网址再次调用 `download_url`，以及文件就绪后 `read_path` 与 `read_file` 即可使用。结果中仅供界面使用的 `data` 带有 `download_id`（整数）与 `download`（API 所返回的已排队下载）：存储的 `pi.tool-result` 条目有 `data.download_id`，实时的 `tool_end` 事件则在 `data.data.download_id`。聊天界面会通过下方的 API 跟踪这次下载。
+
+**错误。** 请求本身被拒绝时会立刻返回，且不会排入任何东西：
+
+| 代码 | 含义 |
+|---|---|
+| `url_download_invalid_url` | 不是 `http`／`https` 网址、带有账号密码，或无法解读。 |
+| `url_download_blocked_address` | 主机是本机名称，或地址不是公开的。 |
+| `url_download_unsupported_type` | `file_name` 的结尾不是文件库会存储的扩展名。 |
+| `invalid_path_error` | `folder` 或 `file_name` 不是有效的文件库路径。 |
+
+下载过程中的失败会记录在下载本身（其 `error_code` 与 `error_detail`），而不是工具结果中：`url_download_blocked_address`（重定向的某一跳也算）、`url_download_invalid_url`（例如从 `https` 重定向到 `http`）、`url_download_http_error`（非 2xx 的响应或重定向次数过多）、`url_download_timeout`、`url_download_too_large`、`url_download_unsupported_type`（无法得出受支持的名称）、`url_download_failed`（连接中断、存储无法连上，或最后一次尝试丢失）、`url_download_canceled`，或索引失败时导入任务的代码。
+
+**批准。** 会，若开启“写入前询问”。卡片（`mode: "url_download"`）会显示网址、其主机、目标文件夹、预期的名称与路径、服务器是否仍可能为文件命名，以及大小上限。本来就会被拒绝的请求会立刻失败，不会询问。
+
+```json
+{ "url": "https://example.com/papers/attention.pdf", "folder": "/Papers" }
+```
+
+**API。** 全部位于 `/api/v1` 之下，仅限所有者（其他账号的下载响应 `404 url_download_not_found`）：
+
+- `GET /url-downloads?conversation_id=` 列出账号的下载，最新的在前（最多 100 条），可只列某个对话的：`{ "downloads": [UrlDownload, ...] }`。
+- `GET /url-downloads/{download_id}` 返回一条 `UrlDownload`：`id`、`status`、`url`、`final_url`（重定向之后）、`host`、`conversation_id`、`folder_path`、`file_name`、`target_path`、`bytes_done`、`bytes_total`（大小未知时为 null）、`progress_pct`（大小未知时为 null）、`bytes_per_second`、`mime_type`、`file_id`、`ingest_job_id`、`error_code`、`error_detail`、`cancel_requested`、`attempts`、`created_at`、`updated_at`、`started_at`、`finished_at`。
+- `GET /url-downloads/{download_id}/events` 是 server-sent events 流：一个 `event: snapshot`，接着是 `event: progress` 帧（每个都是完整的 `UrlDownload` JSON），以及 `: keepalive` 注释；在 `ready`、`failed` 或 `canceled` 之后结束。进度大约每秒写入一次。
+- `POST /url-downloads/{download_id}/cancel` 会立刻取消排队中的下载，并要求进行中的下载停止；它是幂等的，已在 `ingesting` 或已结束的下载会原样返回。
 
 ### `move_file_directory`
 

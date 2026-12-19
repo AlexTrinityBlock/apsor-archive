@@ -17,11 +17,17 @@ import hashlib
 import json
 from typing import Any
 
-from app.module.agent.domain.tool_args import MoveFileDirectoryArgs, TextEditArgs, TrashArgs
+from app.module.agent.domain.tool_args import (
+    DownloadUrlArgs,
+    MoveFileDirectoryArgs,
+    TextEditArgs,
+    TrashArgs,
+)
 from app.module.agent.exception.domain_error import (
     AgentFileMoveUnavailableError,
     AgentTextEditUnavailableError,
     AgentTrashUnavailableError,
+    AgentUrlDownloadUnavailableError,
 )
 from app.module.agent.protocol.tool_service_protocol import AgentToolServices
 from app.module.agent.service.move_tool import move_source
@@ -125,6 +131,13 @@ async def current_fingerprint(
                 await refuse_file_path(args, services)
             moved = await services.trash.preview_delete(path=args.path, file_id=args.file_id)
             return moved.fingerprint
+    if isinstance(args, DownloadUrlArgs):
+        # Nothing in the library is read or overwritten: a taken name gets a
+        # number when the download finishes. Only a request that became
+        # invalid is refused here.
+        if services.url_downloads is None:
+            raise AgentUrlDownloadUnavailableError()
+        services.url_downloads.plan(args.url, folder=args.folder, file_name=args.file_name)
     return None
 
 
@@ -253,5 +266,28 @@ async def trash_preview(args: TrashArgs, services: AgentToolServices) -> dict[st
         "risk": (
             "Nothing is erased. It can be restored from the paper basket; only the "
             "person can delete forever. Rejecting changes nothing."
+        ),
+    }
+
+
+def download_url_preview(args: DownloadUrlArgs, services: AgentToolServices) -> dict[str, Any]:
+    """The card of a download: what is fetched from where, and where it goes."""
+    if services.url_downloads is None:
+        raise AgentUrlDownloadUnavailableError()
+    plan = services.url_downloads.plan(args.url, folder=args.folder, file_name=args.file_name)
+    return {
+        "tool": "download_url",
+        "mode": "url_download",
+        "url": plan.url,
+        "host": plan.host,
+        "folder_path": plan.folder_path,
+        "file_name": plan.file_name,
+        "target_path": plan.target_path,
+        # Without a requested name the server's name may replace file_name.
+        "name_from_server": plan.requested_file_name is None,
+        "max_bytes": plan.max_bytes,
+        "risk": (
+            "Approving downloads this file from the internet into the File Library; a "
+            "name that is already taken gets a number. Rejecting downloads nothing."
         ),
     }

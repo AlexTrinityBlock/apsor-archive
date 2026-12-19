@@ -185,6 +185,18 @@
   DeepSeek, Tavily, or Exa resolve and fetch the URL on their own side: it
   refuses reserved names and non-public literals and sends a legacy spelling
   in dotted form. That is defence in depth, not a DNS check.
+- **URL downloads reach the public internet only.** The agent's
+  `download_url` tool only queues a row; the dedicated worker fetches the URL
+  through the same pinned design as MCP (`app/infrastructure/net/`): the URL
+  may carry no credentials, reserved names and non-public literals are refused
+  before any lookup, the host is resolved once and every resolved address must
+  be public (there is no home-network allowlist for downloads), the connection
+  is pinned to the vetted address, TLS verifies the host name, proxy variables
+  are ignored, and redirects are followed by hand (at most 5, each hop vetted
+  again, never from `https` to `http`). The body is capped by
+  `APSOR_URL_DOWNLOAD_MAX_BYTES` and the upload limit, partial objects are
+  deleted when a download stops, and logs carry only the scheme and host of a
+  URL, never its path or query.
 - **MCP servers are a per-account private resource.** Each account's remote
   MCP servers (`mcp_server`, `mcp_server_tool`) are owner-only under RLS, and
   their header values are encrypted with the same cipher as provider keys and

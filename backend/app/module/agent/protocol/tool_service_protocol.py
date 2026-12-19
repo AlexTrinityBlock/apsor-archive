@@ -42,6 +42,10 @@ from app.module.knowledge.schema.trash_schema import (
     TrashRestoreResultSchema,
     TrashSearchSchema,
 )
+from app.module.knowledge.schema.url_download_schema import (
+    UrlDownloadPlanSchema,
+    UrlDownloadSchema,
+)
 from app.module.web_research.schema.web_research_schema import (
     WebFetchResponse,
     WebSearchResponse,
@@ -214,6 +218,23 @@ class TrashToolServiceProtocol(Protocol):
     async def search(self, query: str, path: str) -> TrashSearchSchema: ...
 
     async def restore(self, ref: str) -> TrashRestoreResultSchema: ...
+
+
+class UrlDownloadToolServiceProtocol(Protocol):
+    """Queue a download of one public URL into the owner's File Library.
+
+    The implementation validates the URL text and commits a queued row in
+    its own short owner transaction, bound to the conversation; it never
+    touches the network. The dedicated worker runs the download.
+    """
+
+    def plan(self, url: str, *, folder: str | None, file_name: str | None) -> UrlDownloadPlanSchema:
+        """Validate without queueing; an invalid request raises its usual error."""
+        ...
+
+    async def enqueue(
+        self, url: str, *, folder: str | None, file_name: str | None
+    ) -> UrlDownloadSchema: ...
 
 
 class SummaryToolServiceProtocol(Protocol):
@@ -466,6 +487,9 @@ class AgentToolServices:
     # Files other accounts shared with this one, read-only: read_file opens a
     # shared search hit through it (the shared-with-me service).
     shared_files: SharedFileReaderProtocol | None = None
+    # The owner's URL downloads (archive-tools-v42), bound to the conversation;
+    # it opens its own short owner session so the queued row is committed.
+    url_downloads: UrlDownloadToolServiceProtocol | None = None
 
 
 class ToolServiceScopeProtocol(Protocol):

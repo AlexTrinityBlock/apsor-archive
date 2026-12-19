@@ -87,6 +87,15 @@ from app.module.knowledge.exception.domain_error import (
     TrashRestoreConflictError,
     TreePathConflictError,
     UnsupportedFileTypeError,
+    UrlDownloadBlockedAddressError,
+    UrlDownloadCanceledError,
+    UrlDownloadFailedError,
+    UrlDownloadHttpError,
+    UrlDownloadInvalidUrlError,
+    UrlDownloadNotFoundError,
+    UrlDownloadTimeoutError,
+    UrlDownloadTooLargeError,
+    UrlDownloadUnsupportedTypeError,
     VisionExtractionError,
 )
 from app.shared.exception.registry import ExceptionRegistry
@@ -208,4 +217,15 @@ def register_exceptions() -> None:
     ExceptionRegistry.register(TextEditTooLargeError, 413, "text_edit_too_large")
     ExceptionRegistry.register(TextEditBusyError, 409, "text_edit_busy")
     ExceptionRegistry.register(TextEditIngestFailedError, 502, "text_edit_ingest_failed")
+    ExceptionRegistry.register(UrlDownloadNotFoundError, 404, "url_download_not_found")
+    ExceptionRegistry.register(UrlDownloadInvalidUrlError, 422, "url_download_invalid_url")
+    ExceptionRegistry.register(UrlDownloadBlockedAddressError, 422, "url_download_blocked_address")
+    ExceptionRegistry.register(UrlDownloadTooLargeError, 413, "url_download_too_large")
+    ExceptionRegistry.register(UrlDownloadHttpError, 502, "url_download_http_error")
+    ExceptionRegistry.register(UrlDownloadTimeoutError, 504, "url_download_timeout")
+    ExceptionRegistry.register(UrlDownloadCanceledError, 409, "url_download_canceled")
+    ExceptionRegistry.register(
+        UrlDownloadUnsupportedTypeError, 422, "url_download_unsupported_type"
+    )
+    ExceptionRegistry.register(UrlDownloadFailedError, 502, "url_download_failed")
     ExceptionRegistry.register(KnowledgeError, 500, "knowledge_error")
