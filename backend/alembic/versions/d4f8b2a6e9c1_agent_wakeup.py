@@ -163,7 +163,7 @@ def upgrade() -> None:
         sa.Column("lease_expires_at", sa.DateTime(timezone=True), nullable=True),
         sa.CheckConstraint(
             "status IN ('pending', 'waiting_barrier', 'delivered', 'merged', "
-            "'capped', 'canceled', 'failed')",
+            "'canceled', 'failed')",
             name=op.f("ck_agent_wakeup_status_valid"),
         ),
         sa.CheckConstraint(

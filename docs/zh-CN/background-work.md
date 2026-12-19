@@ -207,9 +207,10 @@ worker 用 `SELECT ... FOR UPDATE SKIP LOCKED` 领取最旧的排队任务：已
 
 1. **屏障。** 只要该次运行的另一个下载仍在进行，数据行就保持 `waiting_barrier`，下一个下载一结束，生产者触发器就会立即释放它们。TTL 为 `APSOR_URL_DOWNLOAD_TOTAL_TIMEOUT_SECONDS` 加上 `APSOR_AGENT_WAKEUP_BARRIER_MARGIN_SECONDS`（900 秒），到期即结束等待：已完成的照常投递，每个缺少的下载标为 `timed_out`。
 2. **进行中的运行。** 只要对话有 `running` 或 `waiting` 的运行（不论绑定请求或无头），数据行就等待 `APSOR_AGENT_WAKEUP_RETRY_SECONDS`（5 秒）后再试。期间若用户发了消息，该次投递会标为 `merged`。
-3. **上限。** 计算自用户最后一条真正的消息以来的自动接续次数（唤醒通知条目不算）。达到 `APSOR_AGENT_WAKEUP_MAX_PER_CHAIN`（5）时，数据行变成 `capped`，并追加一条可见的 `ui.notice`；不调用模型。
-4. **额度。** 用完聊天额度的账号会得到 `wakeup_failed` 通知，数据行变成 `failed`。对话已删除或账号已停用时数据行同样会结束（`reason` 说明原因）。
-5. 否则它会追加一条通知条目（只追加），并在同一个事务中创建一个无头 `agent_run`（`origin = wakeup`）；数据行变成 `delivered` 并带有 `delivered_run_id`。
+3. **额度。** 用完聊天额度的账号会得到 `wakeup_failed` 通知，数据行变成 `failed`。对话已删除或账号已停用时数据行同样会结束（`reason` 说明原因）。
+4. 否则它会追加一条通知条目（只追加），并在同一个事务中创建一个无头 `agent_run`（`origin = wakeup`）；数据行变成 `delivered` 并带有 `delivered_run_id`。
+
+连续唤醒没有次数上限。剩余的限制是账号的聊天额度、后台运行上的停止按钮，以及下载的大小与超时限制。
 
 *无头执行器。* 它轮询没有尝试令牌的 `headless` 运行（`ix_agent_run_headless_running`），每 1 秒一次，调度器创建运行时立即进行，同时最多执行 `APSOR_AGENT_HEADLESS_CONCURRENCY`（4）个。在维护会话中认领时返回运行 id 与新的 `attempt_token`，租约为 `APSOR_AGENT_HEADLESS_LEASE_SECONDS`（60 秒）。接着在任何请求之外构建所有者的 `AgentService`，驱动一般的轮次循环；每个 `AgentStreamEvent` 都以尽力而为的方式发布到每个运行一个的 Valkey 频道，供附加端点使用。心跳大约每秒一次，续租约（以令牌防护）并读取 `abort_requested`；收到停止请求就取消循环，运行结算为 `cancelled`。暂停等待批准的运行在此以 `waiting` 结束；由批准端点以绑定请求的方式继续。租约到期（worker 崩溃）的运行会以 `interrupted` 失败，绝不重跑。运行结算后会设置对话的 `background_activity_at`。
 

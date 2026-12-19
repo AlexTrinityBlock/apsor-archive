@@ -12,7 +12,7 @@ from collections.abc import Sequence
 from datetime import datetime
 from uuid import uuid4
 
-from sqlalchemy import func, or_, select, text, update
+from sqlalchemy import or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.module.agent.domain.agent_domain import (
@@ -246,21 +246,6 @@ class AgentWakeupRepository:
             .limit(1)
         )
         return (await self.session.execute(statement)).scalar_one_or_none()
-
-    async def automatic_count_since(self, conversation_id: int, after_entry_id: int) -> int:
-        """Wake-up notifications (automatic continuations) after an entry id."""
-        statement = (
-            select(func.count())
-            .select_from(AgentEntryModel)
-            .where(
-                AgentEntryModel.user_id == self.user_id,
-                AgentEntryModel.conversation_id == conversation_id,
-                AgentEntryModel.kind == KIND_USER,
-                AgentEntryModel.id > after_entry_id,
-                AgentEntryModel.data[WAKEUP_DATA_KEY].is_not(None),
-            )
-        )
-        return int((await self.session.execute(statement)).scalar_one())
 
     async def append_entry(
         self,

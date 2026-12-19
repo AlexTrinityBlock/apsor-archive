@@ -186,9 +186,6 @@ class Settings(BaseSettings):
     # conversation and runs the agent headless so it can continue on its own.
     # Off: download_url records no wake-up interest and no dispatcher runs.
     agent_wakeup_enabled: bool = True
-    # Automatic continuations allowed since the conversation's last real user
-    # message; at the cap a visible notice asks the person to continue.
-    agent_wakeup_max_per_chain: int = Field(default=5, ge=1, le=50)
     # The fan-in barrier waits for every download one run started at most
     # ``url_download_total_timeout_seconds`` plus this margin (for indexing),
     # then delivers what finished and marks the rest as timed out.

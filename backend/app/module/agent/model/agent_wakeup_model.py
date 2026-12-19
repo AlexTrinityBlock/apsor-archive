@@ -39,7 +39,6 @@ WAKEUP_PENDING = "pending"
 WAKEUP_WAITING_BARRIER = "waiting_barrier"
 WAKEUP_DELIVERED = "delivered"
 WAKEUP_MERGED = "merged"
-WAKEUP_CAPPED = "capped"
 WAKEUP_CANCELED = "canceled"
 WAKEUP_FAILED = "failed"
 WAKEUP_STATUSES = (
@@ -47,7 +46,6 @@ WAKEUP_STATUSES = (
     WAKEUP_WAITING_BARRIER,
     WAKEUP_DELIVERED,
     WAKEUP_MERGED,
-    WAKEUP_CAPPED,
     WAKEUP_CANCELED,
     WAKEUP_FAILED,
 )
@@ -82,7 +80,7 @@ class AgentWakeupModel(Base):
         ),
         CheckConstraint(
             "status IN ('pending', 'waiting_barrier', 'delivered', 'merged', "
-            "'capped', 'canceled', 'failed')",
+            "'canceled', 'failed')",
             name="status_valid",
         ),
         CheckConstraint("source_kind IN ('url_download')", name="source_kind_valid"),
@@ -122,7 +120,7 @@ class AgentWakeupModel(Base):
     payload: Mapped[dict[str, Any]] = mapped_column(
         JSONB, nullable=False, default=dict, server_default=text("'{}'::jsonb")
     )
-    # Why a wake-up ended without a run (``capped``, ``failed``, ``canceled``).
+    # Why a wake-up ended without a run (``failed``, ``canceled``).
     reason: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
@@ -148,7 +146,6 @@ class AgentWakeupModel(Base):
 
 __all__ = [
     "WAKEUP_CANCELED",
-    "WAKEUP_CAPPED",
     "WAKEUP_DELIVERED",
     "WAKEUP_FAILED",
     "WAKEUP_MERGED",

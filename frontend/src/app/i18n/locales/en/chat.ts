@@ -917,7 +917,6 @@ export const chat = {
   },
   wakeup: {
     divider: "Background work finished — continuing",
-    capped: "Paused after {count} automatic continuations — send a message to continue",
     failed: "The agent could not continue after background work finished — send a message to continue",
     unread: "Open conversation with new background activity",
   },

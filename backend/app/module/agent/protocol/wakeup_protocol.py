@@ -78,8 +78,6 @@ class AgentWakeupRepositoryProtocol(Protocol):
 
     async def last_real_user_entry(self, conversation_id: int) -> AgentEntryModel | None: ...
 
-    async def automatic_count_since(self, conversation_id: int, after_entry_id: int) -> int: ...
-
     async def append_entry(
         self,
         conversation: AgentConversationModel,

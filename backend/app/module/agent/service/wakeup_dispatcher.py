@@ -14,11 +14,8 @@ One cycle claims every open wake-up of one origin run under one lease
    and the rest is reported as timed out.
 2. **Active run.** While the conversation has a running or waiting run of any
    kind, the rows wait ``retry`` seconds (no busy loop).
-3. **Cap.** Counting automatic continuations since the person's last real
-   message, the ``max_per_chain``-th one is not run: a visible notice is
-   appended instead (no model call) and the rows become ``capped``.
-4. **Quota.** An account out of chat allowance gets a notice and ``failed``.
-5. Otherwise one notification entry is appended (append-only; the person's
+3. **Quota.** An account out of chat allowance gets a notice and ``failed``.
+4. Otherwise one notification entry is appended (append-only; the person's
    intervening message, if any, marks the delivery ``merged``) and a headless
    run (``origin = wakeup``) is created in the same transaction; the executor
    then runs it.
@@ -39,12 +36,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.module.agent.domain.agent_domain import KIND_NOTICE, KIND_USER, EntryDraft
 from app.module.agent.domain.time_context_domain import current_time_block
 from app.module.agent.domain.wakeup_domain import (
-    NOTICE_WAKEUP_CAPPED,
     NOTICE_WAKEUP_FAILED,
     WAKEUP_DATA_KEY,
+    WAKEUP_FAILED_INSTRUCTION,
     WAKEUP_INSTRUCTION,
     WAKEUP_MERGED_INSTRUCTION,
-    WAKEUP_PAUSED_INSTRUCTION,
     WakeupResult,
     render_notification,
     result_from_payload,
@@ -54,7 +50,6 @@ from app.module.agent.domain.wakeup_domain import (
 from app.module.agent.exception.domain_error import AgentUsageLimitExceededError
 from app.module.agent.model.agent_wakeup_model import (
     WAKEUP_CANCELED,
-    WAKEUP_CAPPED,
     WAKEUP_DELIVERED,
     WAKEUP_FAILED,
     WAKEUP_MERGED,
@@ -81,7 +76,6 @@ ProbeFactory = Callable[[int, str], BackgroundWorkProbeProtocol]
 QuotaFactory = Callable[[int], AgentQuotaProtocol]
 
 # Why a wake-up ended without a run (``agent_wakeup.reason``).
-REASON_MAX_PER_CHAIN = "max_per_chain"
 REASON_USAGE_LIMIT = "usage_limit_exceeded"
 REASON_CONVERSATION_UNAVAILABLE = "conversation_unavailable"
 REASON_ACCOUNT_DISABLED = "account_disabled"
@@ -100,7 +94,7 @@ class DispatchOutcome:
 
 
 class WakeupDispatcher:
-    """Deliver due wake-ups: wait at the barrier and for active runs, cap, run."""
+    """Deliver due wake-ups: wait at the barrier and for active runs, then run."""
 
     def __init__(
         self,
@@ -111,7 +105,6 @@ class WakeupDispatcher:
         repository: WakeupRepositoryFactory,
         probe: ProbeFactory,
         quota: QuotaFactory,
-        max_per_chain: int,
         barrier_ttl: timedelta,
         retry: timedelta,
         lease: timedelta,
@@ -126,7 +119,6 @@ class WakeupDispatcher:
         self.repository = repository
         self.probe = probe
         self.quota = quota
-        self.max_per_chain = max(1, max_per_chain)
         self.barrier_ttl = barrier_ttl
         self.retry = retry
         self.lease = lease
@@ -245,39 +237,13 @@ class WakeupDispatcher:
             last_user_id = last_user.id if last_user is not None else 0
             origin_entry_id = await repository.run_user_entry_id(claimed.origin_run_id) or 0
             merged = last_user_id > origin_entry_id
-            count = await repository.automatic_count_since(conversation.id, last_user_id)
             ids = [row.id for row in rows]
-
-            if count >= self.max_per_chain:
-                entry = await repository.append_entry(
-                    conversation,
-                    _notice_draft(
-                        NOTICE_WAKEUP_CAPPED,
-                        results,
-                        data=wakeup_data(
-                            wakeup_ids=ids,
-                            origin_run_id=claimed.origin_run_id,
-                            results=results,
-                            merged=merged,
-                            count=count,
-                            max_per_chain=self.max_per_chain,
-                        ),
-                    ),
-                    now=now,
-                    background=True,
-                )
-                await repository.settle(
-                    rows, status=WAKEUP_CAPPED, now=now, reason=REASON_MAX_PER_CHAIN
-                )
-                return DispatchOutcome(status=WAKEUP_CAPPED, entry_id=entry.id)
 
             data = wakeup_data(
                 wakeup_ids=ids,
                 origin_run_id=claimed.origin_run_id,
                 results=results,
                 merged=merged,
-                count=count + 1,
-                max_per_chain=self.max_per_chain,
             )
             if not chat_allowed:
                 entry = await repository.append_entry(
@@ -370,9 +336,6 @@ def _notice_draft(
 ) -> EntryDraft:
     """A visible notice that also hands the agent the results at the next turn."""
     notice: dict[str, object] = {"reason": reason, WAKEUP_DATA_KEY: data}
-    if reason == NOTICE_WAKEUP_CAPPED:
-        notice["count"] = data.get("count")
-        notice["max_per_chain"] = data.get("max_per_chain")
     if error_code is not None:
         notice["error_code"] = error_code
         notice["error_detail"] = error_detail
@@ -381,7 +344,7 @@ def _notice_draft(
         messages=[
             {
                 "role": "user",
-                "content": render_notification(results, instruction=WAKEUP_PAUSED_INSTRUCTION),
+                "content": render_notification(results, instruction=WAKEUP_FAILED_INSTRUCTION),
             }
         ],
         data=notice,

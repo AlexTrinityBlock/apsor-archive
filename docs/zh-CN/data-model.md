@@ -455,7 +455,7 @@ agent_conversation 1 --- * agent_entry（不可变日志）
 
 - **用途：** 应该唤醒代理的后台工作账本。每个完成的工作一条数据行，由触发器 `trg_url_download_wakeup` 在下载终止状态转换（`ready` 只会在它的摄取任务完成之后，或 `failed`、`canceled`）的同一个事务中写入；由 worker 中的调度器投递（[代理](./agent.md#唤醒与无头运行)）。
 - **访问：** 仅所有者（`agent_wakeup_owner`，强制 RLS）。调度器在维护会话中认领数据行（只有 id 与一个防护令牌），其余工作都在所有者的会话中进行。
-- **列：** `conversation_id`、`origin_run_id`（工具调用启动该工作的运行；共用它的数据行会一起投递）、`source_kind`（`url_download`）、`source_id`、`wakeup_key`（`url_download:<id>`）、`status`（`pending`、`waiting_barrier`、`delivered`、`merged`、`capped`、`canceled` 或 `failed`）、`payload`（JSON：告诉代理的终止状态、文件 id、路径、大小与错误）、`reason`（数据行为何没有启动运行就结束）、`created_at`、`deliver_after`（调度器何时再看一次）、`delivered_at`、`delivered_run_id`、`attempt_token` 与 `lease_expires_at`。
+- **列：** `conversation_id`、`origin_run_id`（工具调用启动该工作的运行；共用它的数据行会一起投递）、`source_kind`（`url_download`）、`source_id`、`wakeup_key`（`url_download:<id>`）、`status`（`pending`、`waiting_barrier`、`delivered`、`merged`、`canceled` 或 `failed`）、`payload`（JSON：告诉代理的终止状态、文件 id、路径、大小与错误）、`reason`（数据行为何没有启动运行就结束）、`created_at`、`deliver_after`（调度器何时再看一次）、`delivered_at`、`delivered_run_id`、`attempt_token` 与 `lease_expires_at`。
 - **不变式：** `UNIQUE (user_id, wakeup_key)` 让重复的终止转换不会插入任何东西（幂等）。触发器也会把该运行处于 `waiting_barrier` 的数据行的 `deliver_after` 移到现在，让屏障在下一个下载结束时重新查看。
 - **关联：** `user_id` 指向 `app_user`（`ON DELETE CASCADE`，所以账号硬删除会一并移除），并以所有者安全的复合键指向 `agent_conversation`（`CASCADE`）与 `agent_run`（`origin_run_id` 为 `CASCADE`；`delivered_run_id` 为 `SET NULL`）。
 

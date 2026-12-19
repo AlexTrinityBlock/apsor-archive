@@ -896,7 +896,6 @@ export const chat = {
   },
   wakeup: {
     divider: "背景工作完成，館員繼續處理",
-    capped: "已自動接續 {count} 次後暫停，請傳送訊息以繼續",
     failed: "背景工作完成後館員無法繼續，請傳送訊息以繼續",
     unread: "此對話有新的背景活動",
   },

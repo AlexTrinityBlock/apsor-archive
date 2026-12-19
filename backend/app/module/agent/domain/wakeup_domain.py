@@ -17,7 +17,6 @@ from app.module.agent.domain.xml_domain import attributes, xml_text
 # something the person wrote. Every "real user message" rule checks it.
 WAKEUP_DATA_KEY = "wakeup"
 # ``ui.notice`` reasons for a wake-up that started no run.
-NOTICE_WAKEUP_CAPPED = "wakeup_capped"
 NOTICE_WAKEUP_FAILED = "wakeup_failed"
 
 RESULT_TIMED_OUT = "timed_out"
@@ -33,10 +32,9 @@ WAKEUP_MERGED_INSTRUCTION = (
     "written to you since it started, so continue their original request only if "
     "it still needs this result; otherwise reply briefly with what happened."
 )
-WAKEUP_PAUSED_INSTRUCTION = (
-    "Background work you started finished while automatic continuation was paused; "
-    "its result is above. The person has not asked you to continue yet: use it when "
-    "they do."
+WAKEUP_FAILED_INSTRUCTION = (
+    "Background work you started finished, but the account could not run you "
+    "automatically; its result is above. Use it when the person writes next."
 )
 
 
@@ -158,16 +156,12 @@ def wakeup_data(
     origin_run_id: int,
     results: Sequence[WakeupResult],
     merged: bool,
-    count: int,
-    max_per_chain: int,
 ) -> dict[str, Any]:
     """The UI-only ``data.wakeup`` object shared by the entry and the notices."""
     return {
         "origin_run_id": origin_run_id,
         "wakeup_ids": list(wakeup_ids),
         "merged": merged,
-        "count": count,
-        "max_per_chain": max_per_chain,
         "results": [result.to_data() for result in results],
     }
 
@@ -178,13 +172,12 @@ def is_wakeup_entry_data(data: object) -> bool:
 
 
 __all__ = [
-    "NOTICE_WAKEUP_CAPPED",
     "NOTICE_WAKEUP_FAILED",
     "RESULT_TIMED_OUT",
     "WAKEUP_DATA_KEY",
+    "WAKEUP_FAILED_INSTRUCTION",
     "WAKEUP_INSTRUCTION",
     "WAKEUP_MERGED_INSTRUCTION",
-    "WAKEUP_PAUSED_INSTRUCTION",
     "WakeupResult",
     "is_wakeup_entry_data",
     "render_notification",

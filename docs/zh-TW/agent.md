@@ -94,7 +94,7 @@ stateDiagram-v2
 2. 下載到達終止狀態（`ready` 只會在它的匯入工作完成之後，檔案才可搜尋；或 `failed`；或 `canceled`）時，資料庫觸發器會在同一個交易中記錄一筆 `agent_wakeup` 資料列。重複的狀態轉換不會插入任何東西（`UNIQUE (user_id, wakeup_key)`）。
 3. worker 的**調度器**（[背景作業](./background-work.md#413-agent-喚醒與無頭執行)）取得該資料列並投遞。它會先在**屏障**處等待，直到同一次執行啟動的所有下載都結束，所以同一次執行的下載會一起、只投遞一次。TTL（下載的總逾時加上 `APSOR_AGENT_WAKEUP_BARRIER_MARGIN_SECONDS`）會結束等待：已完成的照常投遞，其餘標為 `timed_out`。
 4. 接著它會**在對話有進行中的執行時等待**，不論是哪一種（每隔 `APSOR_AGENT_WAKEUP_RETRY_SECONDS` 重試，絕不空轉）。如果你在工作開始之後寫了訊息，該次投遞會標為 `merged`，並告訴 agent 你已經寫了新的訊息。
-5. 然後檢查**上限**（見下）。否則它會附加一筆通知項目，並以 `origin = wakeup` 啟動一個無頭執行。
+5. 然後檢查帳號的聊天額度（見下）。否則它會附加一筆通知項目，並以 `origin = wakeup` 啟動一個無頭執行。
 
 通知是一筆新的 `pi.user` 項目，與其他項目一樣只附加；先前的上下文絕不改寫。它的 `model` 是提供者看到的 `<background_work_finished>` 區塊，每個下載一個 `<background_task_result>`（狀態、檔案 `ref`、路徑、大小，或錯誤），外加一行可信的指示：如果原本的請求還有剩下的部分就繼續，否則停止。它的 `data.wakeup` 標示這是通知而不是你寫的內容，所以聊天會顯示分隔列（「背景工作完成，館員繼續處理」）而不是訊息氣泡，「最後一則真正的使用者訊息」的規則也會忽略它。
 
@@ -106,9 +106,9 @@ stateDiagram-v2
 - **停止。** 一般的停止按鈕呼叫 `POST /api/v1/agent/conversations/{id}/runs/{run_id}/cancel`。它會設定 `abort_requested`；執行器大約每秒檢查一次，並把執行結算為 `cancelled`。取消 `waiting` 的執行會立即生效，並使其核准過期。取消已結束的執行不會改變任何東西。
 - **未讀。** 無頭執行結算或附加喚醒通知時，對話會得到 `background_activity_at`；你開啟它時則更新 `seen_at`（`POST /api/v1/agent/conversations/{id}/seen`）。活動比你上次看到的時間新時 `unread` 為 true，對話清單會顯示標記。
 
-### 上限
+### 自動接續的限制
 
-為了避免「工作喚醒 agent、agent 又啟動更多工作」的無限循環，自動接續依鏈限制：即自對話中你最後一則真正的訊息以來，喚醒執行的次數。達到 `APSOR_AGENT_WAKEUP_MAX_PER_CHAIN`（預設 5）時，調度器會把該喚醒標為 `capped`，並附加一則可見的 `ui.notice`（「已自動接續 N 次後暫停，請傳送訊息以繼續」）。它不會呼叫模型。結果仍在通知的 `model` 裡，所以 agent 會在你的下一輪看到，而傳送任何訊息都會開始新的一條鏈。
+自動接續沒有次數上限：agent 會持續搜尋與下載，直到達成目標。限制來自帳號的聊天額度、背景執行上的停止按鈕，以及下載的大小與逾時限制。
 
 用完聊天額度的帳號會得到原因為 `wakeup_failed`（`usage_limit_exceeded`）的 `ui.notice`，該喚醒變成 `failed`，不會啟動執行。
 

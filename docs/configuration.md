@@ -1333,12 +1333,11 @@ environment variables are ignored.
 
 #### Agent wake-ups
 
-When background work the agent started (a `download_url` download) finishes, the worker can wake the agent in a headless run so it continues on its own ([the agent](./agent.md#wake-ups-and-headless-runs)). Cap and timing are per deployment; the cap counts automatic continuations since the person's last message.
+When background work the agent started (a `download_url` download) finishes, the worker can wake the agent in a headless run so it continues on its own ([the agent](./agent.md#wake-ups-and-headless-runs)). Timing is per deployment. There is no cap on consecutive wake-ups; the limits are the account's chat quota, the Stop button on a background run, and the download size and timeout limits.
 
 | Variable | Default | Meaning |
 |---|---|---|
 | `APSOR_AGENT_WAKEUP_ENABLED` | `true` | Turns wake-ups on. Off: `download_url` records no wake-up interest, no wake-up rows are written and no dispatcher runs. |
-| `APSOR_AGENT_WAKEUP_MAX_PER_CHAIN` | `5` | Automatic continuations allowed since the conversation's last real message from the person (1 to 50). At the cap a visible notice asks the person to continue, with no model call. |
 | `APSOR_AGENT_WAKEUP_BARRIER_MARGIN_SECONDS` | `900` | Added to `APSOR_URL_DOWNLOAD_TOTAL_TIMEOUT_SECONDS` to get the longest wait for the other downloads of one run; then what finished is delivered and the rest is marked timed out (0 to 86,400). |
 | `APSOR_AGENT_WAKEUP_POLL_SECONDS` | `2` | How often the dispatcher looks for due wake-ups. |
 | `APSOR_AGENT_WAKEUP_RETRY_SECONDS` | `5` | How long a wake-up waits before looking again while the conversation has an active run. |

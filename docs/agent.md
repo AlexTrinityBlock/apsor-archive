@@ -94,7 +94,7 @@ A normal run lives inside the browser's request: the answer streams over one SSE
 2. When the download reaches a terminal state (`ready` only after its ingestion job has finished, so the file is searchable; or `failed`; or `canceled`), a database trigger records one `agent_wakeup` row in the same transaction. A repeated transition inserts nothing (`UNIQUE (user_id, wakeup_key)`).
 3. The worker's **dispatcher** ([background work](./background-work.md#413-agent-wake-ups-and-headless-runs)) picks the row up and delivers it. It first **waits at a barrier** until every download the same run started is done, so one run's downloads are delivered together, once. A TTL (the download's total timeout plus `APSOR_AGENT_WAKEUP_BARRIER_MARGIN_SECONDS`) ends the wait: what finished is delivered and the rest is reported as `timed_out`.
 4. It then **waits while the conversation has an active run** of any kind (retrying every `APSOR_AGENT_WAKEUP_RETRY_SECONDS`, never a busy loop). If you wrote a message after the work started, the delivery is marked `merged` and tells the agent that you have written since.
-5. It checks the **cap** (below). Otherwise it appends one notification entry and starts a headless run with `origin = wakeup`.
+5. It checks the account's chat allowance (below). Otherwise it appends one notification entry and starts a headless run with `origin = wakeup`.
 
 The notification is a new `pi.user` entry, appended like every other entry; earlier context is never rewritten. Its `model` is a provider-facing `<background_work_finished>` block holding one `<background_task_result>` per download (status, file `ref`, path, size, or the error) and one trusted instruction line: continue the original request if anything is left, or stop. Its `data.wakeup` marks it as a notification rather than something you wrote, so the chat shows a divider ("Background work finished — continuing") instead of a message bubble, and the "last real user message" rules ignore it.
 
@@ -106,9 +106,9 @@ A headless run is an ordinary `agent_run` with `headless = true`. The worker's e
 - **Stop.** The normal stop button calls `POST /api/v1/agent/conversations/{id}/runs/{run_id}/cancel`. It sets `abort_requested`; the executor checks it about once a second and settles the run as `cancelled`. Cancelling a `waiting` run is immediate and expires its approvals. Cancelling a finished run changes nothing.
 - **Unread.** A conversation gains `background_activity_at` when a headless run settles or a wake-up notice is appended, and `seen_at` when you open it (`POST /api/v1/agent/conversations/{id}/seen`). `unread` is true while the activity is newer than the last time you saw it, and the conversation list shows a marker.
 
-### The cap
+### Limits on automatic continuation
 
-To stop a loop of work that wakes the agent that starts more work, automatic continuations are limited per chain: the count of wake-up runs since the conversation's last real message from you. At `APSOR_AGENT_WAKEUP_MAX_PER_CHAIN` (default 5) the dispatcher marks the wake-up `capped` and appends a visible `ui.notice` ("Paused after N automatic continuations — send a message to continue"). It makes no model call. The results are still in the notice's `model`, so the agent sees them in your next turn, and sending any message starts a new chain.
+There is no cap on how many times the agent is woken: it keeps searching and downloading until its goal is reached. What bounds it is the account's chat quota, the Stop button on a background run, and the download size and timeout limits.
 
 An account that is out of its chat allowance gets a `ui.notice` with the reason `wakeup_failed` (`usage_limit_exceeded`) and the wake-up becomes `failed`; no run starts.
 

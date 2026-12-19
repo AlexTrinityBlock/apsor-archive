@@ -15,14 +15,6 @@ describe("wake-up entries", () => {
     expect(isWakeupEntry(entry("pi.assistant", { wakeup: {} }))).toBe(false);
   });
 
-  test("reads the capped notice", () => {
-    expect(
-      readWakeupNotice(
-        entry("ui.notice", { reason: "wakeup_capped", count: 5, max_per_chain: 5 }),
-      ),
-    ).toEqual({ kind: "capped", count: 5, maxPerChain: 5, errorCode: null });
-  });
-
   test("reads the failed notice and ignores other notices", () => {
     expect(
       readWakeupNotice(
@@ -30,6 +22,6 @@ describe("wake-up entries", () => {
       )?.errorCode,
     ).toBe("usage_limit_exceeded");
     expect(readWakeupNotice(entry("ui.notice", { reason: "provider_failure" }))).toBeNull();
-    expect(readWakeupNotice(entry("pi.user", { reason: "wakeup_capped" }))).toBeNull();
+    expect(readWakeupNotice(entry("pi.user", { reason: "wakeup_failed" }))).toBeNull();
   });
 });

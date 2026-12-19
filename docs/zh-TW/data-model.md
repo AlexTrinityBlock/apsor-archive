@@ -455,7 +455,7 @@ agent_conversation 1 --- * agent_entry（不可變日誌）
 
 - **用途：** 應該喚醒 agent 的背景工作帳本。每個完成的工作一筆資料列，由觸發器 `trg_url_download_wakeup` 在下載終止狀態轉換（`ready` 只會在它的匯入工作完成之後，或 `failed`、`canceled`）的同一個交易中寫入；由 worker 中的調度器投遞（[代理](./agent.md#喚醒與無頭執行)）。
 - **存取：** 僅擁有者（`agent_wakeup_owner`，強制 RLS）。調度器在維護工作階段中認領資料列（只有 id 與一個防護權杖），其餘工作都在擁有者的工作階段中進行。
-- **欄位：** `conversation_id`、`origin_run_id`（工具呼叫啟動該工作的執行；共用它的資料列會一起投遞）、`source_kind`（`url_download`）、`source_id`、`wakeup_key`（`url_download:<id>`）、`status`（`pending`、`waiting_barrier`、`delivered`、`merged`、`capped`、`canceled` 或 `failed`）、`payload`（JSON：告訴 agent 的終止狀態、檔案 id、路徑、大小與錯誤）、`reason`（資料列為何沒有啟動執行就結束）、`created_at`、`deliver_after`（調度器何時再看一次）、`delivered_at`、`delivered_run_id`、`attempt_token` 與 `lease_expires_at`。
+- **欄位：** `conversation_id`、`origin_run_id`（工具呼叫啟動該工作的執行；共用它的資料列會一起投遞）、`source_kind`（`url_download`）、`source_id`、`wakeup_key`（`url_download:<id>`）、`status`（`pending`、`waiting_barrier`、`delivered`、`merged`、`canceled` 或 `failed`）、`payload`（JSON：告訴 agent 的終止狀態、檔案 id、路徑、大小與錯誤）、`reason`（資料列為何沒有啟動執行就結束）、`created_at`、`deliver_after`（調度器何時再看一次）、`delivered_at`、`delivered_run_id`、`attempt_token` 與 `lease_expires_at`。
 - **不變式：** `UNIQUE (user_id, wakeup_key)` 讓重複的終止轉換不會插入任何東西（冪等）。觸發器也會把該執行處於 `waiting_barrier` 的資料列的 `deliver_after` 移到現在，讓屏障在下一個下載結束時重新查看。
 - **連結：** `user_id` 指向 `app_user`（`ON DELETE CASCADE`，所以帳號硬刪除會一併移除），並以擁有者安全的複合鍵指向 `agent_conversation`（`CASCADE`）與 `agent_run`（`origin_run_id` 為 `CASCADE`；`delivered_run_id` 為 `SET NULL`）。
 

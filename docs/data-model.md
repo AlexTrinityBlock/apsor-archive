@@ -902,7 +902,7 @@ image that could not be moved keeps its old `{id, ...}` shape.
 - **Columns:** `conversation_id`, `origin_run_id` (the run whose tool call
   started the work; rows sharing it are delivered together), `source_kind`
   (`url_download`), `source_id`, `wakeup_key` (`url_download:<id>`), `status`
-  (`pending`, `waiting_barrier`, `delivered`, `merged`, `capped`, `canceled`,
+  (`pending`, `waiting_barrier`, `delivered`, `merged`, `canceled`,
   or `failed`), `payload` (JSON: the terminal status, file id, path, size and
   error as the agent is told them), `reason` (why a row ended without a run),
   `created_at`, `deliver_after` (when the dispatcher looks again),

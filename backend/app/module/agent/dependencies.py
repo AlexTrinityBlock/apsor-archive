@@ -1481,7 +1481,6 @@ def build_wakeup_dispatcher(
         repository=AgentWakeupRepository,
         probe=probe,
         quota=lambda user_id: AccountQuotaService(database, user_id),
-        max_per_chain=settings.agent_wakeup_max_per_chain,
         barrier_ttl=timedelta(
             seconds=settings.url_download_total_timeout_seconds
             + settings.agent_wakeup_barrier_margin_seconds

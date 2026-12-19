@@ -62,13 +62,7 @@ export function NoticeEntry({ entry }: { readonly entry: AgentEntrySchema }) {
   const wakeup = readWakeupNotice(entry);
   let body: ReactNode;
   if (wakeup !== null) {
-    body = (
-      <p>
-        {wakeup.kind === "capped"
-          ? t("chat.wakeup.capped", { count: wakeup.count })
-          : t("chat.wakeup.failed")}
-      </p>
-    );
+    body = <p>{t("chat.wakeup.failed")}</p>;
   } else if (providerFailure !== null) {
     body = <ProviderFailureNoticeText notice={providerFailure} />;
   } else {

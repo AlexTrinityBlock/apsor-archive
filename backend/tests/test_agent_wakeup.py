@@ -432,42 +432,32 @@ def test_a_message_in_between_makes_the_delivery_merged(
     assert len(generator.requests) == 1
 
 
-def test_the_chain_cap_appends_a_notice_without_a_model_call(
+def test_consecutive_wakeups_keep_dispatching_without_a_pause(
     client: TestClient, owner_engine: Engine, bus: InMemoryRunEventBus
 ) -> None:
     conversation_id, _, _ = _queued_turn(
-        client, [_download("https://example.com/a.txt"), text_result("Queued.")]
+        client, [_download("https://example.com/0.txt"), text_result("Queued.")]
     )
-    [first] = _downloads(client, conversation_id)
-    _finish(owner_engine, first["id"])
-    # The woken agent queues another download in its headless run.
-    generator = _generator(
-        client, [_download("https://example.com/b.txt"), text_result("Queued the next one.")]
-    )
-    dispatcher = _dispatcher(client, max_per_chain=1)
-    outcome = _dispatch(client, dispatcher)
-    assert outcome.status == "delivered"
-    assert _execute(client, _executor(client))
-    calls = len(generator.requests)
-    _, second = _downloads(client, conversation_id)
-    assert _run_row(owner_engine, outcome.run_id)["status"] == "completed"
-    [row] = _wakeups(owner_engine, origin_run_id=outcome.run_id) or [None]
-    assert row is None  # the second download has not finished yet
+    rounds = 8
+    # Every woken headless run queues the next download, then ends its turn.
+    scripted: list[ChatResult] = []
+    for index in range(1, rounds):
+        scripted += [_download(f"https://example.com/{index}.txt"), text_result("Next.")]
+    scripted.append(text_result("All done."))
+    _generator(client, scripted)
+    dispatcher = _dispatcher(client)
 
-    _finish(owner_engine, second["id"])
-    capped = _dispatch(client, dispatcher)
-    assert capped.status == "capped" and capped.run_id is None
-    assert len(generator.requests) == calls
-    assert _executor(client) and not _execute(client, _executor(client))
-    entries = _entries(client, conversation_id)
-    notice = next(entry for entry in entries if entry["id"] == capped.entry_id)
-    assert notice["kind"] == "ui.notice"
-    assert notice["data"]["reason"] == "wakeup_capped"
-    assert notice["data"]["max_per_chain"] == 1
-    assert "<background_work_finished>" in str(notice["model"])
-    assert {row["status"] for row in _wakeups(owner_engine, origin_run_id=outcome.run_id)} == {
-        "capped"
-    }
+    for round_number in range(rounds):
+        download = _downloads(client, conversation_id)[-1]
+        _finish(owner_engine, download["id"])
+        outcome = _dispatch(client, dispatcher)
+        assert outcome.status == "delivered", round_number
+        assert outcome.run_id is not None
+        assert _execute(client, _executor(client))
+        assert _run_row(owner_engine, outcome.run_id)["status"] == "completed"
+
+    assert len(_wakeup_entries(_entries(client, conversation_id))) == rounds
+    assert {row["status"] for row in _wakeups(owner_engine)} == {"delivered"}
 
 
 def test_a_deleted_conversation_cancels_its_wakeups(
