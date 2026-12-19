@@ -44,6 +44,9 @@ const McpLibraryPage = lazy(() =>
 const McpServerPage = lazy(() =>
   import("./mcp/ServerPage").then((module) => ({ default: module.McpServerPage })),
 );
+const ConnectorsPage = lazy(() =>
+  import("./connectors/page").then((module) => ({ default: module.ConnectorsPage })),
+);
 const ChatPage = lazy(() =>
   import("./chat/page").then((module) => ({ default: module.ChatPage })),
 );
@@ -241,6 +244,7 @@ export const router = createBrowserRouter([
           { path: "method", element: <Navigate to="/about" replace /> },
           { path: "docs", element: <Navigate to="/about" replace /> },
           { path: "settings", element: <SettingsPage /> },
+          { path: "connectors", element: <ConnectorsPage /> },
           { path: "profile", element: <ProfilePage /> },
           { path: "companion", element: <CompanionPage /> },
           { path: "change-password", element: <ChangePasswordPage /> },

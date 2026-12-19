@@ -14,6 +14,7 @@ import { useI18n } from "../i18n";
 import { AppearanceSection } from "./component/AppearanceSection";
 import { DiagnosticsPanel } from "./component/DiagnosticsPanel";
 import { FrequentlyUsedPromptsPanel } from "./component/FrequentlyUsedPromptsPanel";
+import { GoogleClientPanel } from "./component/GoogleClientPanel";
 import { IngestRuntimeSection } from "./component/IngestRuntimeSection";
 import { LanguagePanel } from "./component/LanguagePanel";
 import { LibrarianAccessPanel } from "./component/LibrarianAccessPanel";
@@ -47,6 +48,7 @@ const SECTION_PANELS: Record<SettingsSectionId, ComponentType> = {
   "settings-agent-runtime": AgentRuntimeSettingsPanel,
   "settings-ingest-runtime": IngestRuntimeSection,
   "settings-mcp-network": McpLanPanel,
+  "settings-google": GoogleClientPanel,
   "settings-maintenance": MaintenancePanel,
   "settings-language": LanguagePanel,
   "settings-appearance": AppearanceSection,

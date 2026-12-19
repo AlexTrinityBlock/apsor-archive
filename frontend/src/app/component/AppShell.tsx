@@ -83,6 +83,7 @@ const NAV_SECTIONS: readonly NavSection[] = [
     id: "system",
     items: [
       { to: "/settings", labelKey: "core.nav.settings", icon: "settings" },
+      { to: "/connectors", labelKey: "core.nav.connectors", icon: "plug" },
       {
         to: "/change-password",
         labelKey: "core.nav.changePassword",

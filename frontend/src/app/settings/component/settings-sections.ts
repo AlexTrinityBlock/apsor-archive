@@ -66,6 +66,11 @@ export const SETTINGS_SECTIONS = [
     roles: "root",
   },
   {
+    id: "settings-google",
+    labelKey: "core.settingsNav.google",
+    roles: "root",
+  },
+  {
     id: "settings-maintenance",
     labelKey: "core.settingsNav.maintenance",
     roles: "root",
