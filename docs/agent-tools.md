@@ -27,15 +27,15 @@ Tools that change the File Library (`text_edit`, `download_url`, `move_file_dire
 
 ### Tools are always the latest
 
-Every conversation is sent the current tool definitions, whatever tools version it started with (the current label is `archive-tools-v42`, `TOOLS_VERSION` in `backend/app/module/agent/domain/tool_catalog.py`). There is no per-conversation tool gating: old transcripts replay exactly as stored, but new calls use today's tools. A tool the model cannot use right now (for example web tools with no provider configured, or `mcp` with no usable server) is withheld for that run and reported to the model in a `<tool_status>` element.
+Every conversation searches the current tool definitions, whatever tools version it started with (the current label is `archive-tools-v42`, `TOOLS_VERSION` in `backend/app/module/agent/domain/tool_catalog.py`). There is no per-conversation tool gating: old transcripts replay exactly as stored, but new calls use today's tools. A tool the model cannot use right now (for example web tools with no provider configured, or MCP tools with no usable server) is withheld for that run, is never searchable, and is reported to the model in a `<tool_status>` element.
 
 ### What a tool description says, and what a result says
 
-Every request carries the definitions of every offered tool, so they are kept short (about 25,000 JSON characters for all of them, with a test that keeps them under 30,000). A tool's description says only when to use it and its key behaviour; each argument's own description says what it means, its valid range, and which arguments it cannot be combined with. A rule several tools share is stated once: the citation labels in `search_knowledge`, the grep term rules on `read_file`'s `grep`, and the `scope: "self"` memory pool in `search_knowledge`. Descriptions never name error codes, repair hints, or the fields a result returns: those come back in the result itself when they happen. Every error carries a self-explanatory detail, and a result that needs explaining carries a short note (`<read_note>`, `<version_note>`, `<grep_note>`, `<search_note>`, `<timeline_note>`, `<self_scope_note>`, `<shared_note>`, `<fetch_hint>`, `<search_hint>`, and so on). This reference documents those codes and fields for you; the model learns them from the results.
+The model reads these definitions through `get_tools` (see [Tool search](#tool-search)), so they are kept short (about 25,000 JSON characters for all of them, with a test that keeps them under 30,000). A tool's description says only when to use it and its key behaviour; each argument's own description says what it means, its valid range, and which arguments it cannot be combined with. A rule several tools share is stated once: the citation labels in `search_knowledge`, the grep term rules on `read_file`'s `grep`, and the `scope: "self"` memory pool in `search_knowledge`. Descriptions never name error codes, repair hints, or the fields a result returns: those come back in the result itself when they happen. Every error carries a self-explanatory detail, and a result that needs explaining carries a short note (`<read_note>`, `<version_note>`, `<grep_note>`, `<search_note>`, `<timeline_note>`, `<self_scope_note>`, `<shared_note>`, `<fetch_hint>`, `<search_hint>`, and so on). This reference documents those codes and fields for you; the model learns them from the results.
 
 ## Summary
 
-Eighteen tools are offered.
+The model is given three tools, `search_tools`, `get_tools`, and `call_tool`, and reaches every tool below through them (see [Tool search](#tool-search)). Eighteen tools are searchable.
 
 | Tool | Group | Changes the library? | May ask the person? |
 |---|---|---|---|
@@ -58,7 +58,7 @@ Eighteen tools are offered.
 | `companion_action` | Companion | No | No |
 | `mcp` | MCP server tools | Depends on the remote tool | Per tool: Allow runs at once; Ask and Off per your MCP Library setting |
 
-Retired names that still run for old conversations: `present_resource`, `recall_my_memories`, `mcp_tools`, `mcp_call` (the last two are aliases of `mcp`). New conversations are not offered them.
+Retired names that still run for old conversations: `present_resource`, `recall_my_memories`, `mcp_tools`, `mcp_call` (the last two are aliases of `mcp`). They are never searchable.
 
 ### The `scope` argument
 
@@ -682,7 +682,7 @@ Rules: all data inline; no `layout.images`, `layout.mapbox`, `layout.geo`, `layo
 
 **Purpose.** Use the remote tools you connected in the **MCP Library** (Model Context Protocol servers you chose yourself, reached over Streamable HTTP; no local commands or packages ever run). One tool lists and runs them all, so connecting or removing a server never changes the tool catalog.
 
-**When to use.** First list what is available; read a tool's full description and `input_schema` before its first call; then run it.
+**How the model reaches it.** `mcp` itself is not searchable. Each usable MCP tool is searchable on its own as `mcp.<server>.<tool>` (see [Tool search](#tool-search)), and `call_tool` with that id runs as `mcp(server, tool, arguments)`, so approvals, permissions, and results below apply unchanged. A listing (`list_tools`) still runs for old conversations that called it.
 
 | Parameter | Type | Required | Default / bounds |
 |---|---|---|---|
@@ -712,9 +712,9 @@ A listing with non-empty `arguments`, or a call without both `server` and `tool`
 
 ---
 
-## Tool search mode (experimental)
+## Tool search
 
-**Purpose.** A long tool list costs context on every turn. With `APSOR_AGENT_TOOL_SEARCH_ENABLED=true` (default `false`; see `configuration.md`) the model receives only three tools and finds the rest by searching. With the flag off, nothing changes: the request and everything stored are exactly as before.
+**Purpose.** A long tool list costs context on every turn. The model is always given only three tools and reaches every other tool, built-in or MCP, by searching for it. Old conversations whose history calls tools directly replay exactly as stored.
 
 **Tool ids.** A built-in tool's id is its name, such as `read_file`. An MCP tool's id is `mcp.<server>.<tool>`. The `mcp` tool and the three meta tools below are never ids. A tool withheld from the run (for example web tools with no provider, or an MCP tool that is pending, off, or on a disabled server) is never searchable.
 

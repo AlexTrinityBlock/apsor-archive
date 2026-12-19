@@ -7,7 +7,7 @@ This page explains how a conversation turn runs, what the agent can do, how it n
 ## What happens when you send a message
 
 1. Your message is stored as a new entry in an append-only conversation transcript (nothing is ever edited or deleted in it).
-2. The backend builds the model's context: the frozen system prompt, the tool list, the earlier entries, and your new message with the current time attached.
+2. The backend builds the model's context: the frozen system prompt, the three tool search tools (`search_tools`, `get_tools`, `call_tool`) through which the model reaches every other tool, the earlier entries, and your new message with the current time attached.
 3. The model replies either with an answer or with one or more **tool calls** (for example "search the archive for 'passport'").
 4. The backend validates each call, runs it as you (inside your account's database context, so it can only see your own archive), and appends the **tool result**.
 5. The model reads the results and either calls more tools or writes the final answer, which streams to your browser.
@@ -205,7 +205,7 @@ Move safety:
 
 ### Tools are always the latest
 
-`TOOLS_VERSION` is `archive-tools-v38`. There is **no per-conversation tool gating**: every outbound request offers the whole current tool list, whatever version the conversation was created at. The stored `pi.system` entry and every stored call and result replay unchanged (the context must grow append-only so the provider's prefix cache, its KV cache, stays valid; see [memory-and-context.md](./memory-and-context.md)). For an old conversation the cached prefix changes once, then stays append-only. Replay of old, now-retired calls still works.
+`TOOLS_VERSION` is `archive-tools-v38`. There is **no per-conversation tool gating**: every outbound request makes the whole current tool set searchable, whatever version the conversation was created at. The stored `pi.system` entry and every stored call and result replay unchanged (the context must grow append-only so the provider's prefix cache, its KV cache, stays valid; see [memory-and-context.md](./memory-and-context.md)). For an old conversation the cached prefix changes once, then stays append-only. Replay of old, now-retired calls still works.
 
 ### Prompt version and the guidance refresh
 

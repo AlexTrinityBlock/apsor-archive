@@ -1384,14 +1384,11 @@ def _tool_search_service(
     runtime: AiRuntime,
     mcp: McpAgentToolsProtocol,
     quota: AccountQuotaService,
-) -> ToolSearchService | None:
-    """Tool search mode (experimental), only when the deployment turns it on.
+) -> ToolSearchService:
+    """The tool search every run reaches its tools through.
 
-    It ranks with the runtime embedder archive search uses; ``None`` keeps
-    the normal tool list.
+    It ranks with the runtime embedder archive search uses.
     """
-    if not settings.agent_tool_search_enabled:
-        return None
     return ToolSearchService(
         embedder=runtime.embedder,
         mcp=mcp,

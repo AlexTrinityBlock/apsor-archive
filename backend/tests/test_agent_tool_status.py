@@ -32,6 +32,7 @@ from app.module.agent.domain.tool_catalog import (
 )
 from app.module.agent.schema.agent_schema import AgentEntrySchema
 from app.module.agent.service.agent_service import AgentService
+from app.module.agent.service.tool_search_service import ToolSearchService
 from app.module.agent.test.fake_chat_generator import FakeChatGenerator, text_result
 from app.module.auth.domain.quota_domain import quota_denial
 
@@ -216,6 +217,8 @@ def _service(*, search: str, fetch: str, quota: Any) -> AgentService:
     service._withheld_tools = ()
     service._catalog_tool_names = frozenset()
     service._companion_active = None
+    service.tool_search = ToolSearchService(embedder=None, mcp=None, max_results=10)
+    service._searchable_definitions = ()
     return service
 
 
@@ -265,7 +268,11 @@ def test_only_catalog_tools_are_reported() -> None:
     context = _context(prompt_version=PROMPT_VERSION, companion=False)
     offered = asyncio.run(service._offered_tools_only(context, run_id=1))
     assert service._withheld == ()
-    assert offered is context
+    assert [tool["function"]["name"] for tool in offered.tools] == [
+        "search_tools",
+        "get_tools",
+        "call_tool",
+    ]
     assert service._tool_status_fields(context) == {"tool_status": None}
     assert service._tool_status_record(context, "<agent_status />") is None
 
