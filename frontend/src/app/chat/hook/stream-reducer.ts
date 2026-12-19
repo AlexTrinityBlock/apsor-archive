@@ -30,6 +30,8 @@ export interface ChatStreamTool {
   readonly data: JsonRecord | null;
   readonly durationMs: number | null;
   readonly errorCode: string | null;
+  /** The `run_code` call whose program made this call; its card nests it. */
+  readonly parentId?: string | null;
 }
 
 /** One assistant step and the tool calls made after its prose. */
@@ -214,6 +216,7 @@ function upsertTool(
         data: patch.data ?? null,
         durationMs: patch.durationMs ?? null,
         errorCode: patch.errorCode ?? null,
+        parentId: patch.parentId ?? null,
       },
     ];
   }
@@ -267,6 +270,13 @@ function updateSegmentTool(
   let target = base.findIndex((segment) =>
     segment.toolCalls.some((tool) => tool.id === callId),
   );
+  if (target < 0 && patch.parentId) {
+    // A program's call lives in the step of its run_code call.
+    const parentId = patch.parentId;
+    target = base.findIndex((segment) =>
+      segment.toolCalls.some((tool) => tool.id === parentId),
+    );
+  }
   if (target < 0) {
     target = base.length - 1;
   }
@@ -434,6 +444,7 @@ export function applyStreamEventAt(
         arguments: event.data.arguments,
         status: "running",
         entryId: event.data.entry_id,
+        parentId: event.data.parent_tool_call_id ?? null,
       } as const;
       const ended = endThinking(state, now);
       return {
@@ -453,6 +464,7 @@ export function applyStreamEventAt(
         data: event.data.data,
         durationMs: event.data.duration_ms,
         errorCode: event.data.error_code,
+        parentId: event.data.parent_tool_call_id ?? null,
       };
       return {
         ...withSegments(

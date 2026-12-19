@@ -79,9 +79,22 @@ function asResult(tool: ChatStreamTool): ToolResultMeta {
   };
 }
 
+/** A step's tools minus the program calls a run_code card in it nests. */
+function topLevelTools(
+  tools: readonly ChatStreamTool[],
+): readonly ChatStreamTool[] {
+  if (!tools.some((tool) => tool.parentId)) {
+    return tools;
+  }
+  const ids = new Set(tools.map((tool) => tool.id));
+  return tools.filter((tool) => !tool.parentId || !ids.has(tool.parentId));
+}
+
 interface StreamingToolStepProps {
   readonly tool: ChatStreamTool;
-  readonly step: number;
+  /** The step's tools, where a run_code card finds its program's calls. */
+  readonly siblings?: readonly ChatStreamTool[];
+  readonly step: number | null;
   readonly selected: boolean;
   readonly onSelect?: (callId: string) => void;
   readonly onOpenResource?: (resource: ResourceMeta) => void;
@@ -96,11 +109,16 @@ interface StreamingToolStepProps {
  */
 const StreamingToolStep = memo(function StreamingToolStep({
   tool,
+  siblings,
   step,
   selected,
   onSelect,
   onOpenResource,
 }: StreamingToolStepProps) {
+  const nested =
+    tool.name === "run_code" && siblings
+      ? siblings.filter((candidate) => candidate.parentId === tool.id)
+      : [];
   return (
     <ToolStepCard
       meta={asResult(tool)}
@@ -110,7 +128,19 @@ const StreamingToolStep = memo(function StreamingToolStep({
       selected={selected}
       onSelect={onSelect}
       onOpenResource={onOpenResource}
-    />
+    >
+      {nested.length > 0
+        ? nested.map((child) => (
+            <StreamingToolStep
+              key={child.id}
+              tool={child}
+              step={null}
+              selected={false}
+              onOpenResource={onOpenResource}
+            />
+          ))
+        : null}
+    </ToolStepCard>
   );
 });
 
@@ -312,10 +342,11 @@ function LiveCompactionCard({
                   text={segment.text}
                   memoryTitles={memoryTitles}
                 />
-                {segment.toolCalls.map((tool) => (
+                {topLevelTools(segment.toolCalls).map((tool) => (
                   <StreamingToolStep
                     key={tool.id}
                     tool={tool}
+                    siblings={segment.toolCalls}
                     step={segment.index}
                     selected={selectedTraceId === tool.id}
                     onSelect={onSelectTrace}
@@ -585,10 +616,11 @@ function AnswerTurn({
                 ) : null}
                 {segment.toolCalls.length > 0 ? (
                   <div className="chat-tool-flow">
-                    {segment.toolCalls.map((tool) => (
+                    {topLevelTools(segment.toolCalls).map((tool) => (
                       <StreamingToolStep
                         key={tool.id}
                         tool={tool}
+                        siblings={segment.toolCalls}
                         step={segment.index}
                         selected={selectedTraceId === tool.id}
                         onSelect={onSelectTrace}

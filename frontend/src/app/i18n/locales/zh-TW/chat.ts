@@ -477,6 +477,17 @@ export const chat = {
     badgeLooked: "已查看",
     badgeFailed: "失敗",
   },
+  runCode: {
+    label: "執行程式碼",
+    code: "程式碼",
+    output: "輸出",
+    result: "結果",
+    error: "錯誤",
+    noOutput: "程式沒有印出任何內容，也沒有回傳值。",
+    outputTruncated: "輸出已在上限處截斷。",
+    toolCalls: "工具呼叫：{count}",
+    steps: "程式執行的步驟",
+  },
   toolSearch: {
     searchLabel: "搜尋工具",
     getLabel: "讀取工具定義",
