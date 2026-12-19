@@ -1202,6 +1202,10 @@ class AgentRepository:
                 .scalars()
                 .all()
             )
+            # A person resolved it: from here the run is resumed by the
+            # approval request, never by the worker's headless executor.
+            run.headless = False
+            run.lease_expires_at = None
             if not remaining:
                 run.status = RUN_RUNNING
             return entry, run, conversation, remaining
@@ -1555,6 +1559,146 @@ class AgentRepository:
             if duplicate.scalar_one_or_none() is not None:
                 raise AgentRequestDuplicateError(request_id)
 
+    async def get_active_run(self, conversation_id: int) -> AgentRunModel | None:
+        """The conversation's ``running`` or ``waiting`` run, whatever started it."""
+        async with self._read() as session:
+            statement = (
+                select(AgentRunModel)
+                .where(
+                    AgentRunModel.conversation_id == conversation_id,
+                    AgentRunModel.user_id == self.user_id,
+                    AgentRunModel.status.in_(ACTIVE_RUN_STATUSES),
+                )
+                .order_by(AgentRunModel.id.desc())
+                .limit(1)
+            )
+            return (await session.execute(statement)).scalar_one_or_none()
+
+    async def request_cancel(
+        self,
+        conversation_id: int,
+        run_id: int,
+        *,
+        now: datetime,
+    ) -> AgentRunModel:
+        """Ask a run to stop; idempotent.
+
+        A ``running`` run gets ``abort_requested``: its loop stops between
+        steps, and the worker's executor cancels a headless one within about a
+        second. A ``waiting`` run has no loop, so it is cancelled here and its
+        pending approvals expire. A finished run is returned unchanged.
+        """
+        async with self._transaction() as session:
+            run = (
+                await session.execute(
+                    select(AgentRunModel)
+                    .where(
+                        AgentRunModel.id == run_id,
+                        AgentRunModel.conversation_id == conversation_id,
+                        AgentRunModel.user_id == self.user_id,
+                    )
+                    .with_for_update()
+                )
+            ).scalar_one_or_none()
+            if run is None:
+                raise AgentRunNotFoundError(run_id)
+            if run.status == RUN_RUNNING:
+                run.abort_requested = True
+            elif run.status == RUN_WAITING:
+                await session.execute(
+                    update(AgentApprovalModel)
+                    .where(
+                        AgentApprovalModel.run_id == run.id,
+                        AgentApprovalModel.user_id == self.user_id,
+                        AgentApprovalModel.status == "pending",
+                    )
+                    .values(status="expired", resolved_at=now)
+                )
+                run.status = RUN_CANCELLED
+                run.abort_requested = True
+                run.error_code = "aborted"
+                run.error_detail = "The person stopped the run."
+                run.finished_at = now
+                run.lease_expires_at = None
+            await session.flush()
+            return run
+
+    async def mark_seen(self, conversation_id: int, *, now: datetime) -> AgentConversationModel:
+        """Record that the person has seen the conversation (clears ``unread``)."""
+        async with self._transaction() as session:
+            conversation = await self._lock_conversation(
+                session,
+                user_id=self.user_id,
+                conversation_id=conversation_id,
+            )
+            conversation.seen_at = now
+            return conversation
+
+    async def renew_headless_lease(
+        self,
+        run_id: int,
+        token: str,
+        *,
+        until: datetime,
+    ) -> tuple[bool, bool]:
+        """Renew a headless run's lease; returns ``(still_held, abort_requested)``.
+
+        The write is fenced by the executor's attempt token, so a worker whose
+        lease was recovered can no longer extend it.
+        """
+        async with self._transaction() as session:
+            row = (
+                await session.execute(
+                    update(AgentRunModel)
+                    .where(
+                        AgentRunModel.id == run_id,
+                        AgentRunModel.user_id == self.user_id,
+                        AgentRunModel.headless.is_(True),
+                        AgentRunModel.status == RUN_RUNNING,
+                        AgentRunModel.attempt_token == token,
+                    )
+                    .values(lease_expires_at=until)
+                    .returning(AgentRunModel.abort_requested)
+                    .execution_options(synchronize_session=False)
+                )
+            ).first()
+            if row is None:
+                return False, False
+            return True, bool(row[0])
+
+    async def release_headless_run(
+        self,
+        conversation_id: int,
+        run_id: int,
+        token: str,
+        *,
+        now: datetime,
+    ) -> None:
+        """End the executor's hold on a run and mark the conversation unread.
+
+        The attempt token stays, so the run is never claimed again.
+        """
+        async with self._transaction() as session:
+            await session.execute(
+                update(AgentRunModel)
+                .where(
+                    AgentRunModel.id == run_id,
+                    AgentRunModel.user_id == self.user_id,
+                    AgentRunModel.attempt_token == token,
+                )
+                .values(lease_expires_at=None)
+                .execution_options(synchronize_session=False)
+            )
+            await session.execute(
+                update(AgentConversationModel)
+                .where(
+                    AgentConversationModel.id == conversation_id,
+                    AgentConversationModel.user_id == self.user_id,
+                )
+                .values(background_activity_at=now)
+                .execution_options(synchronize_session=False)
+            )
+
     async def is_abort_requested(self, conversation_id: int, run_id: int) -> bool:
         async with self._read() as session:
             statement = select(AgentRunModel.status, AgentRunModel.abort_requested).where(
@@ -1576,9 +1720,10 @@ class AgentRepository:
         privileged owner session because no user context exists before serving.
         User-scoped repositories do not expose recovery.
 
-        A stale ``running`` run failed mid-flight and is marked ``failed`` with
-        ``interrupted``. A ``waiting`` run is resumable only while it still has a
-        valid pending approval; otherwise it fails closed with a readable
+        A stale request-bound ``running`` run failed mid-flight and is marked
+        ``failed`` with ``interrupted``; a headless run is left to the worker,
+        which recovers it by its lease. A ``waiting`` run is resumable only
+        while it still has a valid pending approval; otherwise it fails closed with a readable
         ``approval_orphaned`` error. Pending approvals on terminal runs or
         inactive conversations are expired.
         """
@@ -1603,9 +1748,11 @@ class AgentRepository:
                 ),
                 {"now": now},
             )
+            # A headless run belongs to the worker's executor, which recovers
+            # it by its lease (``AgentRunQueueRepository.recover_stale``).
             interrupted = await session.execute(
                 update(AgentRunModel)
-                .where(AgentRunModel.status == RUN_RUNNING)
+                .where(AgentRunModel.status == RUN_RUNNING, AgentRunModel.headless.is_(False))
                 .values(
                     status=RUN_FAILED,
                     error_code="interrupted",

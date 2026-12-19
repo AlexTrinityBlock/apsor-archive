@@ -35,14 +35,10 @@ def _registry(user: UserClient) -> Any:
     from app.module.agent.dependencies import _ToolServiceScope
     from app.module.agent.service.tool_registry import AgentToolRegistry
 
-    class _Request:
-        def __init__(self, app: Any) -> None:
-            self.app = app
-            self.path_params: dict[str, str] = {}
-
-    request = _Request(user.client.app)
     return AgentToolRegistry(
-        _ToolServiceScope(request, user_id=user.user_id, role="user"),  # type: ignore[arg-type]
+        _ToolServiceScope(
+            user.client.app.state, user_id=user.user_id, role="user", conversation_id=None
+        ),
     )
 
 

@@ -194,6 +194,7 @@ def test_file_ingest_path_read_and_soft_delete(client: TestClient) -> None:
         "path": "/history/workshop/engines",
         "name": "engines",
         "depth": 3,
+        "system_role": None,
     }
     repeated_folder = client.post(
         "/api/v1/folders",
@@ -214,6 +215,7 @@ def test_file_ingest_path_read_and_soft_delete(client: TestClient) -> None:
             "path": "/history/workshop/engines",
             "name": "engines",
             "depth": 3,
+            "system_role": None,
         }
     ]
     assert workshop_listing.json()["files"] == []

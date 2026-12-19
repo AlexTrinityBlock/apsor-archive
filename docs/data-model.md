@@ -434,11 +434,15 @@ folder (tree, parent_id)         file (one row per version)
 - **Access:** owner only, plus `folder_share_read` for recipients of a folder
   share.
 - **Columns:** `parent_id`, `path`, `name`, `depth` (at least 1),
-  `system_role` (NULL, or `chat_upload` for the account's chat-upload folder).
+  `system_role` (NULL, `chat_upload` for the account's chat-upload folder, or
+  `downloads` for its Downloads folder).
 - **Invariants:** `(user_id, path)` is unique. The parent link is the composite
   `(parent_id, user_id)` and cascades on delete. At most one folder per account
-  has a given `system_role` (partial unique index); the chat-upload folder is
-  found by the flag, never by its name.
+  has a given `system_role` (partial unique index); a system folder is
+  found by its role, never by its name. Both sit at the root with a fixed
+  canonical `path` (`/Chat uploads`, `/Downloads`) and cannot be renamed,
+  moved, or deleted (`409 system_folder_locked`); the interface shows their
+  names in the reader's language.
 
 ### `file_thumbnail`
 
@@ -618,7 +622,7 @@ file_index_rebuild_job <--rebuild_job_id-- chunk (staged chunks, not current)
   - `status`: `queued`, `parsing`, `chunking`, `embedding`, `summarizing`, `ready`,
     or `failed`; `stage` (the sentence shown beside the progress bar),
     `progress_pct` (0 to 100), `stage_done`/`stage_total`/`stage_unit`,
-    `chunks_total`, `chunks_embedded`, bounded `error_code`/`error_detail`.
+    `chunks_total`, `chunks_contextualized` (NULL when contextual retrieval never runs), `chunks_embedded`, bounded `error_code`/`error_detail`.
   - `attempts` (incremented per claim, so retries stay bounded), `started_at`,
     `finished_at`.
   - Fences: `attempt_token` (a fresh value per claim; every write of a running
@@ -671,7 +675,9 @@ file_index_rebuild_job <--rebuild_job_id-- chunk (staged chunks, not current)
   ingest job and the reserved file, without foreign keys, so a later delete
   never blocks), `error_code` / `error_detail`, `cancel_requested`,
   `attempts`, `attempt_token` and `lease_expires_at` (the fence of a running
-  attempt), and timestamps.
+  attempt), `wake_agent` and `origin_run_id` (the agent run whose tool call
+  queued it, a plain id without a foreign key; set only while wake-ups are on),
+  and timestamps.
 - **Invariants:** every write of a running attempt carries its
   `attempt_token`; an expired lease is requeued at most three claims in all,
   then failed. A failed or canceled download keeps no stored object.
@@ -707,7 +713,13 @@ storage_cleanup_run (root only) --run_id--> storage_cleanup_notice, storage_clea
   empty ones, so restore can recreate them), `file_count`, `folder_count`,
   `size_bytes` (what the entry still holds; restoring one file from a folder
   entry lowers these), `deleted_by` (`user` or `agent`), `conversation_id` (the
-  conversation whose agent moved it, agent deletions only), `deleted_at`.
+  conversation whose agent moved it, agent deletions only), `deleted_at`,
+  `modified_at` (required: the "Date modified" the Library showed just before
+  the deletion, the file's `updated_at`, or for a folder the newest `updated_at`
+  among its files; rows that existed before the column carry a backfilled
+  approximation, never later than `deleted_at`).
+- **Indexes:** `(user_id, deleted_at, id)` and `(user_id, lower(name), id)` serve
+  the paper basket table's default and name sorts with the keyset cursor.
 - **Links:** the entry's files point back through `file.trash_entry_id`;
   `(conversation_id, user_id)` to `agent_conversation` (`SET NULL`, added by the
   migration so the knowledge models do not depend on the agent slice).
@@ -800,7 +812,10 @@ agent_conversation 1 --- * agent_entry (immutable log)
 - **Columns:** `title`, `provider` and `model` (what answered), `provider_session_id`
   (a UUID, unique per account), `status` (`active` or `archived`),
   `parent_conversation_id` and `fork_at_entry_id` (set when a conversation is
-  forked from another), `last_entry_at`, `archived_at`, `deleted_at` (soft).
+  forked from another), `last_entry_at`, `archived_at`, `deleted_at` (soft), `seen_at` (when the
+  person last opened it) and `background_activity_at` (a headless run settled
+  or a wake-up notice was appended; the API's `unread` is true while it is newer
+  than `seen_at`).
 - **Links:** the parent link and the fork entry link are composite
   `(id, user_id)` references that use `SET NULL (column)`.
 
@@ -831,7 +846,10 @@ agent_conversation 1 --- * agent_entry (immutable log)
   `waiting`, `completed`, `failed`, or `cancelled`), `abort_requested`,
   `last_entry_id`, `error_code`, `error_detail`, token usage counters
   (`prompt_tokens`, `completion_tokens`, `total_tokens`, `cached_tokens`,
-  `api_calls`), and timestamps.
+  `api_calls`), `origin` (`user` or `wakeup`), `headless` (the worker runs it,
+  no browser attached; a resumed approval makes it `false` again),
+  `attempt_token` and `lease_expires_at` (the fence and lease of the headless
+  executor), and timestamps.
 - **Invariants:** a conversation has at most one `running` run
   (`uq_agent_run_running`), and a request id is unique within it.
 - **Links:** composite keys to `agent_conversation` (`CASCADE`) and `agent_entry`.
@@ -870,6 +888,33 @@ A user entry names the files sent with it in `data.attachments`: one
 `{file_id, file_name, mime_type, size_bytes, image_ref?}` per file, where
 `image_ref` describes the image rendition the model saw. An item of a retired
 image that could not be moved keeps its old `{id, ...}` shape.
+
+### `agent_wakeup`
+
+- **Purpose:** the ledger of background work that should wake the agent. One
+  row per finished job, written by the trigger `trg_url_download_wakeup` in the
+  same transaction as a download's terminal transition (`ready` only after its
+  ingest job finished, `failed`, `canceled`); the dispatcher in the worker
+  delivers it ([agent](./agent.md#wake-ups-and-headless-runs)).
+- **Access:** owner only (`agent_wakeup_owner`, forced RLS). The dispatcher
+  claims rows in the maintenance session (ids and a fence token only) and does
+  the rest in the owner's session.
+- **Columns:** `conversation_id`, `origin_run_id` (the run whose tool call
+  started the work; rows sharing it are delivered together), `source_kind`
+  (`url_download`), `source_id`, `wakeup_key` (`url_download:<id>`), `status`
+  (`pending`, `waiting_barrier`, `delivered`, `merged`, `canceled`,
+  or `failed`), `payload` (JSON: the terminal status, file id, path, size and
+  error as the agent is told them), `reason` (why a row ended without a run),
+  `created_at`, `deliver_after` (when the dispatcher looks again),
+  `delivered_at`, `delivered_run_id`, `attempt_token` and `lease_expires_at`.
+- **Invariants:** `UNIQUE (user_id, wakeup_key)` makes a repeated terminal
+  transition insert nothing (idempotency). The trigger also moves
+  `deliver_after` of the run's `waiting_barrier` rows to now, so the barrier
+  looks again when the next download ends.
+- **Links:** `user_id` to `app_user` (`ON DELETE CASCADE`, so account hard
+  delete removes it), and owner-safe composite keys to `agent_conversation`
+  (`CASCADE`) and `agent_run` (`origin_run_id` `CASCADE`; `delivered_run_id`
+  `SET NULL`).
 
 ### `agent_web_source`
 
@@ -943,6 +988,13 @@ mcp_server 1 --- * mcp_server_tool        mcp_lan_host (global allowlist)
   the account approves it again, so a server cannot quietly change what a tool
   does.
 - **Links:** composite `(server_id, user_id)` to `mcp_server`.
+- **Tool search columns:** `embedding` (halfvec unit vector, nullable),
+  `embedding_model` (nullable), and `embedding_hash` (nullable; the
+  `definition_hash` the vector was computed from). They are used only by the
+  experimental tool search mode and are filled lazily: a vector is stale, and
+  re-embedded, when it is missing or its model, dimension, or hash no longer
+  matches the current embedding model and `definition_hash`. A write is
+  skipped if the definition changed meanwhile.
 
 ### `mcp_lan_host`
 

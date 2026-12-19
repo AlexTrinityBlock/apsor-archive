@@ -136,7 +136,6 @@ export const chat = {
   attachments: {
     add: "添加文件",
     openFolder: "打开聊天上传文件夹",
-    folderName: "聊天上传",
     noFolder: "尚未从聊天上传任何文件。",
     remove: "从这条消息移除（文件仍保留在聊天上传）",
     progress: "{percent}%",
@@ -418,6 +417,10 @@ export const chat = {
     badgeLooked: "已查看",
     badgeFailed: "失败",
   },
+  toolSearch: {
+    searchLabel: "搜索工具",
+    getLabel: "读取工具定义",
+  },
   urlDownload: {
     label: "下载",
     untitled: "未命名的下载",
@@ -440,6 +443,16 @@ export const chat = {
       saved: "已保存",
       failed: "已中止",
       canceled: "已取消",
+    },
+    stages: {
+      download: "下载",
+      understand: "理解内容",
+      index: "建立索引",
+      count: "{done} / {total} 段",
+      skipped: "跳过",
+      waiting: "等待中",
+      listAria: "{name} 的下载、理解与索引进度",
+      stageAria: "{name}:{stage}",
     },
     percent: "{percent}%",
     metaOfTotal: "{done} / {total}",
@@ -883,6 +896,11 @@ export const chat = {
       argumentChars: "已收到的参数（字符）",
       retryAfter: "Retry-After（秒）",
     },
+  },
+  wakeup: {
+    divider: "后台工作完成，馆员继续处理",
+    failed: "后台工作完成后馆员无法继续，请发送消息以继续",
+    unread: "此对话有新的后台活动",
   },
   notice: {
     fallback: "这个对话串加入了一则无声备注。",

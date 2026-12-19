@@ -217,8 +217,8 @@ folder（樹狀，parent_id）         file（每個版本一列）
 
 - **用途：** 明確的資料夾紀錄，讓空資料夾、資料夾身分與資料夾移動不必依賴檔案存在。檔案葉節點不存在這裡；它們的位置是 `file.raw_file_path`。
 - **存取：** 僅擁有者，另有給資料夾分享收件者的 `folder_share_read`。
-- **欄位：** `parent_id`、`path`、`name`、`depth`（至少 1）、`system_role`（NULL，或代表帳號聊天上傳資料夾的 `chat_upload`）。
-- **不變式：** `(user_id, path)` 唯一。父連結是複合的 `(parent_id, user_id)`，刪除時連鎖刪除。每個帳號具有特定 `system_role` 的資料夾至多一個（部分唯一索引）；聊天上傳資料夾依此旗標尋找，絕不依其名稱。
+- **欄位：** `parent_id`、`path`、`name`、`depth`（至少 1）、`system_role`（NULL、代表帳號聊天上傳資料夾的 `chat_upload`，或代表其下載資料夾的 `downloads`）。
+- **不變式：** `(user_id, path)` 唯一。父連結是複合的 `(parent_id, user_id)`，刪除時連鎖刪除。每個帳號具有特定 `system_role` 的資料夾至多一個（部分唯一索引）；系統資料夾依其角色尋找，絕不依名稱。兩者都位於根目錄，具有固定的標準 `path`（`/Chat uploads`、`/Downloads`），無法重新命名、移動或刪除（`409 system_folder_locked`）；介面以讀者的語言顯示其名稱。
 
 ### `file_thumbnail`
 
@@ -308,7 +308,7 @@ file_index_rebuild_job <--rebuild_job_id-- chunk（暫存片段，非目前）
 - **重要欄位：**
   - `source_kind`：`upload`、`text`（由代理人或 API 直接寫入的文字）或 `reingest`（重新擷取既有檔案）；`reingest_mode`（`vision` 或 `pages`，僅限重新匯入工作；NULL 視為 `vision`）。
   - `path`、`file_name`、`mime_type`、`size_bytes`、`storage_key` 與 `storage_backend`（重新匯入時皆為 NULL）、`occurred_at`。
-  - `status`：`queued`、`parsing`、`chunking`、`embedding`、`summarizing`、`ready` 或 `failed`；`stage`（顯示在進度列旁的句子）、`progress_pct`（0 到 100）、`stage_done`/`stage_total`/`stage_unit`、`chunks_total`、`chunks_embedded`、有長度限制的 `error_code`/`error_detail`。
+  - `status`：`queued`、`parsing`、`chunking`、`embedding`、`summarizing`、`ready` 或 `failed`；`stage`（顯示在進度列旁的句子）、`progress_pct`（0 到 100）、`stage_done`/`stage_total`/`stage_unit`、`chunks_total`、`chunks_contextualized`（脈絡檢索未執行時為 NULL）、`chunks_embedded`、有長度限制的 `error_code`/`error_detail`。
   - `attempts`（每次被認領就加一，所以重試次數有上限）、`started_at`、`finished_at`。
   - 隔離機制：`attempt_token`（每次認領產生的新值；執行中嘗試的每一次寫入都必須仍帶有它，因此失去租約的 worker 無法更動工作或其檔案）、`base_file_id` 與 `base_known`（工作排入佇列時該路徑的目前檔案；只有它仍然成立時，工作才會發布）、`target_file_id`（文字工作預留的檔案 id，讓代理人在 worker 建立資料列之前就能讀取新檔案）。
 - **不變式：** 每個 `(user_id, path)` 只能有**一個進行中的工作**（針對五種進行中狀態的部分唯一索引）；每個來源檔案至多一個進行中的重新匯入；重新匯入工作必須有來源檔案且沒有儲存金鑰。
@@ -336,7 +336,7 @@ file_index_rebuild_job <--rebuild_job_id-- chunk（暫存片段，非目前）
   匯入工作接手位元組後清除）、`ingest_job_id` 與 `file_id`（匯入工作與保留檔案的
   單純 id，沒有外鍵，所以之後的刪除不會被擋住）、`error_code`／`error_detail`、
   `cancel_requested`、`attempts`、`attempt_token` 與 `lease_expires_at`
-  （進行中嘗試的防護），以及時間戳記。
+  （進行中嘗試的防護）、`wake_agent` 與 `origin_run_id`（工具呼叫排入它的 agent 執行，單純的 id、沒有外鍵；只在喚醒開啟時設定），以及時間戳記。
 - **不變式：** 進行中嘗試的每次寫入都帶著它的 `attempt_token`；租約到期會重新排入
   佇列，總共最多認領三次，之後即失敗。失敗或已取消的下載不保留任何儲存物件。
 - **關聯：** `user_id` 指向 `app_user`，`(conversation_id, user_id)` 指向
@@ -361,7 +361,8 @@ storage_cleanup_run（僅 root）--run_id--> storage_cleanup_notice, storage_cle
 
 - **用途：** 紙簍中的一個項目：被刪除的檔案，或被刪除的資料夾連同其中所有內容。同一路徑刪除兩次會產生兩個項目。
 - **存取：** 僅擁有者。
-- **欄位：** `kind`（`file` 或 `folder`）、`name`、`original_path`、`parent_path`、`folder_paths`（僅資料夾項目：根目錄之下的每個子資料夾，包括空的，讓還原時能重建）、`file_count`、`folder_count`、`size_bytes`（項目目前仍包含的量；從資料夾項目還原單一檔案會使這些值減少）、`deleted_by`（`user` 或 `agent`）、`conversation_id`（由其代理人搬移的對話，僅限代理人刪除）、`deleted_at`。
+- **欄位：** `kind`（`file` 或 `folder`）、`name`、`original_path`、`parent_path`、`folder_paths`（僅資料夾項目：根目錄之下的每個子資料夾，包括空的，讓還原時能重建）、`file_count`、`folder_count`、`size_bytes`（項目目前仍包含的量；從資料夾項目還原單一檔案會使這些值減少）、`deleted_by`（`user` 或 `agent`）、`conversation_id`（由其代理人搬移的對話，僅限代理人刪除）、`deleted_at`、`modified_at`（必填：刪除前檔案庫顯示的「修改日期」，即檔案的 `updated_at`，資料夾則為其檔案中最新的 `updated_at`；此欄出現之前就存在的資料列帶有回填的近似值，絕不晚於 `deleted_at`）。
+- **索引：** `(user_id, deleted_at, id)` 與 `(user_id, lower(name), id)` 配合鍵集游標，支援紙簍表格的預設排序與名稱排序。
 - **連結：** 項目內的檔案透過 `file.trash_entry_id` 指回；`(conversation_id, user_id)` 指向 `agent_conversation`（`SET NULL`，由遷移新增，讓知識模型不必依賴代理人切片）。
 
 ### `file_share`
@@ -415,7 +416,7 @@ agent_conversation 1 --- * agent_entry（不可變日誌）
 
 - **用途：** 一場對話的範圍，加上可編輯的中繼資料。提示詞與工具存在條目中，不在此處。
 - **存取：** 僅擁有者。
-- **欄位：** `title`、`provider` 與 `model`（回答者）、`provider_session_id`（UUID，每個帳號唯一）、`status`（`active` 或 `archived`）、`parent_conversation_id` 與 `fork_at_entry_id`（對話從另一場分岔時設定）、`last_entry_at`、`archived_at`、`deleted_at`（軟刪除）。
+- **欄位：** `title`、`provider` 與 `model`（回答者）、`provider_session_id`（UUID，每個帳號唯一）、`status`（`active` 或 `archived`）、`parent_conversation_id` 與 `fork_at_entry_id`（對話從另一場分岔時設定）、`last_entry_at`、`archived_at`、`deleted_at`（軟刪除）、`seen_at`（使用者上次開啟的時間）與 `background_activity_at`（無頭執行結算或附加了喚醒通知；API 的 `unread` 在它比 `seen_at` 新時為 true）。
 - **連結：** 父連結與分岔條目連結都是使用 `SET NULL (欄位)` 的複合 `(id, user_id)` 參照。
 
 ### `agent_entry`
@@ -430,7 +431,7 @@ agent_conversation 1 --- * agent_entry（不可變日誌）
 
 - **用途：** 一次提交的持久執行狀態。
 - **存取：** 僅擁有者。
-- **欄位：** `conversation_id`、`request_id`（每場對話的冪等鍵）、`user_entry_id`、`purpose`（`message` 或 `compaction`）、`status`（`running`、`waiting`、`completed`、`failed` 或 `cancelled`）、`abort_requested`、`last_entry_id`、`error_code`、`error_detail`、token 用量計數器（`prompt_tokens`、`completion_tokens`、`total_tokens`、`cached_tokens`、`api_calls`）與時間戳記。
+- **欄位：** `conversation_id`、`request_id`（每場對話的冪等鍵）、`user_entry_id`、`purpose`（`message` 或 `compaction`）、`status`（`running`、`waiting`、`completed`、`failed` 或 `cancelled`）、`abort_requested`、`last_entry_id`、`error_code`、`error_detail`、token 用量計數器（`prompt_tokens`、`completion_tokens`、`total_tokens`、`cached_tokens`、`api_calls`）、`origin`（`user` 或 `wakeup`）、`headless`（由 worker 執行、沒有瀏覽器連著；核准後繼續會讓它變回 `false`）、`attempt_token` 與 `lease_expires_at`（無頭執行器的防護與租約），以及時間戳記。
 - **不變式：** 一場對話至多一個 `running` 的執行（`uq_agent_run_running`），且請求 id 在其中唯一。
 - **連結：** 複合鍵指向 `agent_conversation`（`CASCADE`）與 `agent_entry`。
 
@@ -449,6 +450,14 @@ agent_conversation 1 --- * agent_entry（不可變日誌）
 - **連結：** 複合鍵指向 `agent_conversation` 與 `agent_entry`（`SET NULL` 只作用於 id 欄位）。
 
 使用者條目在 `data.attachments` 中指名隨它送出的檔案：每個檔案一個 `{file_id, file_name, mime_type, size_bytes, image_ref?}`，其中 `image_ref` 描述模型看到的圖片縮放版本。無法移動的已退役圖片，其項目保留舊的 `{id, ...}` 形式。
+
+### `agent_wakeup`
+
+- **用途：** 應該喚醒 agent 的背景工作帳本。每個完成的工作一筆資料列，由觸發器 `trg_url_download_wakeup` 在下載終止狀態轉換（`ready` 只會在它的匯入工作完成之後，或 `failed`、`canceled`）的同一個交易中寫入；由 worker 中的調度器投遞（[代理](./agent.md#喚醒與無頭執行)）。
+- **存取：** 僅擁有者（`agent_wakeup_owner`，強制 RLS）。調度器在維護工作階段中認領資料列（只有 id 與一個防護權杖），其餘工作都在擁有者的工作階段中進行。
+- **欄位：** `conversation_id`、`origin_run_id`（工具呼叫啟動該工作的執行；共用它的資料列會一起投遞）、`source_kind`（`url_download`）、`source_id`、`wakeup_key`（`url_download:<id>`）、`status`（`pending`、`waiting_barrier`、`delivered`、`merged`、`canceled` 或 `failed`）、`payload`（JSON：告訴 agent 的終止狀態、檔案 id、路徑、大小與錯誤）、`reason`（資料列為何沒有啟動執行就結束）、`created_at`、`deliver_after`（調度器何時再看一次）、`delivered_at`、`delivered_run_id`、`attempt_token` 與 `lease_expires_at`。
+- **不變式：** `UNIQUE (user_id, wakeup_key)` 讓重複的終止轉換不會插入任何東西（冪等）。觸發器也會把該執行處於 `waiting_barrier` 的資料列的 `deliver_after` 移到現在，讓屏障在下一個下載結束時重新查看。
+- **連結：** `user_id` 指向 `app_user`（`ON DELETE CASCADE`，所以帳號硬刪除會一併移除），並以擁有者安全的複合鍵指向 `agent_conversation`（`CASCADE`）與 `agent_run`（`origin_run_id` 為 `CASCADE`；`delivered_run_id` 為 `SET NULL`）。
 
 ### `agent_web_source`
 
@@ -491,6 +500,7 @@ mcp_server 1 --- * mcp_server_tool        mcp_lan_host（全域允許清單）
 - **欄位：** `server_id`、`name`、`title`、`description`、`input_schema`、`output_schema`、`annotations`、`position`、`definition_hash`（最近看到的標準化定義的 SHA-256）、`approved_hash`（帳號所核准的那個）、`permission`（`allow`、`ask` 或 `off`）、`state`（`active` 或 `pending`）。
 - **不變式：** `(server_id, name)` 唯一。新出現或雜湊改變的工具為 `pending`：模型看不到它，`mcp_call` 也會拒絕它，直到帳號再次核准，所以伺服器無法悄悄改變工具的行為。
 - **連結：** 複合 `(server_id, user_id)` 指向 `mcp_server`。
+- **工具搜尋欄位：** `embedding`（halfvec 單位向量，可為空）、`embedding_model`（可為空）與 `embedding_hash`（可為空；計算該向量時所用的 `definition_hash`）。僅供實驗性的工具搜尋模式使用，並延後填入：當向量缺少，或其模型、維度、雜湊與目前的嵌入模型及 `definition_hash` 不符時，視為過期並重新嵌入。若定義在期間改變，該次寫入會被略過。
 
 ### `mcp_lan_host`
 

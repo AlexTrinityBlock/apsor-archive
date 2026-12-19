@@ -129,16 +129,16 @@ export const library = {
     actions: "動作",
     folder: "資料夾",
   },
+  systemFolder: {
+    chatUpload: "聊天上傳",
+    downloads: "下載",
+    lockedHint: "系統資料夾：無法重新命名、移動或刪除",
+  },
   selection: {
     aria: "批次選取檔案",
     actionsAria: "選取項目操作",
-    selected: "已選取 {count} 個",
-    breakdown: "（{parts}）",
-    partSeparator: "、",
-    filesOne: "{count} 個檔案",
-    filesOther: "{count} 個檔案",
-    foldersOne: "{count} 個資料夾",
-    foldersOther: "{count} 個資料夾",
+    selectedOne: "已選取 {count} 個項目",
+    selectedOther: "已選取 {count} 個項目",
     visible: "此資料夾可見 {count} 個",
     clearSelection: "清除選取",
     exitSelect: "完成選取",
@@ -868,6 +868,7 @@ export const library = {
     generic: "檔案館無法完成這個請求。",
     folderCopyTooLarge:
       "這個資料夾太大，無法一次複製。請拆成較小的資料夾後再試。",
+    systemFolderLocked: "系統資料夾無法重新命名、移動或刪除。",
     spreadsheetArchiveTooLarge:
       "這份活頁簿展開後的列、欄或儲存格過多，無法安全索引。請拆成較小的活頁簿，或移除重複的列與欄。",
   },

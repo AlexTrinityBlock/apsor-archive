@@ -142,7 +142,6 @@ export const chat = {
   attachments: {
     add: "Add files",
     openFolder: "Open the chat uploads folder",
-    folderName: "Chat uploads",
     noFolder: "Nothing has been uploaded from chat yet.",
     remove: "Remove from this message (the file stays in Chat uploads)",
     progress: "{percent}%",
@@ -432,6 +431,10 @@ export const chat = {
     badgeLooked: "Looked",
     badgeFailed: "Failed",
   },
+  toolSearch: {
+    searchLabel: "Searched tools",
+    getLabel: "Read tool definitions",
+  },
   urlDownload: {
     label: "Download",
     untitled: "Untitled download",
@@ -454,6 +457,16 @@ export const chat = {
       saved: "Saved",
       failed: "Stopped",
       canceled: "Canceled",
+    },
+    stages: {
+      download: "Download",
+      understand: "Understand content",
+      index: "Index",
+      count: "{done} / {total} chunks",
+      skipped: "Skipped",
+      waiting: "Waiting",
+      listAria: "Download, understanding, and indexing progress for {name}",
+      stageAria: "{stage} for {name}",
     },
     percent: "{percent}%",
     metaOfTotal: "{done} of {total}",
@@ -905,6 +918,11 @@ export const chat = {
       argumentChars: "Arguments received (characters)",
       retryAfter: "Retry-After (seconds)",
     },
+  },
+  wakeup: {
+    divider: "Background work finished — continuing",
+    failed: "The agent could not continue after background work finished — send a message to continue",
+    unread: "Open conversation with new background activity",
   },
   notice: {
     fallback: "A quiet note was added to this thread.",

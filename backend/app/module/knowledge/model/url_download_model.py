@@ -68,6 +68,12 @@ class UrlDownloadModel(Base):
         Index("ix_url_download_status_created", "status", "created_at"),
         Index("ix_url_download_user_id_created", "user_id", "created_at"),
         Index("ix_url_download_user_id_conversation", "user_id", "conversation_id"),
+        Index(
+            "ix_url_download_origin_run",
+            "user_id",
+            "origin_run_id",
+            postgresql_where=text("origin_run_id IS NOT NULL"),
+        ),
         CheckConstraint(
             "status IN ('queued', 'downloading', 'ingesting', 'ready', 'failed', 'canceled')",
             name="status_valid",
@@ -105,6 +111,14 @@ class UrlDownloadModel(Base):
     )
     # The conversation whose tool call asked for it, when there is one.
     conversation_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    # The agent run whose tool call asked for it (a weak reference), and
+    # whether that agent wants to be woken when it ends: a database trigger
+    # then records an ``agent_wakeup`` row in the same transaction as the
+    # terminal transition. The worker itself knows nothing of the agent.
+    origin_run_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    wake_agent: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False, server_default=text("false")
+    )
     # The normalized URL the tool accepted, and the last URL after redirects.
     url: Mapped[str] = mapped_column(Text, nullable=False)
     final_url: Mapped[str | None] = mapped_column(Text, nullable=True)

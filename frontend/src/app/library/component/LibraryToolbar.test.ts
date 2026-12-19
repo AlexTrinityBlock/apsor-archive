@@ -133,3 +133,40 @@ describe("Library header", () => {
     expect(html).not.toMatch(/<button[^>]*disabled=""/);
   });
 });
+
+describe("LibraryToolbar selection bar", () => {
+  test("replaces the lead and tools row while a selection bar is given", () => {
+    const withBar = render(
+      createElement(LibraryToolbar, {
+        path: "/",
+        rawQuery: "",
+        activeQuery: "",
+        sort: "modified",
+        view: "board",
+        selecting: false,
+        folderCount: 2,
+        fileCount: 3,
+        loading: false,
+        settling: false,
+        onNavigate: noop,
+        onQueryChange: noop,
+        onQuerySubmit: noop,
+        onClearQuery: noop,
+        onSortChange: noop,
+        onOpenShared: noop,
+        onViewChange: noop,
+        onToggleSelecting: noop,
+        onUpload: noop,
+        onNewFolder: noop,
+        onDeleteFolder: noop,
+        onNewMarkdown: noop,
+        selectionBar: createElement("div", { className: "library-selection-bar" }),
+      }),
+    );
+    expect(withBar).toContain("library-topbar__row--selection");
+    expect(withBar).toContain("library-selection-bar");
+    expect(withBar).not.toContain("library-topbar__tools");
+    expect(withBar).not.toContain("library-sort");
+    expect(filesHeader()).not.toContain("library-topbar__row--selection");
+  });
+});

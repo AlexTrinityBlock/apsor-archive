@@ -23,6 +23,8 @@ export type ClipboardItem =
       readonly kind: "folder";
       readonly name: string;
       readonly path: string;
+      /** A system folder: it can be copied but never cut, moved, or trashed. */
+      readonly locked?: boolean;
     }
   | {
       readonly source: "shared";

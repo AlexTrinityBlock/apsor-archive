@@ -539,6 +539,18 @@ class TreePathConflictError(KnowledgeError):
         super().__init__(f"Path {path} is already occupied by a different node kind.")
 
 
+class SystemFolderLockedError(KnowledgeError):
+    """A rename, move, or delete that would change a system folder itself.
+
+    System folders (chat uploads, downloads) keep their canonical root path for
+    ever; what is inside them stays fully manageable.
+    """
+
+    def __init__(self, path: str) -> None:
+        super().__init__(f"{path} is a system folder: it can't be renamed, moved, or deleted.")
+        self.path = path
+
+
 class FolderCopyTooLargeError(KnowledgeError):
     def __init__(self, files: int, total_bytes: int) -> None:
         super().__init__(

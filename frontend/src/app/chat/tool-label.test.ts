@@ -25,6 +25,14 @@ describe("toolStepLabel", () => {
     expect(toolStepLabel("download_url", null, t)).toBe("chat.urlDownload.label");
   });
 
+  test("names the tool search steps", () => {
+    expect(toolStepLabel("search_tools", null, t)).toBe(
+      "chat.toolSearch.searchLabel",
+    );
+    expect(toolStepLabel("get_tools", null, t)).toBe("chat.toolSearch.getLabel");
+    expect(toolStepLabel("call_tool", null, t)).toBe("call_tool");
+  });
+
   test("falls back to the generic result label for a missing tool", () => {
     expect(toolStepLabel(null, null, t)).toBe("chat.tool.resultFallback");
   });

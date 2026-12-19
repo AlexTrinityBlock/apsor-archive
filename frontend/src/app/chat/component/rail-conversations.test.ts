@@ -25,6 +25,7 @@ function conversation(
     provider_session_id: `session-${id}`,
     status,
     title: `Conversation ${id}`,
+    unread: false,
     updated_at: "2026-01-01T00:00:00Z",
   };
 }

@@ -9,6 +9,7 @@ import type {
 import { useDeleteLibrarySelection } from "../../generated-apis-types/files/files";
 import { Button } from "../../component/Button";
 import { Icon } from "../../component/Icon";
+import { folderDisplayName } from "../../component/system-folder";
 import { useI18n } from "../../i18n";
 import { useTrashUndo } from "../hook/useTrashUndo";
 import { LibraryDialog } from "./LibraryDialog";
@@ -110,7 +111,7 @@ export function DeleteSelectionDialog({
               {folders.slice(0, FOLDER_PREVIEW_LIMIT).map((folder) => (
                 <li key={folder.path}>
                   <Icon name="folder" size={12} />
-                  <code title={folder.path}>{folder.name}</code>
+                  <code title={folder.path}>{folderDisplayName(folder, t)}</code>
                 </li>
               ))}
               {folders.length > FOLDER_PREVIEW_LIMIT ? (

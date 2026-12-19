@@ -4,6 +4,7 @@
  * Apsor Archive
  * OpenAPI spec version: 0.1.0
  */
+import type { UrlDownloadIngestSchema } from './urlDownloadIngestSchema';
 import type { UrlDownloadSchemaStatus } from './urlDownloadSchemaStatus';
 
 /**
@@ -33,6 +34,8 @@ export interface UrlDownloadSchema {
   /** The URL's host, for display. */
   host: string;
   id: number;
+  /** Ingestion progress once the file is stored; null before that. */
+  ingest: UrlDownloadIngestSchema | null;
   ingest_job_id: number | null;
   mime_type: string | null;
   /** Whole percent done; null while the size is unknown. */

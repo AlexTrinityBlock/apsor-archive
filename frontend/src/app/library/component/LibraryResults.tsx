@@ -8,6 +8,8 @@ import type {
 import { Badge } from "../../component/Badge";
 import { Button } from "../../component/Button";
 import { Icon } from "../../component/Icon";
+import { SystemFolderLock } from "../../component/SystemFolderLock";
+import { folderDisplayName, isSystemFolder } from "../../component/system-folder";
 import { useI18n } from "../../i18n";
 import {
   handleItemClick,
@@ -244,6 +246,9 @@ export function LibraryResults({
             const selected = selectedKeys.has(key);
             const cut = cutMarkers.folderPaths.has(folder.path);
             const open = () => onOpenFolder(folder.path);
+            const locked = isSystemFolder(folder);
+            const lockHint = locked ? t("library.systemFolder.lockedHint") : undefined;
+            const displayName = folderDisplayName(folder, t);
             const selection: ItemSelectionHandlers = {
               selecting,
               onOpen: open,
@@ -262,7 +267,7 @@ export function LibraryResults({
                 key={folder.path}
                 aria-selected={selected}
                 data-selection-key={key}
-                draggable
+                draggable={!locked}
                 onDragStart={(event) => startDrag(event, folderItemRef(folder))}
                 onDragEnd={finishDrag}
                 onDragOver={(event) => dragOverFolder(event, folder.path)}
@@ -277,7 +282,7 @@ export function LibraryResults({
                 {selecting ? (
                   <RowCheckbox
                     checked={selected}
-                    label={t("library.a11y.selectFolder", { name: folder.name })}
+                    label={t("library.a11y.selectFolder", { name: displayName })}
                     onToggle={() => onToggleItem(key)}
                   />
                 ) : null}
@@ -287,7 +292,7 @@ export function LibraryResults({
                     className="library-row__open"
                     data-selection-focus
                     aria-label={
-                      cut ? t("library.a11y.cutItem", { name: folder.name }) : folder.name
+                      cut ? t("library.a11y.cutItem", { name: displayName }) : displayName
                     }
                     onClick={(event) => handleItemClick(event, key, selection)}
                     onDoubleClick={(event) => handleItemDoubleClick(event, open)}
@@ -311,7 +316,10 @@ export function LibraryResults({
                       <Icon name="folder" size={18} />
                     </span>
                     <span className="library-row__text">
-                      <span className="library-row__label">{folder.name}</span>
+                      <span className="library-row__label">
+                        {displayName}
+                        {locked ? <SystemFolderLock /> : null}
+                      </span>
                       <span className="library-row__hint">{folder.path}</span>
                     </span>
                     <Icon name="chevron-right" size={14} className="library-row__chevron" />
@@ -339,8 +347,9 @@ export function LibraryResults({
                       variant="ghost"
                       size="sm"
                       iconOnly
-                      aria-label={t("library.a11y.renameFolder", { name: folder.name })}
-                      title={t("library.board.renameFolder")}
+                      aria-label={t("library.a11y.renameFolder", { name: displayName })}
+                      title={lockHint ?? t("library.board.renameFolder")}
+                      disabled={locked}
                       onClick={() => onRequestRenameFolder(folder)}
                     >
                       <Icon name="pencil" size={15} />
@@ -349,8 +358,9 @@ export function LibraryResults({
                       variant="ghost"
                       size="sm"
                       iconOnly
-                      aria-label={t("library.a11y.moveFolder", { name: folder.name })}
-                      title={t("library.board.moveFolder")}
+                      aria-label={t("library.a11y.moveFolder", { name: displayName })}
+                      title={lockHint ?? t("library.board.moveFolder")}
+                      disabled={locked}
                       onClick={() => onRequestMoveCopyFolder(folder, "move")}
                     >
                       <Icon name="branch" size={15} />
@@ -359,7 +369,7 @@ export function LibraryResults({
                       variant="ghost"
                       size="sm"
                       iconOnly
-                      aria-label={t("library.a11y.copyFolder", { name: folder.name })}
+                      aria-label={t("library.a11y.copyFolder", { name: displayName })}
                       title={t("library.board.copyFolder")}
                       onClick={() => onRequestMoveCopyFolder(folder, "copy")}
                     >
@@ -370,8 +380,9 @@ export function LibraryResults({
                       size="sm"
                       iconOnly
                       className="library-row__delete"
-                      aria-label={t("library.a11y.deleteFolder", { name: folder.name })}
-                      title={t("library.board.deleteFolder")}
+                      aria-label={t("library.a11y.deleteFolder", { name: displayName })}
+                      title={lockHint ?? t("library.board.deleteFolder")}
+                      disabled={locked}
                       onClick={() => onRequestDeleteFolder(folder)}
                     >
                       <Icon name="paperBasket" size={15} />

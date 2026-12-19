@@ -40,15 +40,15 @@ from app.module.agent.test.fake_chat_generator import (
     text_result,
     tool_calls_result,
 )
-from app.module.knowledge.domain.candidate_bm25_domain import (
-    candidate_bm25_with_fallback,
-    fuse_vector_and_text,
-    rerank_candidates,
-)
 from app.module.knowledge.service.cache_keys import user_version_scope
 from app.shared.cpu_runner import executor_cpu_runner, run_inline
 from app.shared.phase_timer import PhaseTimer
 from app.shared.text import ngram
+from app.shared.text.bm25 import (
+    candidate_bm25_with_fallback,
+    fuse_vector_and_text,
+    rerank_candidates,
+)
 from app.shared.text.ngram import normalize_text, unique_query_terms
 from tests import test_agent_self_compaction as compaction_tests
 from tests.helpers import create_memory, create_text

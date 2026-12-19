@@ -11,6 +11,7 @@ import type { AgentConversationSchemaStatus } from './agentConversationSchemaSta
  */
 export interface AgentConversationSchema {
   archived_at: string | null;
+  background_activity_at?: string | null;
   created_at: string;
   deleted_at: string | null;
   fork_at_entry_id: number | null;
@@ -20,7 +21,10 @@ export interface AgentConversationSchema {
   parent_conversation_id: number | null;
   provider: string;
   provider_session_id: string;
+  seen_at?: string | null;
   status: AgentConversationSchemaStatus;
   title: string;
+  /** Whether background activity happened after the person last looked. */
+  readonly unread: boolean;
   updated_at: string;
 }

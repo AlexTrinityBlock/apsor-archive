@@ -78,13 +78,10 @@ def upload_chat_file(
     data: bytes | None = None,
     *,
     mime_type: str = "image/png",
-    folder_name: str | None = "Chat uploads",
 ) -> dict[str, Any]:
-    form = {"folder_name": folder_name} if folder_name is not None else None
     response = client.post(
         "/api/v1/files/chat-uploads",
         files={"file": (name, data if data is not None else png_bytes(), mime_type)},
-        data=form,
     )
     assert response.status_code == 202, response.text
     body = response.json()
@@ -133,21 +130,24 @@ def _process(client: TestClient, job_id: int) -> None:
     client.portal.call(client.app.state.ingest_worker.process_job, job_id)
 
 
-def test_first_upload_creates_the_flagged_folder_and_names_never_collide(
+def test_first_upload_creates_the_system_folder_and_names_never_collide(
     client: TestClient,
     owner_engine: Engine,
 ) -> None:
     assert client.get("/api/v1/files/chat-uploads/folder").json() == {"folder": None}
 
-    first = upload_chat_file(client, folder_name="聊天上傳")
+    first = upload_chat_file(client)
     second = upload_chat_file(client)
-    assert first["folder"]["path"] == "/聊天上傳"
-    assert first["path"] == "/聊天上傳/pasted.png"
+    # The folder always has its canonical root path; the UI localizes the label.
+    assert first["folder"]["path"] == "/Chat uploads"
+    assert first["folder"]["system_role"] == "chat_upload"
+    assert first["path"] == "/Chat uploads/pasted.png"
     # Each upload is a new file; a taken name gets a suffix, never a version.
-    assert second["path"] == "/聊天上傳/pasted (2).png"
+    assert second["path"] == "/Chat uploads/pasted (2).png"
     assert first["file_id"] != second["file_id"]
     folder = client.get("/api/v1/files/chat-uploads/folder").json()["folder"]
     assert folder["id"] == first["folder"]["id"]
+    assert folder["system_role"] == "chat_upload"
 
     with owner_engine.connect() as connection:
         roles = connection.execute(
@@ -158,36 +158,41 @@ def test_first_upload_creates_the_flagged_folder_and_names_never_collide(
             .scalars()
             .all()
         )
-    assert roles == [("/聊天上傳", "chat_upload")]
+    assert roles == [("/Chat uploads", "chat_upload")]
     assert targets == [first["file_id"], second["file_id"]]
 
 
-def test_a_taken_folder_name_and_a_deleted_folder(client: TestClient) -> None:
+def test_an_ordinary_folder_at_the_path_becomes_the_locked_system_folder(
+    client: TestClient,
+) -> None:
     created = client.post("/api/v1/folders", json={"path": "/Chat uploads"})
     assert created.status_code in {200, 201}, created.text
+    assert created.json()["system_role"] is None
+    kept = create_text(client, "/Chat uploads/kept.md", "Already here.")
     first = upload_chat_file(client)
-    assert first["folder"]["path"] == "/Chat uploads (2)"
-    # A folder with a file still indexing cannot move; wait for the job.
+    # The ordinary folder gains the role and keeps what it held.
+    assert first["folder"]["id"] == created.json()["id"]
+    assert first["folder"]["system_role"] == "chat_upload"
+    assert first["path"] == "/Chat uploads/pasted.png"
+    assert client.get(f"/api/v1/files/{kept['id']}").json()["raw_file_path"] == (
+        "/Chat uploads/kept.md"
+    )
     _process(client, first["job_id"])
 
     renamed = client.post(
         "/api/v1/folders/rename",
-        json={"path": "/Chat uploads (2)", "new_name": "From chat"},
+        json={"path": "/Chat uploads", "new_name": "From chat"},
     )
-    assert renamed.status_code == 200, renamed.text
-    # The flag stays with the renamed folder.
-    second = upload_chat_file(client, "b.png")
-    assert second["path"] == "/From chat/b.png"
-
-    _process(client, second["job_id"])
-    deleted = client.post(
-        "/api/v1/files/batch-delete",
-        json={"folder_paths": ["/From chat"]},
-    )
-    assert deleted.status_code == 200, deleted.text
-    fresh = upload_chat_file(client, "c.png")
-    assert fresh["folder"]["path"] == "/Chat uploads (2)"
-    assert fresh["folder"]["id"] != first["folder"]["id"]
+    assert renamed.status_code == 409, renamed.text
+    assert renamed.json()["error"] == "system_folder_locked"
+    deleted = client.post("/api/v1/files/batch-delete", json={"folder_paths": ["/Chat uploads"]})
+    assert deleted.status_code == 409, deleted.text
+    # The files inside stay fully manageable.
+    removed = client.post("/api/v1/files/batch-delete", json={"file_ids": [first["file_id"]]})
+    assert removed.status_code == 200, removed.text
+    again = upload_chat_file(client, "c.png")
+    assert again["folder"]["id"] == created.json()["id"]
+    assert again["path"] == "/Chat uploads/c.png"
 
 
 def test_a_chat_upload_is_embedded_and_searchable_like_any_file(

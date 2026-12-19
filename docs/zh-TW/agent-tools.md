@@ -440,7 +440,7 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 | 參數 | 型別 | 必填 | 預設／範圍 |
 |---|---|---|---|
 | `url` | 字串 | 是 | 1 到 2,048 個字元。公開的 `http` 或 `https` 網址。 |
-| `folder` | 字串 | 否 | 1 到 1,024 個字元；預設 `/Downloads`。任何深度缺少的資料夾都會被建立。 |
+| `folder` | 字串 | 否 | 1 到 1,024 個字元；預設為**下載系統資料夾**（`/Downloads`，缺少時會建立）。任何深度缺少的資料夾都會被建立。 |
 | `file_name` | 字串 | 否 | 1 到 240 個字元，需帶有支援的副檔名（例如 `report.pdf`）。預設：伺服器給的名稱（`Content-Disposition`），否則用網址的最後一段，再否則用 `download`；這類名稱若沒有支援的副檔名，會補上其內容類型所對應的副檔名（以 HTML 提供的頁面會變成 `name.html`）。 |
 
 運作方式：
@@ -450,7 +450,9 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 - **大小與時間。** 一次下載的上限為 `APSOR_URL_DOWNLOAD_MAX_BYTES`（預設 1 GiB），且絕不超過上傳上限 `APSOR_MAX_UPLOAD_BYTES`，因為這些位元組會成為一次普通上傳。宣告的 `Content-Length` 超過上限時會在讀取前就被拒絕；內容在傳輸中超過上限時會被中止，且部分位元組會被移除。連線、閒置讀取與整體下載的逾時也都是設定（見[設定](./configuration.md)）。
 - **存放位置。** worker 把內容串流進儲存空間，再交給 `folder/name` 的一個普通匯入工作。已被占用的名稱會加上編號（`report (2).pdf`），因此不會覆蓋任何東西。索引完成時下載變成 `ready` 並帶有新的 `file_id`；若索引失敗，下載會以匯入工作的錯誤代碼失敗。
 - **狀態：** `queued` → `downloading` → `ingesting` → `ready`，或 `failed`／`canceled`。使用者可在下載排隊或進行中時從聊天卡片取消；進行中的下載約在一秒內停止，且不保留任何東西。
+- **進度卡片。** 聊天卡片以三個階段各一條進度條呈現：**下載**（位元組；大小未知時為不確定條）、**理解內容**（情境式檢索，`312 / 549 段`）與**建立索引**（嵌入，`96 / 549 段`）。段數未知前，進行中的條會來回滑動；沒有輔助模型或檔案段數過多時，**理解內容**顯示「略過」。兩個匯入階段在下載為 `ingesting` 時顯示，並依下方的 `ingest` 欄位更新。
 - 下載途中停止的 worker 會留下一個逐漸到期的租約（lease）；該下載會被重新排入佇列，總共最多嘗試 3 次。
+- **喚醒。** agent 不會等待，也不應輪詢。下載結束時（索引完成後為 `ready`，或 `failed`、`canceled`），worker 會在同一個對話中以結果（檔案 id 與路徑，或錯誤）喚醒 agent，agent 接著繼續或停止。同一次執行啟動的多個下載會一起回報。工具結果的 `<download_note>` 會這樣說明。見[喚醒](./agent.md#喚醒與無頭執行)；設定 `APSOR_AGENT_WAKEUP_ENABLED=false` 時，該說明不再承諾喚醒。
 
 **結果。** 在抓取任何東西之前立刻回傳：
 
@@ -480,8 +482,9 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 **API。** 全部位於 `/api/v1` 之下，僅限擁有者（其他帳號的下載回應 `404 url_download_not_found`）：
 
 - `GET /url-downloads?conversation_id=` 列出帳號的下載，最新的在前（最多 100 筆），可只列某個對話的：`{ "downloads": [UrlDownload, ...] }`。
-- `GET /url-downloads/{download_id}` 回傳一筆 `UrlDownload`：`id`、`status`、`url`、`final_url`（重新導向之後）、`host`、`conversation_id`、`folder_path`、`file_name`、`target_path`、`bytes_done`、`bytes_total`（大小未知時為 null）、`progress_pct`（大小未知時為 null）、`bytes_per_second`、`mime_type`、`file_id`、`ingest_job_id`、`error_code`、`error_detail`、`cancel_requested`、`attempts`、`created_at`、`updated_at`、`started_at`、`finished_at`。
-- `GET /url-downloads/{download_id}/events` 是 server-sent events 串流：一個 `event: snapshot`，接著是 `event: progress` 訊框（每個都是完整的 `UrlDownload` JSON），以及 `: keepalive` 註解；在 `ready`、`failed` 或 `canceled` 之後結束。進度大約每秒寫入一次。
+- `GET /url-downloads/{download_id}` 回傳一筆 `UrlDownload`：`id`、`status`、`url`、`final_url`（重新導向之後）、`host`、`conversation_id`、`folder_path`、`file_name`、`target_path`、`bytes_done`、`bytes_total`（大小未知時為 null）、`progress_pct`（大小未知時為 null）、`bytes_per_second`、`mime_type`、`file_id`、`ingest_job_id`、`ingest`、`error_code`、`error_detail`、`cancel_requested`、`attempts`、`created_at`、`updated_at`、`started_at`、`finished_at`。
+- `GET /url-downloads/{download_id}/events` 是 server-sent events 串流：一個 `event: snapshot`，接著是 `event: progress` 訊框（每個都是完整的 `UrlDownload` JSON），以及 `: keepalive` 註解；在 `ready`、`failed` 或 `canceled` 之後結束。進度大約每秒寫入一次；下載處於 `ingesting` 時，只要匯入工作的進度有變化，串流也會送出訊框（每秒最多約四次）。
+- `ingest` 在下載有關聯的匯入工作之前為 `null`，之後為 `{ stage, chunks_total, contextualized, embedded, context_skipped }`。`stage` 為 `queued`、`chunking`、`contextualizing`、`embedding`、`finishing`、`done` 或 `failed`；段數在得知前為 `null`；`context_skipped` 為 true 表示此檔案不執行情境式檢索。它由工作儲存的狀態建立，因此重新載入或輪詢備援顯示相同數字。
 - `POST /url-downloads/{download_id}/cancel` 會立刻取消排隊中的下載，並要求進行中的下載停止；它是冪等的，已在 `ingesting` 或已結束的下載會原樣回傳。
 
 ### `move_file_directory`
@@ -506,7 +509,7 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 
 **結果。** `<move kind from_path to_path moved_files moved_folders merged_into created_folders access_gained access_lost>`，含一個 `<files>`（`file:<id> <新路徑>` 行的清單，附計數，清單上限 50 行）、`<created_folders>`，以及一個 `<note>`，告訴 agent 繼續使用相同的檔案 id。
 
-**錯誤。** 拒絕在任何資料列改變前就發生，並帶有穩定代碼：`move_root`、`move_same_path`、`move_into_itself`、`move_onto_ancestor`、`move_destination_is_file`、`move_destination_is_folder`、`move_extension_change`、`move_name_taken`（附被佔用的路徑）、`move_source_missing`、`move_shared_folder_merge`（合併掉共享資料夾會終止其共享）、`move_too_large`，以及 `move_busy`（匯入工作仍在寫入這些路徑，或樹鎖未能及時取得；等檔案就緒後再試）。寫入時的唯一名稱競態會變成 `move_name_taken`。過期的檔案 id 會得到 `file_version_replaced_error`。
+**錯誤。** 拒絕在任何資料列改變前就發生，並帶有穩定代碼：`move_root`、`move_same_path`、`move_into_itself`、`move_onto_ancestor`、`move_destination_is_file`、`move_destination_is_folder`、`move_extension_change`、`move_name_taken`（附被佔用的路徑）、`move_source_missing`、`move_shared_folder_merge`（合併掉共享資料夾會終止其共享）、`move_too_large`，以及 `system_folder_locked`（該項目是系統資料夾）、`move_busy`（匯入工作仍在寫入這些路徑，或樹鎖未能及時取得；等檔案就緒後再試）。寫入時的唯一名稱競態會變成 `move_name_taken`。過期的檔案 id 會得到 `file_version_replaced_error`。
 
 **核准。** 會，若開啟「移動前詢問」。若某次移動的計畫會透過資料夾共享給予或取消其他帳號的存取權（`access_gained`／`access_lost`，以顯示名稱列出），則**一律**詢問，未經核准時會以 `approval_required` 拒絕。
 
@@ -532,7 +535,7 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 
 **結果。** `<trash action="delete" deleted_files deleted_folders>`，含 `<item>` 項目與一則說明；`list` 一次顯示一層**原始位置**（`<location path items>`、`<item ...>`、已刪除資料夾內容的 `<inside>`）或 `<empty reason="basket_empty|nothing_here">`；`search` 回傳 `<item>`、`<file ref=.. inside=..>` 或 `<folder path=.. inside=..>` 命中，或 `<empty reason="no_match">`；`restore` 回傳 `<trash action="restore" kind original_path restored_path renamed renamed_files folders_recreated restored_files ref>`。已刪除的檔案命名為 `ref="file:<id> <path>"`；已刪除的資料夾是一個 id 形如 `F7` 的項目。還原的資料夾會合併進該路徑上已有的資料夾；只有路徑被佔用的檔案會以 `name (restored).ext` 回到旁邊；缺少的資料夾會重建。
 
-**錯誤。** `trash_path_is_file_error`（路徑指向檔案；訊息給出應使用的 id）、`file_version_replaced_error`（舊版本 id；指出目前的 id）、`trash_entry_not_found_error`、`trash_file_not_found_error`、`trash_entry_busy_error`（有檔案仍在建立索引）、`trash_restore_conflict_error`、`trash_changed_error`、`invalid_trash_request_error`。
+**錯誤。** `system_folder_locked`（該資料夾是系統資料夾）、`trash_path_is_file_error`（路徑指向檔案；訊息給出應使用的 id）、`file_version_replaced_error`（舊版本 id；指出目前的 id）、`trash_entry_not_found_error`、`trash_file_not_found_error`、`trash_entry_busy_error`（有檔案仍在建立索引）、`trash_restore_conflict_error`、`trash_changed_error`、`invalid_trash_request_error`。
 
 **核准。** `delete` 與 `restore` 在開啟「收進紙簍前詢問」時會等待使用者。`list` 與 `search` 永不詢問。
 
@@ -704,6 +707,30 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 ```json
 { "server": "weather", "tool": "forecast", "arguments": { "city": "Taipei" } }
 ```
+
+---
+
+## 工具搜尋模式（實驗性）
+
+**用途。** 過長的工具清單每一輪都會占用上下文。設定 `APSOR_AGENT_TOOL_SEARCH_ENABLED=true`（預設 `false`；見 `configuration.md`）後，模型只會拿到三個工具，其餘工具靠搜尋找到。旗標關閉時一切不變：送出的請求與所有儲存內容都與原來完全相同。
+
+**工具 id。** 內建工具的 id 就是其名稱，例如 `read_file`。MCP 工具的 id 是 `mcp.<server>.<tool>`。`mcp` 工具與下列三個元工具本身絕不會成為 id。該次執行中被隱藏的工具（例如沒有提供者時的網路工具，或處於待核准、Off，或所屬伺服器已停用的 MCP 工具）絕不會被搜尋到。
+
+| 工具 | 參數 | 結果 |
+|---|---|---|
+| `search_tools` | `query`（1–500 個字元）；選填 `limit`（1–30，預設為 `APSOR_AGENT_TOOL_SEARCH_MAX_RESULTS`，即 10）與 `offset`（0 以上） | 一頁結果，最佳者在前：跳過 `offset` 筆後取 `limit` 筆，讓模型擴大召回或翻到下一頁；`more="true"` 表示後面還有排序好的工具。每筆是一個工具 id 加上幾個字的用途；MCP 結果還會帶 `source="mcp"` 與 `runs`。上限 30 只限制單次結果的長度，不影響哪些工具參與排序。 |
+| `get_tools` | `ids`（1–5 個工具 id） | 每個工具的完整描述與參數 schema。未知的 id 會就地以 `error="unknown_tool"` 回應。 |
+| `call_tool` | `id`、`arguments`（物件） | 依 id 執行一個工具。 |
+
+**排序。** 查詢與每個工具（id、用途、描述，以及參數名稱與描述）都會被嵌入；向量排序會與同一批文字上的 BM25 排序以倒數排名融合（RRF）合併，回傳前 N 筆。沒有分數門檻。未設定嵌入模型或嵌入失敗時，只用 BM25 排序，結果會標示 `ranking="lexical"`。
+
+**先讀再呼叫。** 搜尋結果只顯示用途。模型在首次呼叫前會先用 `get_tools` 讀取該工具。對 MCP 工具，結果保留與 `mcp` 相同的不受信任標示與 `runs` 提示（見下文），所以需要核准的工具在呼叫前就會被告知。
+
+**呼叫如何執行。** `call_tool` 在助理條目儲存之前就被改寫成真正的呼叫：`call_tool(id="read_file", arguments=A)` 變成 `read_file(A)`，`call_tool(id="mcp.weather.forecast", arguments=A)` 變成 `mcp(server="weather", tool="forecast", arguments=A)`。因此核准、MCP 權限、速率限制、工具卡片與歷史紀錄的行為都與直接呼叫完全一致。無效的 id、不在該次執行可搜尋範圍內的 id，或格式錯誤的引數，會讓呼叫維持為 `call_tool` 並回傳錯誤，指示改用 `search_tools` 或 `get_tools`；內建工具驗證失敗時會附上其參數 schema。直接以名稱呼叫可搜尋的內建工具仍會被接受。
+
+**嵌入向量。** 內建工具的向量按需計算，並以嵌入模型、維度與工具索引文字的雜湊為鍵，快取在程序記憶體中。MCP 工具的向量儲存在 `mcp_server_tool` 資料列上，當模型、維度或工具定義改變時才延後重新嵌入（見 `data-model.md`）。
+
+**核准。** 本身沒有；`call_tool` 所執行的工具套用它自己的規則。
 
 ---
 

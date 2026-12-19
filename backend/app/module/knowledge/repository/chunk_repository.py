@@ -3,7 +3,7 @@
 The repository is bound to one owner. Every chunk predicate includes that owner
 *before* limits or scans, so a shared table never mixes two private archives.
 Lexical scoring happens in memory over the recalled candidates
-(``domain/candidate_bm25_domain.py``); no inverted index is stored.
+(``app/shared/text/bm25.py``); no inverted index is stored.
 """
 
 from collections.abc import Mapping, Sequence

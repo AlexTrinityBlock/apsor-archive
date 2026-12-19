@@ -5,7 +5,8 @@ import type { ResourceMeta } from "./types";
  * The heading for a tool step in the transcript.
  *
  * Most tools keep their technical name. `trash` reads as "Paper basket",
- * `move_file_directory` as "Move", `download_url` as "Download", and
+ * `move_file_directory` as "Move", `download_url` as "Download", `search_tools` and `get_tools` as plain
+ * phrases, and
  * `present_resource` is the other exception:
  * its raw name says nothing about the file or memory the reader just received,
  * so the heading names the presented resource instead.
@@ -31,6 +32,12 @@ export function toolStepLabel(
   }
   if (tool === "download_url") {
     return t("chat.urlDownload.label");
+  }
+  if (tool === "search_tools") {
+    return t("chat.toolSearch.searchLabel");
+  }
+  if (tool === "get_tools") {
+    return t("chat.toolSearch.getLabel");
   }
   return tool ?? t("chat.tool.resultFallback");
 }

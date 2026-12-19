@@ -24,6 +24,7 @@ import type {
 } from '@tanstack/react-query';
 
 import type {
+  AgentActiveRunSchema,
   AgentConversationCreateSchema,
   AgentConversationDetailSchema,
   AgentConversationForkSchema,
@@ -34,6 +35,7 @@ import type {
   AgentHistoryMessageSchema,
   AgentMessageCreateSchema,
   AgentRetrySchema,
+  AgentRunSchema,
   AgentSettingsReadSchema,
   AgentSettingsUpdateSchema,
   AgentToolCatalogSchema,
@@ -705,7 +707,108 @@ export const useUpdateAgentConversation = <TError = HTTPValidationError,
       > => {
       return useMutation(getUpdateAgentConversationMutationOptions(options), queryClient);
     }
-    export const getListAgentApprovalsUrl = (conversationId: number,
+    export const getGetAgentActiveRunUrl = (conversationId: number,) => {
+
+
+
+
+  return `/api/v1/agent/conversations/${conversationId}/active-run`
+}
+
+/**
+ * Return the conversation's running or waiting run, request-bound or headless.
+ * @summary Get Active Run
+ */
+export const getAgentActiveRun = async (conversationId: number, options?: Parameters<typeof apiFetch>[1]): Promise<AgentActiveRunSchema> => {
+
+  return apiFetch<AgentActiveRunSchema>(getGetAgentActiveRunUrl(conversationId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetAgentActiveRunQueryKey = (conversationId: number,) => {
+    return [
+    `/api/v1/agent/conversations/${conversationId}/active-run`
+    ] as const;
+    }
+
+
+export const getGetAgentActiveRunQueryOptions = <TData = Awaited<ReturnType<typeof getAgentActiveRun>>, TError = HTTPValidationError>(conversationId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAgentActiveRun>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetAgentActiveRunQueryKey(conversationId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAgentActiveRun>>> = ({ signal }) => getAgentActiveRun(conversationId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: conversationId !== null && conversationId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAgentActiveRun>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetAgentActiveRunQueryResult = NonNullable<Awaited<ReturnType<typeof getAgentActiveRun>>>
+export type GetAgentActiveRunQueryError = HTTPValidationError
+
+
+export function useGetAgentActiveRun<TData = Awaited<ReturnType<typeof getAgentActiveRun>>, TError = HTTPValidationError>(
+ conversationId: number, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAgentActiveRun>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAgentActiveRun>>,
+          TError,
+          Awaited<ReturnType<typeof getAgentActiveRun>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetAgentActiveRun<TData = Awaited<ReturnType<typeof getAgentActiveRun>>, TError = HTTPValidationError>(
+ conversationId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAgentActiveRun>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAgentActiveRun>>,
+          TError,
+          Awaited<ReturnType<typeof getAgentActiveRun>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetAgentActiveRun<TData = Awaited<ReturnType<typeof getAgentActiveRun>>, TError = HTTPValidationError>(
+ conversationId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAgentActiveRun>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Get Active Run
+ */
+
+export function useGetAgentActiveRun<TData = Awaited<ReturnType<typeof getAgentActiveRun>>, TError = HTTPValidationError>(
+ conversationId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAgentActiveRun>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetAgentActiveRunQueryOptions(conversationId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export const getListAgentApprovalsUrl = (conversationId: number,
     params?: ListAgentApprovalsParams,) => {
   const normalizedParams = new URLSearchParams();
 
@@ -1359,6 +1462,269 @@ export const useRetryAgentRun = <TError = HTTPValidationError,
         TContext
       > => {
       return useMutation(getRetryAgentRunMutationOptions(options), queryClient);
+    }
+    export const getCancelAgentRunUrl = (conversationId: number,
+    runId: number,) => {
+
+
+
+
+  return `/api/v1/agent/conversations/${conversationId}/runs/${runId}/cancel`
+}
+
+/**
+ * Stop a run: headless runs stop within about a second; idempotent.
+ * @summary Cancel Run
+ */
+export const cancelAgentRun = async (conversationId: number,
+    runId: number, options?: Parameters<typeof apiFetch>[1]): Promise<AgentRunSchema> => {
+
+  return apiFetch<AgentRunSchema>(getCancelAgentRunUrl(conversationId,runId),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getCancelAgentRunMutationKey = () => ['cancelAgentRun'] as const;
+
+export const getCancelAgentRunMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof cancelAgentRun>>, TError,CancelAgentRunMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof cancelAgentRun>>, TError,CancelAgentRunMutationVariables, TContext> => {
+
+const mutationKey = getCancelAgentRunMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof cancelAgentRun>>, CancelAgentRunMutationVariables> = (props) => {
+          const {conversationId,runId} = props ?? {};
+
+          return  cancelAgentRun(conversationId,runId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CancelAgentRunMutationResult = NonNullable<Awaited<ReturnType<typeof cancelAgentRun>>>
+
+    export type CancelAgentRunMutationError = HTTPValidationError
+    export type CancelAgentRunMutationVariables = {conversationId: number;runId: number}
+
+    /**
+ * @summary Cancel Run
+ */
+export const useCancelAgentRun = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof cancelAgentRun>>, TError,CancelAgentRunMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof cancelAgentRun>>,
+        TError,
+        CancelAgentRunMutationVariables,
+        TContext
+      > => {
+      return useMutation(getCancelAgentRunMutationOptions(options), queryClient);
+    }
+    export const getAttachAgentRunUrl = (conversationId: number,
+    runId: number,) => {
+
+
+
+
+  return `/api/v1/agent/conversations/${conversationId}/runs/${runId}/events`
+}
+
+/**
+ * Watch a run the browser did not start (a wake-up run in the worker).
+ *
+ * The stream starts with a snapshot of the run and its entries, then
+ * forwards the live events, and ends at a terminal state. Reconnecting gives
+ * a fresh snapshot.
+ * @summary Attach Run
+ */
+export const attachAgentRun = async (conversationId: number,
+    runId: number, options?: Parameters<typeof apiFetch>[1]): Promise<string> => {
+
+  return apiFetch<string>(getAttachAgentRunUrl(conversationId,runId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getAttachAgentRunQueryKey = (conversationId: number,
+    runId: number,) => {
+    return [
+    `/api/v1/agent/conversations/${conversationId}/runs/${runId}/events`
+    ] as const;
+    }
+
+
+export const getAttachAgentRunQueryOptions = <TData = Awaited<ReturnType<typeof attachAgentRun>>, TError = HTTPValidationError>(conversationId: number,
+    runId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof attachAgentRun>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getAttachAgentRunQueryKey(conversationId,runId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof attachAgentRun>>> = ({ signal }) => attachAgentRun(conversationId,runId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: conversationId !== null && conversationId !== undefined && runId !== null && runId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof attachAgentRun>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type AttachAgentRunQueryResult = NonNullable<Awaited<ReturnType<typeof attachAgentRun>>>
+export type AttachAgentRunQueryError = HTTPValidationError
+
+
+export function useAttachAgentRun<TData = Awaited<ReturnType<typeof attachAgentRun>>, TError = HTTPValidationError>(
+ conversationId: number,
+    runId: number, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof attachAgentRun>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof attachAgentRun>>,
+          TError,
+          Awaited<ReturnType<typeof attachAgentRun>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useAttachAgentRun<TData = Awaited<ReturnType<typeof attachAgentRun>>, TError = HTTPValidationError>(
+ conversationId: number,
+    runId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof attachAgentRun>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof attachAgentRun>>,
+          TError,
+          Awaited<ReturnType<typeof attachAgentRun>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useAttachAgentRun<TData = Awaited<ReturnType<typeof attachAgentRun>>, TError = HTTPValidationError>(
+ conversationId: number,
+    runId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof attachAgentRun>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Attach Run
+ */
+
+export function useAttachAgentRun<TData = Awaited<ReturnType<typeof attachAgentRun>>, TError = HTTPValidationError>(
+ conversationId: number,
+    runId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof attachAgentRun>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getAttachAgentRunQueryOptions(conversationId,runId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export const getMarkAgentConversationSeenUrl = (conversationId: number,) => {
+
+
+
+
+  return `/api/v1/agent/conversations/${conversationId}/seen`
+}
+
+/**
+ * Record that the person has seen the conversation (clears ``unread``).
+ * @summary Mark Seen
+ */
+export const markAgentConversationSeen = async (conversationId: number, options?: Parameters<typeof apiFetch>[1]): Promise<AgentConversationSchema> => {
+
+  return apiFetch<AgentConversationSchema>(getMarkAgentConversationSeenUrl(conversationId),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getMarkAgentConversationSeenMutationKey = () => ['markAgentConversationSeen'] as const;
+
+export const getMarkAgentConversationSeenMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof markAgentConversationSeen>>, TError,MarkAgentConversationSeenMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof markAgentConversationSeen>>, TError,MarkAgentConversationSeenMutationVariables, TContext> => {
+
+const mutationKey = getMarkAgentConversationSeenMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof markAgentConversationSeen>>, MarkAgentConversationSeenMutationVariables> = (props) => {
+          const {conversationId} = props ?? {};
+
+          return  markAgentConversationSeen(conversationId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type MarkAgentConversationSeenMutationResult = NonNullable<Awaited<ReturnType<typeof markAgentConversationSeen>>>
+
+    export type MarkAgentConversationSeenMutationError = HTTPValidationError
+    export type MarkAgentConversationSeenMutationVariables = {conversationId: number}
+
+    /**
+ * @summary Mark Seen
+ */
+export const useMarkAgentConversationSeen = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof markAgentConversationSeen>>, TError,MarkAgentConversationSeenMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof markAgentConversationSeen>>,
+        TError,
+        MarkAgentConversationSeenMutationVariables,
+        TContext
+      > => {
+      return useMutation(getMarkAgentConversationSeenMutationOptions(options), queryClient);
     }
     export const getListAgentWebSourcesUrl = (conversationId: number,) => {
 

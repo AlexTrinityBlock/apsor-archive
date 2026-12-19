@@ -9,6 +9,7 @@ from app.module.agent.model.agent_model import (
     AgentRunModel,
     AgentWebSourceModel,
 )
+from app.module.agent.model.agent_wakeup_model import AgentWakeupModel
 from app.module.agent.model.chat_upload_backfill_model import ChatUploadBackfillModel
 from app.module.agent.model.librarian_access_model import LibrarianAccessModel
 from app.module.agent.model.saved_question_model import SavedQuestionModel
@@ -21,6 +22,7 @@ __all__ = [
     "AgentConversationModel",
     "AgentEntryModel",
     "AgentRunModel",
+    "AgentWakeupModel",
     "AgentWebSourceModel",
     "ChatUploadBackfillModel",
     "LibrarianAccessModel",

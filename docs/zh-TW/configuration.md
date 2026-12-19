@@ -831,6 +831,17 @@ Pydantic 與對應的 PostgreSQL 檢查條件約束會強制執行範圍與一�
 的 SSE 執行會保留它啟動時的快照；之後的執行則使用已變更的設定。後端契約
 描述於 `backend/README.md`。
 
+### 工具搜尋模式（實驗性）
+
+這兩個環境變數會讓代理人改用工具搜尋模式，說明見 `agent-tools.md`。它們在啟動時讀取，不存放於 PostgreSQL，也不會顯示在「設定」中。
+
+| 變數 | 預設值 | 範圍 | 作用 |
+|---|---|---|---|
+| `APSOR_AGENT_TOOL_SEARCH_ENABLED` | `false` | 布林值；實驗性 | `true` 時，模型只會拿到 `search_tools`、`get_tools` 與 `call_tool`，而不是完整的工具清單。`false` 時行為完全不變。 |
+| `APSOR_AGENT_TOOL_SEARCH_MAX_RESULTS` | `10` | 1–30 | 模型沒有傳 `limit` 時，`search_tools` 回傳的工具 id 數量。 |
+
+工具搜尋使用已設定的嵌入模型排序工具；沒有可用的嵌入模型時，退回以詞彙排序。
+
 ### 事件迴圈與 CPU 執行緒池
 
 | 變數 | 預設值 | 用途 |
@@ -1109,3 +1120,16 @@ agent 的 `download_url` 工具會把下載排入佇列；專用的 worker 負�
 | `APSOR_URL_DOWNLOAD_MAX_ATTEMPTS` | `3` | 一個下載在遺失的 worker 讓它失敗之前可被認領的次數。 |
 | `APSOR_URL_DOWNLOAD_POLL_SECONDS` | `1` | worker 多久找一次排隊中的下載。 |
 | `APSOR_URL_DOWNLOAD_CONCURRENCY` | `2` | 一個 worker 同時執行的下載數。 |
+
+#### Agent 喚醒
+
+agent 啟動的背景工作（`download_url` 的下載）結束時，worker 可以用無頭執行喚醒 agent，讓它自行繼續（[代理](./agent.md#喚醒與無頭執行)）。時間是每個部署各自的設定。連續喚醒沒有次數上限；限制來自帳號的聊天額度、背景執行上的停止按鈕，以及下載的大小與逾時限制。
+
+| 變數 | 預設值 | 意義 |
+|---|---|---|
+| `APSOR_AGENT_WAKEUP_ENABLED` | `true` | 開啟喚醒。關閉時：`download_url` 不記錄喚醒意願、不寫入喚醒資料列、也不執行調度器。 |
+| `APSOR_AGENT_WAKEUP_BARRIER_MARGIN_SECONDS` | `900` | 加到 `APSOR_URL_DOWNLOAD_TOTAL_TIMEOUT_SECONDS` 上，作為等待同一次執行其他下載的最長時間；到期後已完成的照常投遞，其餘標為逾時（0 到 86,400）。 |
+| `APSOR_AGENT_WAKEUP_POLL_SECONDS` | `2` | 調度器多久找一次到期的喚醒。 |
+| `APSOR_AGENT_WAKEUP_RETRY_SECONDS` | `5` | 對話有進行中的執行時，喚醒等多久再重新查看。 |
+| `APSOR_AGENT_HEADLESS_LEASE_SECONDS` | `60` | worker 中無頭執行的租約，大約每秒更新一次；租約到期的執行會以 `interrupted` 失敗（5 到 3,600）。 |
+| `APSOR_AGENT_HEADLESS_CONCURRENCY` | `4` | 一個 worker 同時執行的無頭執行數（1 到 32）。 |

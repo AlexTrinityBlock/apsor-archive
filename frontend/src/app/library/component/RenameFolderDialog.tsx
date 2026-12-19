@@ -10,6 +10,7 @@ import { parentPath } from "../../../lib/format";
 import { Button } from "../../component/Button";
 import { Icon } from "../../component/Icon";
 import { useToast } from "../../component/Toast";
+import { folderDisplayName } from "../../component/system-folder";
 import { useI18n } from "../../i18n";
 import { LibraryDialog } from "./LibraryDialog";
 import {
@@ -87,7 +88,7 @@ export function RenameFolderDialog({
   return (
     <LibraryDialog
       eyebrow={t("library.folderRename.eyebrow")}
-      title={t("library.folderRename.title", { name: folder.name })}
+      title={t("library.folderRename.title", { name: folderDisplayName(folder, t) })}
       description={t("library.folderRename.description")}
       onClose={onClose}
       dismissible={!pending}

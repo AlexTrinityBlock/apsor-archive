@@ -29,8 +29,10 @@ import { useToast } from "../component/Toast";
 import { useScrollLock } from "../hook/useScrollLock";
 import {
   listAgentEntries,
+  markAgentConversationSeen,
   useCreateAgentConversation,
   useForkAgentConversation,
+  useGetAgentActiveRun,
   useGetAgentConversation,
   useListAgentApprovals,
   useListAgentConversations,
@@ -103,6 +105,7 @@ import {
 import { anchoredScrollTop } from "./scroll-follow";
 import { buildMemoryTitles } from "./memory-titles";
 import { splitLiveApprovals } from "./live-approvals";
+import { shouldAttach } from "./attach-machine";
 import { invalidateConversation, invalidateConversationList } from "./query";
 import {
   clearLastChatConversation,
@@ -308,6 +311,15 @@ function ThreadState({
       {action ? <div className="empty-state__action">{action}</div> : null}
     </div>
   );
+}
+
+/** How often an idle chat page looks for a headless run on its conversation. */
+const ACTIVE_RUN_POLL_MS = 4000;
+
+function archivedForFollow(
+  conversation: { readonly status: string } | null,
+): boolean {
+  return conversation?.status === "archived";
 }
 
 /** The persistent archive desk: sessions, stream, and inspector. */
@@ -582,13 +594,11 @@ export function ChatPage() {
         error: null,
       }));
       setComposerAttachments((current) => [...current, ...pending]);
-      const folderName = t("chat.attachments.folderName");
       for (const item of accepted) {
         const controller = new AbortController();
         uploadControllers.current.set(item.key, controller);
         void uploadChatFile({
           file: item.file,
-          folderName,
           signal: controller.signal,
           onProgress: (percent) => {
             setComposerAttachments((current) =>
@@ -716,7 +726,10 @@ export function ChatPage() {
     retry,
     compact,
     resolveApproval,
+    attach,
     stop,
+    detach,
+    attachedRunId,
     outcome,
   } = useChatStream(handleStreamError);
 
@@ -725,8 +738,10 @@ export function ChatPage() {
   // Hash-only changes (`#entry-N`) and same-path state rewrites pass.
   const shouldBlock = useCallback<BlockerFunction>(
     ({ currentLocation, nextLocation }) =>
-      isStreaming && currentLocation.pathname !== nextLocation.pathname,
-    [isStreaming],
+      isStreaming &&
+      attachedRunId === null &&
+      currentLocation.pathname !== nextLocation.pathname,
+    [attachedRunId, isStreaming],
   );
   const blocker = useBlocker(shouldBlock);
   const stayOnRun = useCallback(() => {
@@ -742,7 +757,8 @@ export function ChatPage() {
   }, [blocker, stop]);
 
   useEffect(() => {
-    if (!isStreaming) {
+    // A headless run keeps going on the server, so leaving never loses it.
+    if (!isStreaming || attachedRunId !== null) {
       return;
     }
     const handleBeforeUnload = (event: BeforeUnloadEvent) => {
@@ -750,13 +766,14 @@ export function ChatPage() {
     };
     window.addEventListener("beforeunload", handleBeforeUnload);
     return () => window.removeEventListener("beforeunload", handleBeforeUnload);
-  }, [isStreaming]);
+  }, [attachedRunId, isStreaming]);
 
-  // Abort any open run when the selected thread changes or the page unmounts.
+  // Close the live view when the selected thread changes or the page unmounts:
+  // a request-bound run is aborted, a headless run keeps going.
   useEffect(() => {
     stickRef.current();
-    return () => stop();
-  }, [conversationId, stop]);
+    return () => detach();
+  }, [conversationId, detach]);
 
   const sendMessage = useCallback(
     (id: number, content: string) => {
@@ -769,7 +786,13 @@ export function ChatPage() {
       setPinnedId(null);
       setDraft("");
       clearComposerAttachments();
-      void start(id, trimmed, undefined, readyAttachments);
+      void start(id, trimmed, undefined, readyAttachments).then((busy) => {
+        // A background run held the conversation: give the text back so the
+        // person can send it once the run ends.
+        if (busy) {
+          setDraft(trimmed);
+        }
+      });
     },
     [
       clearComposerAttachments,
@@ -817,6 +840,55 @@ export function ChatPage() {
   ]);
 
   const conversation = conversationQuery.data ?? null;
+
+  // A headless run (a wake-up, for example) executes on the server with no
+  // browser request. While the page is idle it looks for one every few
+  // seconds and attaches, so the run renders like any live turn.
+  const activeRunQuery = useGetAgentActiveRun(conversationId ?? 0, {
+    query: {
+      enabled: conversationId !== null && !isStreaming && !archivedForFollow(conversation),
+      refetchInterval: ACTIVE_RUN_POLL_MS,
+      retry: false,
+    },
+  });
+  const activeRun =
+    activeRunQuery.data?.run ?? conversation?.active_run ?? null;
+  const lastAttachedRun = useRef<number | null>(null);
+  useEffect(() => {
+    if (
+      conversationId === null ||
+      activeRun === null ||
+      !activeRun.headless ||
+      activeRun.status !== "running" ||
+      activeRun.conversation_id !== conversationId ||
+      !shouldAttach({
+        activeRunId: activeRun.id,
+        attachedRunId: lastAttachedRun.current,
+        requestBoundStreaming: isStreaming,
+      })
+    ) {
+      return;
+    }
+    lastAttachedRun.current = activeRun.id;
+    void attach(conversationId, activeRun.id);
+  }, [activeRun, attach, conversationId, isStreaming]);
+
+  // Opening a conversation clears its unread marker; so does a background run
+  // that finishes while the person is looking at it.
+  const unread = conversation?.unread === true;
+  useEffect(() => {
+    if (conversationId === null || !unread || isStreaming) {
+      return;
+    }
+    if (typeof document !== "undefined" && document.hidden) {
+      return;
+    }
+    void markAgentConversationSeen(conversationId)
+      .then(() => invalidateConversationList(queryClient))
+      .then(() => conversationQuery.refetch())
+      .catch(() => undefined);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [conversationId, isStreaming, unread]);
   const archived = conversation?.status === "archived";
   const baseEntries = conversation?.entries ?? NO_ENTRIES;
   const historyForCurrent = historyStateId === conversationId;
