@@ -8,7 +8,7 @@
 import { ApiError } from "../../apis/fetch-client";
 import { isAcceptedFileName } from "../../lib/archive-file-types";
 import { getUploadChatFileUrl } from "../generated-apis-types/files/files";
-import type { ChatUploadSchema } from "../generated-apis-types/schemas";
+import type { ChatUploadSchema, IngestJobSchema } from "../generated-apis-types/schemas";
 import { getActiveLocale, translate } from "../i18n";
 import type { ChatFileView } from "./types";
 
@@ -17,7 +17,16 @@ export const MAX_CHAT_FILES_PER_MESSAGE = 8;
 
 const CHAT_IMAGE_TYPES = ["image/png", "image/jpeg", "image/webp"] as const;
 
-export type ComposerAttachmentStatus = "uploading" | "ready" | "error";
+/**
+ * `uploading` sends the bytes, `processing` waits for the durable ingest job
+ * to index the file, `ready` means it is indexed, and `error` is an upload or
+ * ingest failure the person removes.
+ */
+export type ComposerAttachmentStatus =
+  | "uploading"
+  | "processing"
+  | "ready"
+  | "error";
 
 export interface ComposerAttachment {
   readonly key: string;
@@ -25,6 +34,8 @@ export interface ComposerAttachment {
   readonly fileName: string;
   readonly mimeType: string;
   readonly progress: number;
+  /** Ingest progress in whole percent while `processing`; null if unknown. */
+  readonly ingestPct: number | null;
   /** A local object URL for an image, revoked when the chip goes away. */
   readonly previewUrl: string | null;
   readonly file: ChatFileView | null;
@@ -210,6 +221,32 @@ export function uploadChatFile({
 /** True when an upload rejection came from the composer aborting it. */
 export function isUploadAbortError(error: unknown): boolean {
   return error instanceof DOMException && error.name === "AbortError";
+}
+
+/** Whole-percent ingest progress of a job, clamped; null when unreported. */
+export function ingestPercent(
+  job: Pick<IngestJobSchema, "progress_pct" | "status">,
+): number | null {
+  if (job.status === "queued" || !Number.isFinite(job.progress_pct)) {
+    return null;
+  }
+  return clampPercent(job.progress_pct);
+}
+
+/** True while any chip is still uploading or being processed. */
+export function attachmentsWaiting(
+  attachments: readonly Pick<ComposerAttachment, "status">[],
+): boolean {
+  return attachments.some(
+    (item) => item.status === "uploading" || item.status === "processing",
+  );
+}
+
+/** True when every chip is indexed (an empty list counts as ready). */
+export function attachmentsAllReady(
+  attachments: readonly Pick<ComposerAttachment, "status">[],
+): boolean {
+  return attachments.every((item) => item.status === "ready");
 }
 
 /** The message-side view of a finished upload. */

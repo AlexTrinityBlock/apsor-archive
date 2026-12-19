@@ -3,7 +3,10 @@ import { describe, expect, it } from "bun:test";
 
 import type { AgentEntrySchema } from "../generated-apis-types/schemas";
 import {
+  attachmentsAllReady,
+  attachmentsWaiting,
   fileTypeLabel,
+  ingestPercent,
   isChatUploadFile,
   nameClipboardImage,
 } from "./attachments";
@@ -77,5 +80,33 @@ describe("chat upload helpers", () => {
     expect(pasted.name).toMatch(/^pasted-image-\d+-1\.jpg$/);
     const named = new File(["x"], "a.png", { type: "image/png" });
     expect(nameClipboardImage(named, 0)).toBe(named);
+  });
+});
+
+describe("attachment status logic", () => {
+  const chip = (status: "uploading" | "processing" | "ready" | "error") => ({
+    status,
+  });
+
+  it("waits while any chip uploads or processes", () => {
+    expect(attachmentsWaiting([])).toBe(false);
+    expect(attachmentsWaiting([chip("ready")])).toBe(false);
+    expect(attachmentsWaiting([chip("ready"), chip("uploading")])).toBe(true);
+    expect(attachmentsWaiting([chip("processing")])).toBe(true);
+    expect(attachmentsWaiting([chip("error")])).toBe(false);
+  });
+
+  it("is all ready only when every chip is indexed", () => {
+    expect(attachmentsAllReady([])).toBe(true);
+    expect(attachmentsAllReady([chip("ready"), chip("ready")])).toBe(true);
+    expect(attachmentsAllReady([chip("ready"), chip("processing")])).toBe(false);
+    expect(attachmentsAllReady([chip("error")])).toBe(false);
+  });
+
+  it("reports ingest percent, clamped and unknown while queued", () => {
+    expect(ingestPercent({ status: "queued", progress_pct: 0 })).toBeNull();
+    expect(ingestPercent({ status: "parsing", progress_pct: 41.6 })).toBe(42);
+    expect(ingestPercent({ status: "embedding", progress_pct: 140 })).toBe(100);
+    expect(ingestPercent({ status: "chunking", progress_pct: Number.NaN })).toBeNull();
   });
 });

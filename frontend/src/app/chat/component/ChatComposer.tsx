@@ -16,6 +16,8 @@ import { Loader } from "../../component/Loader";
 import { useI18n } from "../../i18n";
 import { ACCEPTED_FILE_TYPES } from "../../../lib/archive-file-types";
 import {
+  attachmentsAllReady,
+  attachmentsWaiting,
   clipboardFiles,
   fileTypeLabel,
   MAX_CHAT_FILES_PER_MESSAGE,
@@ -95,8 +97,9 @@ export function ChatComposer({
   const { t, formatNumber } = useI18n();
   const mobileComposer = useMobileComposer();
   const uploading = attachments.some((item) => item.status === "uploading");
+  const processing = attachments.some((item) => item.status === "processing");
   const uploadFailed = attachments.some((item) => item.status === "error");
-  const attachmentsReady = attachments.every((item) => item.status === "ready");
+  const attachmentsReady = attachmentsAllReady(attachments);
   const readyCount = attachments.filter((item) => item.status === "ready").length;
   const canSubmit =
     (value.trim().length > 0 || readyCount > 0) &&
@@ -206,7 +209,10 @@ export function ChatComposer({
     note = t("chat.composer.noteAttachmentError");
   } else if (uploading) {
     note = t("chat.composer.noteUploading");
+  } else if (processing) {
+    note = t("chat.composer.noteProcessing");
   }
+  const sendWaiting = attachmentsWaiting(attachments);
 
   const showCounter = value.length >= COMPOSER_MAX_LENGTH * COUNTER_THRESHOLD;
 
@@ -249,7 +255,8 @@ export function ChatComposer({
                       : item.fileName
                   }
                 >
-                  {item.status === "ready" && item.previewUrl ? (
+                  {(item.status === "ready" || item.status === "processing") &&
+                  item.previewUrl ? (
                     <img
                       className="chat-attachment-chip__thumb"
                       src={item.previewUrl}
@@ -284,15 +291,48 @@ export function ChatComposer({
                             percent: item.progress,
                           })}
                         </span>
-                      ) : (
+                      ) : null}
+                      {item.status === "processing" ? (
+                        <span
+                          className="chat-attachment-chip__progress chat-attachment-chip__processing"
+                          role="progressbar"
+                          aria-valuemin={0}
+                          aria-valuemax={100}
+                          aria-valuenow={item.ingestPct ?? undefined}
+                          aria-label={
+                            item.ingestPct === null
+                              ? t("chat.attachments.processingAria", {
+                                  name: item.fileName,
+                                })
+                              : t("chat.attachments.processingPercentAria", {
+                                  name: item.fileName,
+                                  percent: item.ingestPct,
+                                })
+                          }
+                        >
+                          {item.ingestPct === null
+                            ? t("chat.attachments.processing")
+                            : t("chat.attachments.processingPercent", {
+                                percent: item.ingestPct,
+                              })}
+                        </span>
+                      ) : null}
+                      {item.status === "error" ? (
                         <Icon name="info" size={14} />
-                      )}
+                      ) : null}
                     </span>
                   )}
                   {item.status === "uploading" ? (
                     <span
                       className="chat-attachment-chip__bar"
                       style={{ width: `${item.progress}%` }}
+                      aria-hidden="true"
+                    />
+                  ) : null}
+                  {item.status === "processing" ? (
+                    <span
+                      className="chat-attachment-chip__bar"
+                      style={{ width: `${item.ingestPct ?? 0}%` }}
                       aria-hidden="true"
                     />
                   ) : null}
@@ -407,6 +447,10 @@ export function ChatComposer({
                 className="chat-composer__primary"
                 disabled={!canSubmit}
                 aria-busy={pending}
+                title={sendWaiting ? t("chat.composer.sendWaiting") : undefined}
+                aria-description={
+                  sendWaiting ? t("chat.composer.sendWaiting") : undefined
+                }
                 onClick={submit}
               >
                 {pending ? (
