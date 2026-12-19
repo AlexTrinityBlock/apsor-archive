@@ -146,7 +146,7 @@ export const chat = {
     openFolder: "Open the chat uploads folder",
     noFolder: "Nothing has been uploaded from chat yet.",
     remove: "Remove from this message (the file stays in Chat uploads)",
-    progress: "{percent}%",
+    uploadingPercent: "Uploading {percent}%",
     processing: "Processing…",
     processingPercent: "Processing {percent}%",
     processingAria: "Processing {name}",

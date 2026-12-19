@@ -33,6 +33,8 @@ export interface ComposerAttachment {
   readonly status: ComposerAttachmentStatus;
   readonly fileName: string;
   readonly mimeType: string;
+  /** The local file's size, shown on the chip once it is ready. */
+  readonly sizeBytes: number;
   readonly progress: number;
   /** Ingest progress in whole percent while `processing`; null if unknown. */
   readonly ingestPct: number | null;

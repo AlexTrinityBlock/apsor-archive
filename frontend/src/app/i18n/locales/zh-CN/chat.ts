@@ -140,7 +140,7 @@ export const chat = {
     openFolder: "打开聊天上传文件夹",
     noFolder: "尚未从聊天上传任何文件。",
     remove: "从这条消息移除（文件仍保留在聊天上传）",
-    progress: "{percent}%",
+    uploadingPercent: "上传中 {percent}%",
     processing: "解析中…",
     processingPercent: "解析中 {percent}%",
     processingAria: "正在解析 {name}",
