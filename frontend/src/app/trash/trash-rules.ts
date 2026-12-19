@@ -1,20 +1,74 @@
 /**
- * Pure paper basket rules: URL state, path math, and restore wording. Kept
+ * Pure paper basket rules: URL and sort state, path math, and restore wording. Kept
  * React-free so the page, the entry page, and the tests share one source.
  */
 
-export type TrashView = "location" | "recent";
+export type TrashSort =
+  | "deleted_at"
+  | "name"
+  | "original_location"
+  | "size"
+  | "type"
+  | "modified_at";
+export type TrashOrder = "asc" | "desc";
+
+export const TRASH_SORTS: readonly TrashSort[] = [
+  "name",
+  "original_location",
+  "deleted_at",
+  "size",
+  "type",
+  "modified_at",
+];
 
 export const TRASH_ROOT = "/trash";
-export const TRASH_VIEW_STORAGE_KEY = "apsor:trash-view";
+export const TRASH_SORT_STORAGE_KEY = "apsor:trash-sort";
 /** Debounce for the name search box, in milliseconds. */
 export const TRASH_SEARCH_DEBOUNCE_MS = 250;
 
-export interface TrashUrlState {
-  readonly view: TrashView;
-  readonly location: string;
+export interface TrashSortState {
+  readonly sort: TrashSort;
+  readonly order: TrashOrder;
+}
+
+export const DEFAULT_TRASH_SORT: TrashSortState = { sort: "deleted_at", order: "desc" };
+
+export interface TrashUrlState extends TrashSortState {
   readonly query: string;
   readonly focus: number | null;
+}
+
+export function isTrashSort(value: unknown): value is TrashSort {
+  return typeof value === "string" && (TRASH_SORTS as readonly string[]).includes(value);
+}
+
+/** The direction a column starts in when it is first chosen. */
+export function defaultOrderFor(sort: TrashSort): TrashOrder {
+  return sort === "name" || sort === "original_location" || sort === "type" ? "asc" : "desc";
+}
+
+/** Choosing a header: the active column flips, another starts in its natural order. */
+export function nextSort(current: TrashSortState, chosen: TrashSort): TrashSortState {
+  if (current.sort === chosen) {
+    return { sort: chosen, order: current.order === "asc" ? "desc" : "asc" };
+  }
+  return { sort: chosen, order: defaultOrderFor(chosen) };
+}
+
+/** `sort:order` as kept in localStorage; anything unreadable gives null. */
+export function parseStoredSort(raw: string | null): TrashSortState | null {
+  if (!raw) {
+    return null;
+  }
+  const [sort, order] = raw.split(":");
+  if (!isTrashSort(sort) || (order !== "asc" && order !== "desc")) {
+    return null;
+  }
+  return { sort, order };
+}
+
+export function formatStoredSort(state: TrashSortState): string {
+  return `${state.sort}:${state.order}`;
 }
 
 /** Normalize an original-location path: leading slash, no empty or dot segments. */
@@ -37,36 +91,41 @@ function positiveInt(raw: string | null): number | null {
   return Number.isSafeInteger(value) && value > 0 ? value : null;
 }
 
-/** Read the basket page state from its query string; the URL always wins. */
+/**
+ * Read the basket page state from its query string; the URL always wins and
+ * the remembered sort fills in when the URL names none.
+ */
 export function readTrashUrl(
   params: URLSearchParams,
-  fallbackView: TrashView = "location",
+  fallback: TrashSortState = DEFAULT_TRASH_SORT,
 ): TrashUrlState {
-  const rawView = params.get("view");
-  const view: TrashView =
-    rawView === "recent" || rawView === "location" ? rawView : fallbackView;
+  const rawSort = params.get("sort");
+  const rawOrder = params.get("order");
+  let sortState = fallback;
+  if (isTrashSort(rawSort)) {
+    sortState = {
+      sort: rawSort,
+      order: rawOrder === "asc" || rawOrder === "desc" ? rawOrder : defaultOrderFor(rawSort),
+    };
+  }
   return {
-    view,
-    location: normalizeTrashPath(params.get("loc")),
+    ...sortState,
     query: (params.get("q") ?? "").trim(),
     focus: positiveInt(params.get("focus")),
   };
 }
 
-/** Build a basket URL, leaving defaults out so links stay short. */
-export function trashUrl(state: Partial<TrashUrlState> = {}): string {
+/** Build a basket URL, leaving unset parts out so links stay short. */
+export function trashUrl(
+  state: Partial<TrashSortState> & { readonly query?: string; readonly focus?: number | null } = {},
+): string {
   const params = new URLSearchParams();
+  if (state.sort) {
+    params.set("sort", state.sort);
+    params.set("order", state.order ?? defaultOrderFor(state.sort));
+  }
   if (state.query) {
     params.set("q", state.query);
-  } else {
-    if (state.view === "recent") {
-      params.set("view", "recent");
-    } else if (state.view === "location") {
-      params.set("view", "location");
-    }
-    if (state.location && state.location !== "/" && state.view !== "recent") {
-      params.set("loc", state.location);
-    }
   }
   if (state.focus) {
     params.set("focus", String(state.focus));
@@ -104,24 +163,6 @@ export function trashCrumbs(path: string): TrashCrumb[] {
     name,
     path: `/${segments.slice(0, index + 1).join("/")}`,
   }));
-}
-
-/**
- * Keep the first and last segments of a long path and elide the middle, so a
- * row's original location stays readable on one line.
- */
-export function middleTruncatePath(path: string, maxChars = 48): string {
-  if (path.length <= maxChars) {
-    return path;
-  }
-  const segments = path.split("/").filter(Boolean);
-  if (segments.length <= 2) {
-    return `${path.slice(0, Math.max(1, maxChars - 1))}…`;
-  }
-  const first = segments[0];
-  const last = segments[segments.length - 1];
-  const shortened = `/${first}/…/${last}`;
-  return shortened.length <= maxChars ? shortened : `/…/${last}`;
 }
 
 export interface RestoreOutcome {

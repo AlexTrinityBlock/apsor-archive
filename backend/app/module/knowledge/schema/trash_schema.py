@@ -1,13 +1,17 @@
 """Schemas for the paper basket (deleted files and folders)."""
 
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.module.knowledge.domain.trash_domain import TRASH_BATCH_MAX
+
 TrashKind = Literal["file", "folder"]
 TrashDeletedBy = Literal["user", "agent"]
-TrashView = Literal["location", "recent"]
+TrashView = Literal["location", "recent", "table"]
+TrashSort = Literal["deleted_at", "name", "original_location", "size", "type", "modified_at"]
+TrashOrder = Literal["asc", "desc"]
 
 
 class TrashEntrySchema(BaseModel):
@@ -26,6 +30,13 @@ class TrashEntrySchema(BaseModel):
     original_path: str
     original_parent: str
     deleted_at: datetime
+    modified_at: datetime = Field(
+        description=(
+            "Date modified as the File Library showed it before the deletion; for a "
+            "folder, the newest of its files. Entries deleted before this was recorded "
+            "carry an approximation (the deleted version's creation time)."
+        )
+    )
     deleted_by: TrashDeletedBy
     conversation_id: int | None = None
     conversation_title: str | None = Field(
@@ -36,7 +47,7 @@ class TrashEntrySchema(BaseModel):
     file_count: int
     folder_count: int
     file_id: int | None = Field(default=None, description="File entries only.")
-    mime_type: str | None = None
+    mime_type: str | None = Field(default=None, description="File entries only.")
     version: int | None = None
 
 
@@ -69,7 +80,7 @@ class TrashTotalsSchema(BaseModel):
 
 
 class TrashListSchema(BaseModel):
-    """One page of the basket, by original location or newest first."""
+    """One page of the basket: by original location, newest first, or a sorted table."""
 
     model_config = ConfigDict(frozen=True)
 
@@ -77,7 +88,19 @@ class TrashListSchema(BaseModel):
     location: str
     locations: list[TrashLocationSchema]
     entries: list[TrashEntrySchema]
-    next_cursor: int | None = None
+    next_cursor: int | None = Field(
+        default=None,
+        description="The next page of the location and recent views (pass it as cursor).",
+    )
+    next_table_cursor: str | None = Field(
+        default=None,
+        description=(
+            "The next page of the table view: pass it back unchanged as table_cursor "
+            "with the same sort and order."
+        ),
+    )
+    sort: TrashSort | None = Field(default=None, description="The table view's sort.")
+    order: TrashOrder | None = Field(default=None, description="The table view's order.")
     totals: TrashTotalsSchema
 
 
@@ -240,6 +263,74 @@ class TrashPurgeResultSchema(BaseModel):
 
     model_config = ConfigDict(frozen=True)
 
+    deleted_entries: int
+    deleted_files: int = Field(description="File rows removed, every stored version included.")
+    remaining_entries: int = Field(description="Entries still in the basket afterwards.")
+
+
+class TrashBatchSchema(BaseModel):
+    """Basket entries to restore or delete forever in one call."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    entry_ids: list[Annotated[int, Field(ge=1)]] = Field(
+        min_length=1,
+        max_length=TRASH_BATCH_MAX,
+        description=f"1 to {TRASH_BATCH_MAX} entry ids; a repeated id is handled once.",
+    )
+
+
+class TrashBatchRestoreItemSchema(BaseModel):
+    """What happened to one entry of a batch restore."""
+
+    model_config = ConfigDict(frozen=True)
+
+    id: int
+    status: Literal["restored", "renamed", "missing", "failed"] = Field(
+        description=(
+            "renamed: something came back under a '(restored)' name; missing: not in "
+            "this basket; failed: the entry stays in the basket."
+        )
+    )
+    path: str | None = Field(default=None, description="Where it was restored.")
+    renamed_count: int | None = Field(
+        default=None,
+        description="Files that came back under a '(restored)' name.",
+    )
+    error: str | None = Field(default=None, description="Error code when missing or failed.")
+
+
+class TrashBatchRestoreResultSchema(BaseModel):
+    """Per-entry results of a batch restore, in request order."""
+
+    model_config = ConfigDict(frozen=True)
+
+    results: list[TrashBatchRestoreItemSchema]
+    restored: int = Field(description="Entries restored (with or without new names).")
+
+
+class TrashBatchPurgeItemSchema(BaseModel):
+    """What happened to one entry of a batch permanent delete."""
+
+    model_config = ConfigDict(frozen=True)
+
+    id: int
+    status: Literal["deleted", "missing", "failed"] = Field(
+        description="missing: not in this basket; failed: the entry stays in the basket."
+    )
+    deleted_files: int | None = Field(
+        default=None,
+        description="File rows removed for this entry, every stored version included.",
+    )
+    error: str | None = Field(default=None, description="Error code when missing or failed.")
+
+
+class TrashBatchPurgeResultSchema(BaseModel):
+    """Per-entry results of a batch permanent delete, in request order."""
+
+    model_config = ConfigDict(frozen=True)
+
+    results: list[TrashBatchPurgeItemSchema]
     deleted_entries: int
     deleted_files: int = Field(description="File rows removed, every stored version included.")
     remaining_entries: int = Field(description="Entries still in the basket afterwards.")

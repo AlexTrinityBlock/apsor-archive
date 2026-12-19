@@ -12,15 +12,24 @@ from app.module.knowledge.dependencies import (
     get_trash_purge_service,
     get_trash_service,
 )
-from app.module.knowledge.domain.trash_domain import TRASH_PAGE_MAX, TRASH_PAGE_SIZE
+from app.module.knowledge.domain.trash_domain import (
+    TRASH_PAGE_MAX,
+    TRASH_PAGE_SIZE,
+    TRASH_TABLE_CURSOR_MAX_CHARS,
+)
 from app.module.knowledge.schema.storage_cleanup_schema import StorageCleanupNoticeListSchema
 from app.module.knowledge.schema.trash_schema import (
+    TrashBatchPurgeResultSchema,
+    TrashBatchRestoreResultSchema,
+    TrashBatchSchema,
     TrashEmptySchema,
     TrashEntryDetailSchema,
     TrashListSchema,
+    TrashOrder,
     TrashPurgeResultSchema,
     TrashRestoreResultSchema,
     TrashSearchSchema,
+    TrashSort,
     TrashTotalsSchema,
     TrashView,
 )
@@ -34,16 +43,33 @@ router = APIRouter(prefix="/trash", tags=["trash"])
 async def list_trash(
     view: TrashView = Query(default="location"),
     location: str = Query(default="/", max_length=1024),
-    cursor: int | None = Query(default=None, ge=1),
+    cursor: int | None = Query(
+        default=None,
+        ge=1,
+        description="The location and recent views' next page (their next_cursor).",
+    ),
     limit: int = Query(default=TRASH_PAGE_SIZE, ge=1, le=TRASH_PAGE_MAX),
+    sort: TrashSort = Query(default="deleted_at", description="The table view's sort."),
+    order: TrashOrder = Query(default="desc", description="The table view's order."),
+    table_cursor: str | None = Query(
+        default=None,
+        min_length=1,
+        max_length=TRASH_TABLE_CURSOR_MAX_CHARS,
+        description=(
+            "The table view's next page: its next_table_cursor, with the same sort and order."
+        ),
+    ),
     trash_service: TrashService = Depends(get_trash_service),
 ) -> TrashListSchema:
-    """One page of the basket: by original location (with deeper locations) or newest first."""
+    """One page of the basket: by original location, newest first, or the sorted table."""
     return await trash_service.list_entries(
         view=view,
         location=location,
         cursor=cursor,
         limit=limit,
+        sort=sort,
+        order=order,
+        table_cursor=table_cursor,
     )
 
 
@@ -90,6 +116,32 @@ async def restore_trash_entry(
 ) -> TrashRestoreResultSchema:
     """Restore a whole entry; a taken path comes back as ``name (restored)``."""
     return await trash_service.restore_entry(entry_id)
+
+
+@router.post(
+    "/entries/restore",
+    response_model=TrashBatchRestoreResultSchema,
+    operation_id="restoreTrashEntries",
+)
+async def restore_trash_entries(
+    payload: TrashBatchSchema,
+    trash_service: TrashService = Depends(get_trash_service),
+) -> TrashBatchRestoreResultSchema:
+    """Restore up to 200 entries; each is reported, one failure does not stop the rest."""
+    return await trash_service.restore_entries(payload.entry_ids)
+
+
+@router.post(
+    "/entries/delete-forever",
+    response_model=TrashBatchPurgeResultSchema,
+    operation_id="deleteTrashEntriesForever",
+)
+async def delete_trash_entries_forever(
+    payload: TrashBatchSchema,
+    purge_service: TrashPurgeService = Depends(get_trash_purge_service),
+) -> TrashBatchPurgeResultSchema:
+    """Erase up to 200 entries forever; each is reported, one failure does not stop the rest."""
+    return await purge_service.purge_entries(payload.entry_ids)
 
 
 @router.post(
