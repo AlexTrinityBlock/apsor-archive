@@ -79,16 +79,10 @@
   gap: 12px;
 }
 
-.auth-card__seal {
-  display: flex;
-  flex: none;
-  align-items: center;
-  justify-content: center;
+/* The librarian portrait seal (.brand-seal--image), at the card's size. */
+.auth-card .auth-card__seal {
   width: 42px;
   height: 42px;
-  color: var(--mono-paper);
-  background: var(--mono-ink);
-  border-radius: var(--radius-md);
 }
 
 .auth-card h1 {
@@ -737,18 +731,12 @@
   transform: translate(-50%, -50%);
 }
 
-.auth-loading__mark {
+.auth-loading .auth-loading__mark {
   position: relative;
   z-index: 1;
-  display: flex;
-  align-items: center;
-  justify-content: center;
   width: 58px;
   height: 58px;
   margin-bottom: 6px;
-  color: var(--mono-paper);
-  background: var(--mono-ink);
-  border-radius: 6px;
 }
 
 .auth-loading .eyebrow,
