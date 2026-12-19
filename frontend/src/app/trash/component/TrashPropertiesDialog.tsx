@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { Button } from "../../component/Button";
 import { ConfirmDialog } from "../../component/ConfirmDialog";
 import { Icon } from "../../component/Icon";
+import { localizeSystemPath } from "../../component/system-folder";
 import { useI18n } from "../../i18n";
 import { rowItemType, type TrashTableRow } from "../table-rows";
 
@@ -60,7 +61,7 @@ export function TrashPropertiesDialog({
         <dd>{typeLabel(row)}</dd>
         <dt>{t("trash.props.location")}</dt>
         <dd>
-          <code className="trash-props-path">{row.location}</code>
+          <code className="trash-props-path">{localizeSystemPath(row.location, t)}</code>
         </dd>
         <dt>{t("trash.props.size")}</dt>
         <dd>

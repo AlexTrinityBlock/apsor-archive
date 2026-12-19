@@ -41,6 +41,7 @@ from app.module.knowledge.domain.path_domain import (
     parent_directory,
     path_segments,
 )
+from app.module.knowledge.domain.system_folder_domain import refuse_system_folders
 from app.module.knowledge.domain.trash_domain import (
     TRASH_PAGE_MAX,
     TRASH_PAGE_SIZE,
@@ -277,6 +278,8 @@ class TrashService:
         for path in top_level:
             if path not in found_paths:
                 raise PathNotFoundError(path)
+        # A system folder is never deleted; the files inside it can be.
+        refuse_system_folders((folder.path, folder.system_role) for folder in folders)
 
         fingerprint = _move_fingerprint(files, folders, unique_file_ids, top_level)
         now = utcnow()

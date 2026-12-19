@@ -217,8 +217,8 @@ folder（树状，parent_id）         file（每个版本一行）
 
 - **用途：** 明确的文件夹记录，让空文件夹、文件夹身份与文件夹移动不必依赖文件存在。文件叶节点不存在这里；它们的位置是 `file.raw_file_path`。
 - **访问：** 仅所有者，另有给文件夹共享接收者的 `folder_share_read`。
-- **列：** `parent_id`、`path`、`name`、`depth`（至少 1）、`system_role`（NULL，或账号聊天上传文件夹的 `chat_upload`）。
-- **不变式：** `(user_id, path)` 唯一。父链接是复合的 `(parent_id, user_id)`，删除时级联删除。每个账号至多一个文件夹具有某个特定的 `system_role`（部分唯一索引）；聊天上传文件夹是靠这个标记找到的，绝不靠名称。
+- **列：** `parent_id`、`path`、`name`、`depth`（至少 1）、`system_role`（NULL、账号聊天上传文件夹的 `chat_upload`，或其下载文件夹的 `downloads`）。
+- **不变式：** `(user_id, path)` 唯一。父链接是复合的 `(parent_id, user_id)`，删除时级联删除。每个账号至多一个文件夹具有某个特定的 `system_role`（部分唯一索引）；系统文件夹是靠其角色找到的，绝不靠名称。两者都位于根目录，具有固定的标准 `path`（`/Chat uploads`、`/Downloads`），无法重命名、移动或删除（`409 system_folder_locked`）；界面以读者的语言显示其名称。
 
 ### `file_thumbnail`
 

@@ -99,12 +99,9 @@ result carries its source, chunk number, and time.
 - **Chat uploads are archive files.** A file added in the chat composer
   (picked, dropped, or a pasted screenshot; any type the Library accepts, up
   to 8 per message) is uploaded at once, with byte progress and cancel, into
-  the account's **chat-upload folder** ("Chat uploads", named in the reader's
-  language when it is first created) and ingested like any other upload:
-  stored original, durable ingest job, versions, search. The folder is marked
-  by a flag, not by its name, so it can be renamed; the File Library always
-  lists it before the other folders. If it is deleted, the next
-  chat upload creates a fresh one. A taken file name gets a numbered suffix.
+  the account's **chat-upload folder** and ingested like any other upload:
+  stored original, durable ingest job, versions, search. The folder is a
+  **system folder** (see below). A taken file name gets a numbered suffix.
   The message names each file by its archive id; the agent sees one line per
   file (`[file:123 name="screenshot.png" type="image/png" size=...]`) and reads
   the contents itself with `read_file`, in segments. A vision-capable model
@@ -514,6 +511,25 @@ browsing, selected explicitly with `view=list`.
   free ` (n)` suffix (`image (1).png`) instead of silently becoming a new
   version; pasting several files with one name numbers each in order. Dragging
   or using the upload dialog keeps the explicit same-name version behavior.
+- **System folders.** Each account has two fixed folders, `/Chat uploads`
+  (the chat-upload folder) and `/Downloads` (where the agent's `download_url`
+  saves files by default). Each is created on demand at the library root and
+  is identified by the folder's `system_role` (`chat_upload` or `downloads`),
+  never by its name. The stored path is always `/Chat uploads` or
+  `/Downloads`, but the Library, breadcrumb, pickers, and chat cards show the
+  name in the reader's language (English, Traditional Chinese, or Simplified
+  Chinese). At the root they are always listed first
+  (Chat uploads, then Downloads) whatever the sort, with a small lock icon.
+  A system folder cannot be renamed, moved, or deleted, by any route (menu,
+  drag, cut and paste, batch actions, or the agent's tools): the request
+  returns `409 system_folder_locked`, naming the folder, and those actions
+  are disabled in the UI. What is inside stays fully manageable, and items
+  can be moved into them. A one-time migration gave existing accounts these
+  folders: a chat-upload folder that carried a localized name or had been
+  moved is renamed and moved to `/Chat uploads` (its files follow), an
+  existing root `/Downloads` folder becomes the `downloads` folder, and an
+  ordinary folder that already held either canonical path is renamed
+  `<name> (1)` (then `(2)`, and so on) to make room.
 - **Images are ordinary files.** They appear on the Files board with their
   thumbnails and open in the same preview; there is no separate Media gallery.
   Old `/library/media/...` links redirect to the same Files folder or file.
@@ -527,8 +543,11 @@ browsing, selected explicitly with `view=list`.
   it started, Ctrl/Cmd+arrow moves without changing the selection).
   A double-click or Enter opens the item. On a phone or tablet a tap still
   opens, and **Select** mode turns a tap into a check. While items are
-  selected, a bar offers **Copy**, **Cut**, **Move selected** (files), and
-  **Delete selected**.
+  selected, a selection bar replaces the toolbar row at the top of the
+  Library (as in Google Drive), at the same height, and reads "N items
+  selected". It offers **Copy**, **Cut**, **Move selected** (files), and
+  **Delete selected**; with a system folder in the selection, Cut, Move, and
+  Delete are disabled.
 - **Move versus copy** is explicit. A normal drag onto a folder card, a folder
   row, or a folder in the breadcrumb trail moves the item; holding Alt/Option
   while dropping copies it. Dragging a selected item carries the whole
@@ -549,7 +568,8 @@ browsing, selected explicitly with `view=list`.
   current and searchable.
 - Moves and copies must keep the original extension. A target occupied by
   another folder or current file returns `409 tree_path_conflict`; an invalid
-  path or a changed extension returns `422 invalid_path`.
+  path or a changed extension returns `422 invalid_path`. Renaming, moving, or
+  deleting a system folder returns `409 system_folder_locked`.
 
 | Method | Path | Body | Purpose |
 |---|---|---|---|
@@ -720,7 +740,8 @@ ids and ignore duplicate ids. Errors: `404 trash_entry_not_found`, `404 trash_fi
 `409 trash_entry_busy` (an ingestion job is still running for it),
 `409 trash_restore_conflict`, `409 trash_changed` (the basket changed while
 the empty confirmation was open), and `422 invalid_trash_request`; moving the
-archive root returns `422 invalid_path`.
+archive root returns `422 invalid_path`, and deleting a system folder returns
+`409 system_folder_locked`.
 
 ### Storage cleanup (root)
 

@@ -12,6 +12,7 @@ import {
 } from "react";
 
 import { Icon } from "../../component/Icon";
+import { localizeSystemPath } from "../../component/system-folder";
 import { useI18n } from "../../i18n";
 import { highlightTerms } from "../../../lib/highlight";
 import { useNarrow } from "../hook/useNarrow";
@@ -492,9 +493,9 @@ export function TrashTable({
           <td
             className="trash-table-cell trash-table-cell--location"
             role="gridcell"
-            title={row.location}
+            title={localizeSystemPath(row.location, t)}
           >
-            {row.location}
+            {localizeSystemPath(row.location, t)}
           </td>
           <td className="trash-table-cell trash-table-cell--date" role="gridcell">
             <time dateTime={row.deletedAt} title={deleted}>

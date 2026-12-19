@@ -2178,18 +2178,6 @@
             "contentMediaType": "application/octet-stream",
             "title": "File",
             "type": "string"
-          },
-          "folder_name": {
-            "anyOf": [
-              {
-                "maxLength": 200,
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Folder Name"
           }
         },
         "required": [
@@ -5345,13 +5333,29 @@
           "path": {
             "title": "Path",
             "type": "string"
+          },
+          "system_role": {
+            "anyOf": [
+              {
+                "enum": [
+                  "chat_upload",
+                  "downloads"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "System Role"
           }
         },
         "required": [
           "id",
           "path",
           "name",
-          "depth"
+          "depth",
+          "system_role"
         ],
         "title": "DirectorySchema",
         "type": "object"
@@ -20894,7 +20898,7 @@
     },
     "/api/v1/files/chat-uploads": {
       "post": {
-        "description": "Save one chat-composer upload in the chat-upload folder and queue its ingest.\n\nThe same types and size limit as a Library upload apply. The returned\n``file_id`` is reserved at once, so a message can name the file before the\nworker has indexed it. ``folder_name`` (the composer's localized name) is\nused only when the folder does not exist yet.",
+        "description": "Save one chat-composer upload in the chat-upload folder and queue its ingest.\n\nThe same types and size limit as a Library upload apply. The returned\n``file_id`` is reserved at once, so a message can name the file before the\nworker has indexed it. The folder is the ``chat_upload`` system folder\n(``/Chat uploads``), created on the first upload.",
         "operationId": "uploadChatFile",
         "requestBody": {
           "content": {

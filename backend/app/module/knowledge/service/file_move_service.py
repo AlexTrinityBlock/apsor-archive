@@ -43,6 +43,7 @@ from app.module.knowledge.domain.path_domain import (
     parent_directory,
     path_segments,
 )
+from app.module.knowledge.domain.system_folder_domain import refuse_system_folders
 from app.module.knowledge.domain.trash_domain import is_under
 from app.module.knowledge.exception.domain_error import (
     FileMoveRefusedError,
@@ -248,6 +249,8 @@ class FileMoveService:
 
     async def _plan_folder(self, folder: FolderModel, target: str) -> _Plan:
         source = folder.path
+        # A system folder keeps its canonical path; moving into it is fine.
+        refuse_system_folders([(folder.path, folder.system_role)])
         if target == source:
             raise FileMoveRefusedError("move_same_path", f"{source} is already there.")
         if is_under(target, source):
@@ -291,6 +294,7 @@ class FileMoveService:
         )
         if not any(item.id == folder.id for item in source_folders):
             raise FileMoveRefusedError("move_source_missing", f"Nothing is at {source}.")
+        refuse_system_folders((item.path, item.system_role) for item in source_folders)
         if len(source_files) > self.max_files:
             raise FileMoveRefusedError(
                 "move_too_large",

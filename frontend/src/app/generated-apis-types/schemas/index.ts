@@ -178,6 +178,7 @@ export * from './deprecateMemoryParams';
 export * from './deprecateMemorySubject';
 export * from './directoryAccountSchema';
 export * from './directorySchema';
+export * from './directorySchemaSystemRole';
 export * from './directorySearchSchema';
 export * from './downloadFolderParams';
 export * from './downloadSharedFolderParams';

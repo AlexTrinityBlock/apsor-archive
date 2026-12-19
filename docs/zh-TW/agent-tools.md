@@ -440,7 +440,7 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 | 參數 | 型別 | 必填 | 預設／範圍 |
 |---|---|---|---|
 | `url` | 字串 | 是 | 1 到 2,048 個字元。公開的 `http` 或 `https` 網址。 |
-| `folder` | 字串 | 否 | 1 到 1,024 個字元；預設 `/Downloads`。任何深度缺少的資料夾都會被建立。 |
+| `folder` | 字串 | 否 | 1 到 1,024 個字元；預設為**下載系統資料夾**（`/Downloads`，缺少時會建立）。任何深度缺少的資料夾都會被建立。 |
 | `file_name` | 字串 | 否 | 1 到 240 個字元，需帶有支援的副檔名（例如 `report.pdf`）。預設：伺服器給的名稱（`Content-Disposition`），否則用網址的最後一段，再否則用 `download`；這類名稱若沒有支援的副檔名，會補上其內容類型所對應的副檔名（以 HTML 提供的頁面會變成 `name.html`）。 |
 
 運作方式：
@@ -506,7 +506,7 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 
 **結果。** `<move kind from_path to_path moved_files moved_folders merged_into created_folders access_gained access_lost>`，含一個 `<files>`（`file:<id> <新路徑>` 行的清單，附計數，清單上限 50 行）、`<created_folders>`，以及一個 `<note>`，告訴 agent 繼續使用相同的檔案 id。
 
-**錯誤。** 拒絕在任何資料列改變前就發生，並帶有穩定代碼：`move_root`、`move_same_path`、`move_into_itself`、`move_onto_ancestor`、`move_destination_is_file`、`move_destination_is_folder`、`move_extension_change`、`move_name_taken`（附被佔用的路徑）、`move_source_missing`、`move_shared_folder_merge`（合併掉共享資料夾會終止其共享）、`move_too_large`，以及 `move_busy`（匯入工作仍在寫入這些路徑，或樹鎖未能及時取得；等檔案就緒後再試）。寫入時的唯一名稱競態會變成 `move_name_taken`。過期的檔案 id 會得到 `file_version_replaced_error`。
+**錯誤。** 拒絕在任何資料列改變前就發生，並帶有穩定代碼：`move_root`、`move_same_path`、`move_into_itself`、`move_onto_ancestor`、`move_destination_is_file`、`move_destination_is_folder`、`move_extension_change`、`move_name_taken`（附被佔用的路徑）、`move_source_missing`、`move_shared_folder_merge`（合併掉共享資料夾會終止其共享）、`move_too_large`，以及 `system_folder_locked`（該項目是系統資料夾）、`move_busy`（匯入工作仍在寫入這些路徑，或樹鎖未能及時取得；等檔案就緒後再試）。寫入時的唯一名稱競態會變成 `move_name_taken`。過期的檔案 id 會得到 `file_version_replaced_error`。
 
 **核准。** 會，若開啟「移動前詢問」。若某次移動的計畫會透過資料夾共享給予或取消其他帳號的存取權（`access_gained`／`access_lost`，以顯示名稱列出），則**一律**詢問，未經核准時會以 `approval_required` 拒絕。
 
@@ -532,7 +532,7 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 
 **結果。** `<trash action="delete" deleted_files deleted_folders>`，含 `<item>` 項目與一則說明；`list` 一次顯示一層**原始位置**（`<location path items>`、`<item ...>`、已刪除資料夾內容的 `<inside>`）或 `<empty reason="basket_empty|nothing_here">`；`search` 回傳 `<item>`、`<file ref=.. inside=..>` 或 `<folder path=.. inside=..>` 命中，或 `<empty reason="no_match">`；`restore` 回傳 `<trash action="restore" kind original_path restored_path renamed renamed_files folders_recreated restored_files ref>`。已刪除的檔案命名為 `ref="file:<id> <path>"`；已刪除的資料夾是一個 id 形如 `F7` 的項目。還原的資料夾會合併進該路徑上已有的資料夾；只有路徑被佔用的檔案會以 `name (restored).ext` 回到旁邊；缺少的資料夾會重建。
 
-**錯誤。** `trash_path_is_file_error`（路徑指向檔案；訊息給出應使用的 id）、`file_version_replaced_error`（舊版本 id；指出目前的 id）、`trash_entry_not_found_error`、`trash_file_not_found_error`、`trash_entry_busy_error`（有檔案仍在建立索引）、`trash_restore_conflict_error`、`trash_changed_error`、`invalid_trash_request_error`。
+**錯誤。** `system_folder_locked`（該資料夾是系統資料夾）、`trash_path_is_file_error`（路徑指向檔案；訊息給出應使用的 id）、`file_version_replaced_error`（舊版本 id；指出目前的 id）、`trash_entry_not_found_error`、`trash_file_not_found_error`、`trash_entry_busy_error`（有檔案仍在建立索引）、`trash_restore_conflict_error`、`trash_changed_error`、`invalid_trash_request_error`。
 
 **核准。** `delete` 與 `restore` 在開啟「收進紙簍前詢問」時會等待使用者。`list` 與 `search` 永不詢問。
 

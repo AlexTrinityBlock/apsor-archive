@@ -1,10 +1,14 @@
 """Folder rename, move, copy, and recursive delete through the public API."""
 
 import base64
+import importlib.util
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 import pytest
+from alembic.operations import Operations
+from alembic.runtime.migration import MigrationContext
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine, text
 
@@ -108,7 +112,12 @@ def test_folder_rename_updates_subtree_files_and_conflicts(client: TestClient) -
     assert response.status_code == 200, response.text
     body = response.json()
     assert isinstance(body["folder"].pop("id"), int)
-    assert body["folder"] == {"path": "/projects/beta", "name": "beta", "depth": 2}
+    assert body["folder"] == {
+        "path": "/projects/beta",
+        "name": "beta",
+        "depth": 2,
+        "system_role": None,
+    }
     assert body["affected_folders"] == 3
     assert body["affected_files"] == 2
 
@@ -188,7 +197,12 @@ def test_folder_move_rejects_descendant_and_keeps_file_identity(client: TestClie
     assert response.status_code == 200, response.text
     body = response.json()
     assert isinstance(body["folder"].pop("id"), int)
-    assert body["folder"] == {"path": "/archive/2026/beta", "name": "beta", "depth": 3}
+    assert body["folder"] == {
+        "path": "/archive/2026/beta",
+        "name": "beta",
+        "depth": 3,
+        "system_role": None,
+    }
     assert body["affected_folders"] == 3
     assert body["affected_files"] == 2
 
@@ -290,6 +304,7 @@ def test_folder_copy_clones_tree_originals_and_chunks(client: TestClient) -> Non
         "path": "/backup/beta-copy",
         "name": "beta-copy",
         "depth": 2,
+        "system_role": None,
     }
     assert body["affected_folders"] == 3
     assert body["affected_files"] == 2
@@ -603,3 +618,264 @@ def test_move_and_copy_never_cross_accounts(
     assert relocated.status_code == 200, relocated.text
     assert relocated.json()["affected_files"] == 1
     assert _file_ids(_listing(bob.client, "/box")) == {own_id}
+
+
+# --- system folders ---------------------------------------------------------------------------
+
+SYSTEM_FOLDERS_MIGRATION = "alembic/versions/a4d8f2c6e1b3_system_folders.py"
+
+
+def _chat_upload(client: TestClient, name: str = "pasted.md") -> dict[str, Any]:
+    """One chat upload; the first creates the chat-upload system folder."""
+    response = client.post(
+        "/api/v1/files/chat-uploads",
+        files={"file": (name, b"# Pasted\nFrom the chat.", "text/markdown")},
+    )
+    assert response.status_code == 202, response.text
+    body: dict[str, Any] = response.json()
+    return body
+
+
+def _locked(response: Any, path: str) -> None:
+    assert response.status_code == 409, response.text
+    body = response.json()
+    assert body["status"] == 409 and body["error"] == "system_folder_locked"
+    assert path in body["detail"]
+
+
+def test_a_system_folder_is_never_renamed_moved_or_deleted(client: TestClient) -> None:
+    upload = _chat_upload(client)
+    client.portal.call(client.app.state.ingest_worker.process_job, upload["job_id"])  # type: ignore[attr-defined]
+    _create_folder(client, "/Desk/inner")
+    note = create_text(client, "/Desk/note.md", "A desk note.")
+    root = _listing(client, "/")
+    roles = {item["path"]: item["system_role"] for item in root["directories"]}
+    assert roles == {"/Chat uploads": "chat_upload", "/Desk": None}
+
+    _locked(
+        client.post(
+            "/api/v1/folders/rename", json={"path": "/Chat uploads", "new_name": "Mine"}
+        ),
+        "/Chat uploads",
+    )
+    for target in ("/Desk/Chat uploads", "/Desk", "/Elsewhere"):
+        _locked(
+            client.post(
+                "/api/v1/folders/move",
+                json={"path": "/Chat uploads", "target_path": target},
+            ),
+            "/Chat uploads",
+        )
+    # A selection that holds a system folder is refused whole: nothing moves.
+    _locked(
+        client.post(
+            DELETE_SELECTION_URL,
+            json={"folder_paths": ["/Desk", "/Chat uploads"], "file_ids": [note["id"]]},
+        ),
+        "/Chat uploads",
+    )
+    _locked(
+        client.post(DELETE_SELECTION_URL, json={"folder_paths": ["/Chat uploads/"]}),
+        "/Chat uploads",
+    )
+    assert _listing(client, "/") == root
+    assert _file_ids(_listing(client, "/Chat uploads")) == {upload["file_id"]}
+
+    # Moving into it is allowed, and what is inside stays manageable.
+    into = client.post(
+        "/api/v1/folders/move",
+        json={"path": "/Desk/inner", "target_path": "/Chat uploads/inner"},
+    )
+    assert into.status_code == 200, into.text
+    assert into.json()["folder"]["system_role"] is None
+    moved = client.post(
+        f"/api/v1/files/{note['id']}/move", json={"path": "/Chat uploads/note.md"}
+    )
+    assert moved.status_code == 200, moved.text
+    renamed = client.post(
+        "/api/v1/folders/rename", json={"path": "/Chat uploads/inner", "new_name": "kept"}
+    )
+    assert renamed.status_code == 200, renamed.text
+    removed = client.post(
+        DELETE_SELECTION_URL,
+        json={"folder_paths": ["/Chat uploads/kept"], "file_ids": [upload["file_id"]]},
+    )
+    assert removed.status_code == 200, removed.text
+    # A copy of a system folder is an ordinary folder.
+    copied = client.post(
+        "/api/v1/folders/copy",
+        json={"path": "/Chat uploads", "target_path": "/Desk/Copy"},
+    )
+    assert copied.status_code == 201, copied.text
+    assert copied.json()["folder"]["system_role"] is None
+    chat = client.get("/api/v1/files/chat-uploads/folder").json()["folder"]
+    assert chat["path"] == "/Chat uploads" and chat["system_role"] == "chat_upload"
+
+
+def test_system_folders_stay_inside_their_account(
+    user_client_factory: Callable[..., UserClient],
+    owner_engine: Engine,
+) -> None:
+    alice = user_client_factory("alice")
+    bob = user_client_factory("bobby")
+    mine = _chat_upload(alice.client)
+    _create_folder(bob.client, "/Chat uploads")
+    # Bob's ordinary folder of the same name is his own and stays unlocked.
+    renamed = bob.client.post(
+        "/api/v1/folders/rename", json={"path": "/Chat uploads", "new_name": "Notes"}
+    )
+    assert renamed.status_code == 200, renamed.text
+    assert bob.client.get("/api/v1/files/chat-uploads/folder").json() == {"folder": None}
+    theirs = _chat_upload(bob.client)
+    assert theirs["folder"]["id"] != mine["folder"]["id"]
+    assert theirs["folder"]["path"] == "/Chat uploads"
+    with owner_engine.connect() as connection:
+        rows = connection.execute(
+            text(
+                "SELECT user_id, path FROM folder WHERE system_role = 'chat_upload' "
+                "ORDER BY user_id"
+            )
+        ).all()
+    assert rows == [(alice.user_id, "/Chat uploads"), (bob.user_id, "/Chat uploads")]
+
+
+def _load_system_folders_migration() -> Any:
+    path = Path(__file__).resolve().parents[1] / SYSTEM_FOLDERS_MIGRATION
+    spec = importlib.util.spec_from_file_location("system_folders_migration", path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _tree(connection: Any, user_id: int) -> dict[str, Any]:
+    folders = {
+        row.path: (row.name, row.depth, row.parent_path, row.system_role)
+        for row in connection.execute(
+            text(
+                "SELECT f.path, f.name, f.depth, p.path AS parent_path, f.system_role "
+                "FROM folder f LEFT JOIN folder p ON p.id = f.parent_id "
+                "WHERE f.user_id = :user_id"
+            ),
+            {"user_id": user_id},
+        )
+    }
+    files = dict(
+        connection.execute(
+            text(
+                "SELECT id, raw_file_path FROM file WHERE user_id = :user_id "
+                "AND is_current AND deleted_at IS NULL"
+            ),
+            {"user_id": user_id},
+        ).all()
+    )
+    return {"folders": folders, "files": files}
+
+
+def test_the_migration_moves_chat_upload_folders_to_their_canonical_path(
+    user_client_factory: Callable[..., UserClient],
+    owner_engine: Engine,
+) -> None:
+    alice = user_client_factory("alice")
+    bob = user_client_factory("bobby")
+    # Alice: a localized chat-upload folder that was moved, an ordinary folder
+    # at the canonical path (and one at its first numbered name), and an
+    # ordinary root Downloads folder.
+    a = create_text(alice.client, "/Old/聊天上傳/a.md", "Alpha.")
+    b = create_text(alice.client, "/Old/聊天上傳/sub/b.md", "Beta.")
+    x = create_text(alice.client, "/Chat uploads/x.md", "Ordinary.")
+    _create_folder(alice.client, "/Chat uploads (1)")
+    d = create_text(alice.client, "/Downloads/d.md", "Downloaded.")
+    _create_folder(alice.client, "/Old/Downloads")
+    queued = alice.client.post(
+        "/api/v1/files/text/async", json={"path": "/Old/聊天上傳/q.md", "content": "Queued."}
+    )
+    assert queued.status_code == 202, queued.text
+    shared = alice.client.post(
+        "/api/v1/shares",
+        json={"folder_path": "/Old/聊天上傳", "recipient_user_id": bob.user_id},
+    )
+    assert shared.status_code == 201, shared.text
+    # Bob: his chat-upload folder sits inside an ordinary "/Chat uploads".
+    c = create_text(bob.client, "/Chat uploads/聊天上传/c.md", "Gamma.")
+    y = create_text(bob.client, "/Chat uploads/y.md", "Ordinary too.")
+
+    module = _load_system_folders_migration()
+    assert module.down_revision == "f2a7c4e9b1d3"
+    with owner_engine.connect() as connection:
+        transaction = connection.begin()
+        try:
+            context = MigrationContext.configure(connection)
+            with Operations.context(context):
+                module.downgrade()
+                connection.execute(
+                    text(
+                        "UPDATE folder SET system_role = 'chat_upload' WHERE path IN "
+                        "('/Old/聊天上傳', '/Chat uploads/聊天上传')"
+                    )
+                )
+                module.upgrade()
+
+                mine = _tree(connection, alice.user_id)
+                assert mine["files"] == {
+                    a["id"]: "/Chat uploads/a.md",
+                    b["id"]: "/Chat uploads/sub/b.md",
+                    x["id"]: "/Chat uploads (2)/x.md",
+                    d["id"]: "/Downloads/d.md",
+                }
+                assert mine["folders"]["/Chat uploads"] == (
+                    "Chat uploads",
+                    1,
+                    None,
+                    "chat_upload",
+                )
+                assert mine["folders"]["/Chat uploads/sub"] == (
+                    "sub",
+                    2,
+                    "/Chat uploads",
+                    None,
+                )
+                assert mine["folders"]["/Chat uploads (2)"][3] is None
+                assert mine["folders"]["/Chat uploads (1)"][3] is None
+                assert mine["folders"]["/Old"] == ("Old", 1, None, None)
+                assert "/Old/聊天上傳" not in mine["folders"]
+                # Only the root Downloads folder gains the role.
+                assert mine["folders"]["/Downloads"][3] == "downloads"
+                assert mine["folders"]["/Old/Downloads"][3] is None
+                # A queued job and a folder share follow the moved folder.
+                job_path = connection.execute(
+                    text("SELECT path FROM file_ingest_job WHERE id = :id"),
+                    {"id": queued.json()["id"]},
+                ).scalar_one()
+                assert job_path == "/Chat uploads/q.md"
+                share_path = connection.execute(
+                    text("SELECT folder_path FROM file_share WHERE user_id = :user_id"),
+                    {"user_id": alice.user_id},
+                ).scalar_one()
+                assert share_path == "/Chat uploads"
+
+                theirs = _tree(connection, bob.user_id)
+                assert theirs["files"] == {
+                    c["id"]: "/Chat uploads/c.md",
+                    y["id"]: "/Chat uploads (1)/y.md",
+                }
+                assert theirs["folders"]["/Chat uploads"][3] == "chat_upload"
+                assert theirs["folders"]["/Chat uploads (1)"] == (
+                    "Chat uploads (1)",
+                    1,
+                    None,
+                    None,
+                )
+
+                # Down keeps the paths and drops only the downloads role; up
+                # again changes nothing more.
+                module.downgrade()
+                after_down = _tree(connection, alice.user_id)
+                assert after_down["files"] == mine["files"]
+                assert after_down["folders"]["/Downloads"][3] is None
+                assert after_down["folders"]["/Chat uploads"][3] == "chat_upload"
+                module.upgrade()
+                assert _tree(connection, alice.user_id) == mine
+                assert _tree(connection, bob.user_id) == theirs
+        finally:
+            transaction.rollback()

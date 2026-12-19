@@ -434,11 +434,15 @@ folder (tree, parent_id)         file (one row per version)
 - **Access:** owner only, plus `folder_share_read` for recipients of a folder
   share.
 - **Columns:** `parent_id`, `path`, `name`, `depth` (at least 1),
-  `system_role` (NULL, or `chat_upload` for the account's chat-upload folder).
+  `system_role` (NULL, `chat_upload` for the account's chat-upload folder, or
+  `downloads` for its Downloads folder).
 - **Invariants:** `(user_id, path)` is unique. The parent link is the composite
   `(parent_id, user_id)` and cascades on delete. At most one folder per account
-  has a given `system_role` (partial unique index); the chat-upload folder is
-  found by the flag, never by its name.
+  has a given `system_role` (partial unique index); a system folder is
+  found by its role, never by its name. Both sit at the root with a fixed
+  canonical `path` (`/Chat uploads`, `/Downloads`) and cannot be renamed,
+  moved, or deleted (`409 system_folder_locked`); the interface shows their
+  names in the reader's language.
 
 ### `file_thumbnail`
 

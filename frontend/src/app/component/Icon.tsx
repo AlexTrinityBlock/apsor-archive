@@ -60,6 +60,7 @@ export type IconName =
   | "user"
   | "users"
   | "key"
+  | "lock"
   | "logout"
   | "companion"
   | "workshopDoor";
@@ -331,6 +332,12 @@ const ICONS: Record<IconName, ReactNode> = {
     <>
       <circle cx="12" cy="12" r="8.5" />
       <path d="M12 7v5.3l3.5 2" />
+    </>
+  ),
+  lock: (
+    <>
+      <rect x="5" y="10.5" width="14" height="9.5" rx="1.5" />
+      <path d="M8.5 10.5V8a3.5 3.5 0 0 1 7 0v2.5" />
     </>
   ),
   info: (

@@ -203,6 +203,10 @@ class FolderCreateSchema(BaseModel):
     path: str = Field(max_length=1024)
 
 
+# The roles a system folder can carry (``folder.system_role``).
+SystemFolderRole = Literal["chat_upload", "downloads"]
+
+
 class DirectorySchema(BaseModel):
     """One directory in a path listing."""
 
@@ -213,6 +217,10 @@ class DirectorySchema(BaseModel):
     path: str
     name: str
     depth: int
+    # Set on the account's system folders (found by role, never by name):
+    # pinned first, shown with a localized label, never renamed, moved, or
+    # deleted. ``None`` for every ordinary folder.
+    system_role: SystemFolderRole | None
 
 
 class FileBriefSchema(BaseModel):

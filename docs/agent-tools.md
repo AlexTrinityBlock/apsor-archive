@@ -441,7 +441,7 @@ Offsets are characters of the original file text of the version named on the wra
 | Parameter | Type | Required | Default / bounds |
 |---|---|---|---|
 | `url` | string | yes | 1 to 2,048 characters. A public `http` or `https` address. |
-| `folder` | string | no | 1 to 1,024 characters; default `/Downloads`. Missing folders at any depth are created. |
+| `folder` | string | no | 1 to 1,024 characters; default: the **Downloads system folder** (`/Downloads`, created if missing). Missing folders at any depth are created. |
 | `file_name` | string | no | 1 to 240 characters, with a supported extension (for example `report.pdf`). Default: the name the server gives (`Content-Disposition`), else the last segment of the URL, else `download`; such a name without a supported extension gets the one its content type stands for (a page served as HTML becomes `name.html`). |
 
 How it works:
@@ -503,11 +503,12 @@ Rules:
 - A file is never moved onto an existing file or folder.
 - A folder moved onto an existing folder **merges** into it (same-name subfolders merge too), but if any file name is already taken there, the whole move is refused and lists every taken path; nothing moves.
 - The library root, a folder into itself, and items in the paper basket (restore them first) cannot be moved. One move carries at most 10,000 files; a larger tree moves one subfolder at a time.
+- A **system folder** (`/Chat uploads`, `/Downloads`) can never be moved or renamed; the call is refused with `system_folder_locked`. Files and subfolders inside one move normally, and an item may be moved into one.
 - A move first takes the owner's file-tree lock and refuses while a queued or running ingestion job is writing the moved file, the source subtree, or the destination.
 
 **Result.** `<move kind from_path to_path moved_files moved_folders merged_into created_folders access_gained access_lost>` with a `<files>` list of `file:<id> <new path>` lines (counts plus a list capped at 50), `<created_folders>`, and a `<note>` telling the agent to keep using the same file ids.
 
-**Errors.** A refusal is raised before any row changes and has a stable code: `move_root`, `move_same_path`, `move_into_itself`, `move_onto_ancestor`, `move_destination_is_file`, `move_destination_is_folder`, `move_extension_change`, `move_name_taken` (with the taken paths), `move_source_missing`, `move_shared_folder_merge` (merging away a shared folder would end its share), `move_too_large`, and `move_busy` (an ingestion job is still writing the paths, or the tree lock could not be taken in time; try again when files are ready). A unique-name race at write time becomes `move_name_taken`. A stale file id gives `file_version_replaced_error`.
+**Errors.** A refusal is raised before any row changes and has a stable code: `move_root`, `move_same_path`, `move_into_itself`, `move_onto_ancestor`, `move_destination_is_file`, `move_destination_is_folder`, `move_extension_change`, `move_name_taken` (with the taken paths), `move_source_missing`, `move_shared_folder_merge` (merging away a shared folder would end its share), `move_too_large`, and `system_folder_locked` (the item is a system folder), `move_busy` (an ingestion job is still writing the paths, or the tree lock could not be taken in time; try again when files are ready). A unique-name race at write time becomes `move_name_taken`. A stale file id gives `file_version_replaced_error`.
 
 **Approval.** Yes, if "ask before moving" is on. A move whose plan gives or takes away another account's access through a folder share (`access_gained` / `access_lost`, shown by display name) **always** asks, and without approval is refused with `approval_required`.
 
@@ -525,7 +526,7 @@ Rules:
 |---|---|---|---|
 | `action` | `"delete"`, `"list"`, `"search"`, or `"restore"` | yes | none |
 | `file_id` | integer | `delete` only | greater than 0; moves that one current file. Exactly one of `file_id` or `path`. |
-| `path` | string | `delete`, `list`, `search` | 1 to 1,024 characters. `delete`: a **folder** path, which goes with everything in it as one basket item (a path that names a file is refused with its id). `list`: the original folder to list, default `/`; a deleted folder's own path lists what is inside it. `search`: only match below this original folder. |
+| `path` | string | `delete`, `list`, `search` | 1 to 1,024 characters. `delete`: a **folder** path, which goes with everything in it as one basket item (a path that names a file is refused with its id; a system folder such as `/Chat uploads` or `/Downloads` is refused with `system_folder_locked`). `list`: the original folder to list, default `/`; a deleted folder's own path lists what is inside it. `search`: only match below this original folder. |
 | `query` | string | `search` only | 1 to 120 characters; case-insensitive text in file and folder names (names only, not contents) |
 | `id` | string | `restore` only | a deleted file's id such as `123`, or a deleted folder's id such as `F7`, exactly as `list` or `search` shows it |
 
@@ -533,7 +534,7 @@ An argument not used by the chosen action is rejected (`invalid_tool_arguments`)
 
 **Result.** `<trash action="delete" deleted_files deleted_folders>` with `<item>` entries and a note; `list` shows one level of **original locations** at a time (`<location path items>`, `<item ...>`, `<inside>` for a deleted folder's contents) or `<empty reason="basket_empty|nothing_here">`; `search` returns `<item>`, `<file ref=.. inside=..>`, or `<folder path=.. inside=..>` hits, or `<empty reason="no_match">`; `restore` returns `<trash action="restore" kind original_path restored_path renamed renamed_files folders_recreated restored_files ref>`. A deleted file is named `ref="file:<id> <path>"`; a deleted folder is one item with an id like `F7`. A restored folder merges into a folder already at its path; only a file whose path is taken comes back as `name (restored).ext` beside it; missing folders are recreated.
 
-**Errors.** `trash_path_is_file_error` (path names a file; the message gives the id to use), `file_version_replaced_error` (older version id; names the current id), `trash_entry_not_found_error`, `trash_file_not_found_error`, `trash_entry_busy_error` (a file is still being indexed), `trash_restore_conflict_error`, `trash_changed_error`, `invalid_trash_request_error`.
+**Errors.** `system_folder_locked` (the folder is a system folder), `trash_path_is_file_error` (path names a file; the message gives the id to use), `file_version_replaced_error` (older version id; names the current id), `trash_entry_not_found_error`, `trash_file_not_found_error`, `trash_entry_busy_error` (a file is still being indexed), `trash_restore_conflict_error`, `trash_changed_error`, `invalid_trash_request_error`.
 
 **Approval.** `delete` and `restore` wait for the person if "ask before setting files aside" is on. `list` and `search` never ask.
 

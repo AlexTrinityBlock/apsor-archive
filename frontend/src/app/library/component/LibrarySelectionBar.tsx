@@ -9,11 +9,10 @@ interface LibrarySelectionBarProps {
   readonly selectedFileCount: number;
   readonly selectedFolderCount: number;
   readonly visibleCount: number;
-  /**
-   * A click-made selection floats the bar at the bottom of the canvas so it
-   * never pushes the cards down between the two clicks of a double-click.
-   */
-  readonly floating?: boolean;
+  /** Select mode keeps its checkboxes until exited; a click-made selection simply clears. */
+  readonly selecting: boolean;
+  /** Selected system folders (Chat uploads, Downloads); they cannot be moved, cut, or trashed. */
+  readonly selectedSystemFolderCount?: number;
   readonly onSelectAll: () => void;
   readonly onClear: () => void;
   readonly onCopySelected: () => void;
@@ -112,7 +111,7 @@ function BarAction({
 
 /**
  * Batch actions for the library, laid out as one thin command row in the
- * style of a desktop file manager: a short status on the left, then Copy,
+ * style of a desktop file manager: a count-only status on the left, then Copy,
  * Cut, Move, Delete, Select all, and a close control. On a narrow bar the
  * labels collapse to icons and the less-used Move and Select all go into a
  * "more" menu, so the row never wraps. Copy and Cut put the selection on the
@@ -123,7 +122,8 @@ export function LibrarySelectionBar({
   selectedFileCount,
   selectedFolderCount,
   visibleCount,
-  floating = false,
+  selecting,
+  selectedSystemFolderCount = 0,
   onSelectAll,
   onClear,
   onCopySelected,
@@ -143,28 +143,21 @@ export function LibrarySelectionBar({
   const selectedCount = selectedFileCount + selectedFolderCount;
   const nothingSelected = selectedCount === 0;
   const allSelected = visibleCount > 0 && selectedCount === visibleCount;
+  const systemLocked = selectedSystemFolderCount > 0;
+  const lockHint = systemLocked ? t("library.systemFolder.lockedHint") : undefined;
   const moveBlockedByFolders = selectedFolderCount > 0;
   const moveDisabled = selectedFileCount === 0 || moveBlockedByFolders;
-  const moveHint = moveBlockedByFolders ? t("library.selection.moveFoldersHint") : undefined;
-
-  const parts: string[] = [];
-  if (selectedFileCount > 0) {
-    parts.push(
-      tp("library.selection.files", selectedFileCount),
-    );
-  }
-  if (selectedFolderCount > 0) {
-    parts.push(
-      tp("library.selection.folders", selectedFolderCount),
-    );
+  let moveHint: string | undefined;
+  if (systemLocked) {
+    moveHint = lockHint;
+  } else if (moveBlockedByFolders) {
+    moveHint = t("library.selection.moveFoldersHint");
   }
 
-  // Select mode keeps its checkboxes until the person leaves it; a click-made
-  // selection simply clears.
-  const closeLabel = floating
-    ? t("library.selection.clearSelection")
-    : t("library.selection.exitSelect");
-  const closeShortcut = floating ? SHORTCUTS.clear : undefined;
+  const closeLabel = selecting
+    ? t("library.selection.exitSelect")
+    : t("library.selection.clearSelection");
+  const closeShortcut = selecting ? undefined : SHORTCUTS.clear;
 
   const overflowItems: readonly ContextMenuItem[] = [
     {
@@ -172,6 +165,7 @@ export function LibrarySelectionBar({
       label: t("library.selection.moveSelected"),
       icon: "branch",
       disabled: moveDisabled,
+      hint: moveHint,
       onSelect: onMoveSelected,
     },
     {
@@ -188,19 +182,14 @@ export function LibrarySelectionBar({
     const trigger = moreRef.current;
     if (trigger) {
       const rect = trigger.getBoundingClientRect();
-      // Anchor at the button's right edge; the floating bar opens the menu
-      // upwards from its top, the top bar downwards from its bottom.
-      setMenuAt({ x: rect.right, y: floating ? rect.top : rect.bottom, trigger });
+      // Anchor at the button's right edge, opening downwards from its bottom.
+      setMenuAt({ x: rect.right, y: rect.bottom, trigger });
     }
   };
 
   return (
     <div
-      className={
-        floating
-          ? "library-selection-bar library-selection-bar--floating"
-          : "library-selection-bar reveal"
-      }
+      className="library-selection-bar"
       role="region"
       aria-label={t("library.selection.aria")}
     >
@@ -212,15 +201,8 @@ export function LibrarySelectionBar({
       >
         <Icon name="check" size={14} />
         <strong>
-          {t("library.selection.selected", { count: formatNumber(selectedCount) })}
+          {tp("library.selection.selected", selectedCount)}
         </strong>
-        {parts.length > 0 ? (
-          <span className="library-selection-bar__kinds">
-            {t("library.selection.breakdown", {
-              parts: parts.join(t("library.selection.partSeparator")),
-            })}
-          </span>
-        ) : null}
       </p>
       <div
         className="library-selection-bar__actions"
@@ -238,7 +220,8 @@ export function LibrarySelectionBar({
           icon="scissors"
           label={t("library.selection.cutSelected")}
           shortcut={SHORTCUTS.cut}
-          disabled={nothingSelected}
+          disabled={nothingSelected || systemLocked}
+          disabledHint={lockHint}
           onClick={onCutSelected}
         />
         <BarAction
@@ -252,7 +235,8 @@ export function LibrarySelectionBar({
         <BarAction
           icon="paperBasket"
           label={t("library.selection.deleteSelected")}
-          disabled={nothingSelected}
+          disabled={nothingSelected || systemLocked}
+          disabledHint={lockHint}
           danger
           onClick={onDeleteSelected}
         />
@@ -288,7 +272,7 @@ export function LibrarySelectionBar({
           label={closeLabel}
           shortcut={closeShortcut}
           iconOnly
-          onClick={floating ? onClear : onExit}
+          onClick={selecting ? onExit : onClear}
         />
       </div>
       {menuAt ? (
