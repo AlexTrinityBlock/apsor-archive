@@ -12,6 +12,8 @@ import { SandboxedFrame } from "./SandboxedFrame";
 import { ViewerBoundary } from "./ViewerBoundary";
 import { ViewerErrorState, ViewerLoading } from "./ViewerStates";
 import { useChunkedText } from "./useChunkedText";
+import { ViewerControls } from "./ViewerControls";
+import { useViewerToolbarSlot } from "./viewer-toolbar-slot";
 import {
   classifyFile,
   countLines,
@@ -58,8 +60,10 @@ function TextToolbar({
   onToggleSource,
 }: TextToolbarProps) {
   const { t, formatNumber } = useI18n();
+  // A dialog header that already offers Download keeps the only download link.
+  const hostOffersDownload = useViewerToolbarSlot()?.offersDownload ?? false;
   return (
-    <div className="viewer-toolbar">
+    <ViewerControls className="viewer-toolbar">
       <div className="viewer-toolbar__stats">
         <span className="viewer-toolbar__kind">{kindLabel(kind, t)}</span>
         <span>{t("library.viewer.text.chars", { count: formatNumber(content.length) })}</span>
@@ -79,7 +83,7 @@ function TextToolbar({
           {wrap ? t("library.viewer.text.noWrap") : t("library.viewer.text.wrap")}
         </Button>
         <CopyButton value={content} />
-        {usingChunks ? null : (
+        {usingChunks || hostOffersDownload ? null : (
           <a
             className="btn btn--ghost btn--sm"
             href={fileDownloadUrl(file.id)}
@@ -90,7 +94,7 @@ function TextToolbar({
           </a>
         )}
       </div>
-    </div>
+    </ViewerControls>
   );
 }
 

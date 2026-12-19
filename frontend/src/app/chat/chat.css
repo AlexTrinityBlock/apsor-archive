@@ -2494,6 +2494,8 @@
 
 .chat-resource__thumb--framed.chat-resource__thumb--pdf {
   position: relative;
+  /* A PDF's paper is white: a page other than 1 shows this until it draws. */
+  background: #ffffff;
 }
 
 .chat-resource__thumb--framed .chat-resource__pdf-base {
@@ -2955,6 +2957,16 @@
   flex: 1 1 320px;
   flex-direction: column;
   gap: 2px;
+}
+
+/* With the PDF controls in the header row (wider screens; narrower ones give
+   them their own row), the title gives up width first so
+   the actions stay on the first row. */
+@media (min-width: 901px) {
+  .chat-resource-modal__head:has(> .viewer-toolbar-slot:not(:empty))
+    .chat-resource-modal__identity {
+    flex-basis: 180px;
+  }
 }
 
 .chat-resource-modal__identity h2 {

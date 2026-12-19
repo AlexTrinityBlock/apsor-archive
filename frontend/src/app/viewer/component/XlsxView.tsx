@@ -10,6 +10,7 @@ import { useQuery } from "@tanstack/react-query";
 import { read as readWorkbook, type WorkBook } from "xlsx";
 
 import { useI18n } from "../../i18n";
+import { ViewerControls } from "./ViewerControls";
 import { ChunkFallback } from "./ChunkFallback";
 import { ViewerErrorState, ViewerLoading } from "./ViewerStates";
 import { XLSX_READ_OPTIONS } from "./xlsx-options";
@@ -191,7 +192,7 @@ export function XlsxView({
 
   return (
     <div className="viewer-xlsx">
-      <div className="viewer-xlsx__bar">
+      <ViewerControls className="viewer-xlsx__bar">
         <div
           className="viewer-xlsx__tabs"
           role="tablist"
@@ -225,7 +226,7 @@ export function XlsxView({
             );
           })}
         </div>
-      </div>
+      </ViewerControls>
       <Suspense
         fallback={<ViewerLoading label={t("library.viewer.loading.xlsxLayout")} />}
       >

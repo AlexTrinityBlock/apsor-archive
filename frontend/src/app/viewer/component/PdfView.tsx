@@ -21,6 +21,8 @@ import { useI18n } from "../../i18n";
 import { ViewerErrorState } from "./ViewerStates";
 import { clampPage } from "./page-target";
 import { useElementWidth } from "./useElementWidth";
+import { ViewerControls } from "./ViewerControls";
+import { useViewerToolbarSlot } from "./viewer-toolbar-slot";
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
 
@@ -67,6 +69,16 @@ const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
 const DEFAULT_PAGE_ASPECT = 1.414;
+const MIN_ZOOM = 0.2;
+const MAX_ZOOM = 4;
+const ZOOM_STEP = 0.15;
+// Ctrl/Cmd + wheel (and a trackpad pinch, which arrives as a ctrl wheel)
+// scales by exp(-deltaY * rate): one 100px mouse-wheel notch is about 14%, and
+// a pinch's small deltas give a smooth, proportional zoom. One event never
+// moves further than the cap, so a fast flick cannot jump to the limits.
+const WHEEL_ZOOM_RATE = 0.0015;
+const WHEEL_DELTA_CAP = 240;
+const WHEEL_LINE_HEIGHT = 16;
 const FALLBACK_PAGE_WIDTH = 612;
 // The mount window is measured in page heights rather than screen heights, so
 // tall desktop pages and short phone pages both keep only a few canvases alive.
@@ -74,8 +86,7 @@ const PAGE_MOUNT_HEIGHT_RATIO = 0.6;
 const PAGE_MOUNT_MIN = 220;
 const PAGE_MOUNT_MAX = 720;
 // A narrow band near the top of the scroll owner decides which page is
-// "current". The band sits below the sticky toolbar and above the bulk of the
-// page, so the counter follows the page being read rather than the page edge
+// "current". The band sits near the top and above the bulk of the page, so the counter follows the page being read rather than the page edge
 // that happens to touch the bottom of the viewport.
 const PAGE_READING_BAND = "-10% 0px -80% 0px";
 const PAGE_READING_THRESHOLDS = [0, 0.01, 0.05, 0.1, 0.25, 0.5, 1];
@@ -119,7 +130,7 @@ const PdfPageShell = memo(function PdfPageShell({
           width={width}
           renderTextLayer
           renderAnnotationLayer={false}
-          canvasBackground="#fdfaf3"
+          canvasBackground="#ffffff"
           loading={
             <span className="viewer-pdf__page-note" aria-hidden="true">
               {pageNumber}
@@ -160,6 +171,52 @@ function findScrollOwner(element: HTMLElement | null): HTMLElement | null {
     node = node.parentElement;
   }
   return null;
+}
+
+/**
+ * A point in the document that should stay put while the page width changes:
+ * `fraction` of the way down (and across) page `page`, held `offsetY` pixels
+ * below the scroll owner's top (and `offsetX` from the page surface's left).
+ */
+interface ZoomAnchor {
+  readonly page: number;
+  readonly fractionY: number;
+  readonly offsetY: number;
+  readonly fractionX: number | null;
+  readonly offsetX: number;
+}
+
+function clampZoom(value: number): number {
+  return Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, value));
+}
+
+/** A wheel event's vertical delta in pixels, whatever its delta mode. */
+function wheelDeltaPixels(event: WheelEvent): number {
+  let scale = 1;
+  if (event.deltaMode === WheelEvent.DOM_DELTA_LINE) {
+    scale = WHEEL_LINE_HEIGHT;
+  } else if (event.deltaMode === WheelEvent.DOM_DELTA_PAGE) {
+    scale = window.innerHeight;
+  }
+  const delta = event.deltaY * scale;
+  return Math.max(-WHEEL_DELTA_CAP, Math.min(WHEEL_DELTA_CAP, delta));
+}
+
+/**
+ * How far below the scroll owner's top the document's reading edge sits. The
+ * inline toolbar is sticky inside the modal body, so it covers that much of
+ * the owner; a toolbar in the dialog header, or fullscreen (where the surface
+ * scrolls itself), covers nothing.
+ */
+function readingEdgeOffset(surface: HTMLElement, owner: HTMLElement): number {
+  if (owner === surface) {
+    return 0;
+  }
+  return (
+    surface
+      .closest(".viewer-pdf")
+      ?.querySelector<HTMLElement>(".viewer-pdf__bar")?.offsetHeight ?? 0
+  );
 }
 
 /** Centered, token-based spinner while PDF.js resolves the document. */
@@ -218,6 +275,16 @@ export function PdfView({
   const anchorPageRef = useRef<number | null>(null);
   // The initial page already applied to the loaded document.
   const appliedPageRef = useRef<number | null>(null);
+  // A zoom keeps the point being read (or the point under the pointer) in
+  // place. Like the page anchor, it holds until the user touches the document.
+  const zoomAnchorRef = useRef<ZoomAnchor | null>(null);
+  // The scale on screen, updated by each wheel step before React re-renders,
+  // so a burst of wheel events compounds instead of repeating one step.
+  const liveScaleRef = useRef(1);
+  // Moving the controls between the dialog header and the fullscreen viewer
+  // remounts them; the fullscreen button gets focus back after the move.
+  const refocusFullscreenRef = useRef(false);
+  const toolbarSlot = useViewerToolbarSlot();
   const [setMeasuredElement, containerWidth] = useElementWidth<HTMLDivElement>();
 
   const setScrollElement = useCallback(
@@ -258,6 +325,9 @@ export function PdfView({
 
   const leaveFullscreen = useCallback(() => {
     anchorPageRef.current = currentPageRef.current;
+    zoomAnchorRef.current = null;
+    refocusFullscreenRef.current =
+      viewerRef.current?.contains(document.activeElement) ?? false;
     if (document.fullscreenElement === viewerRef.current) {
       void document.exitFullscreen().catch(() => undefined);
     }
@@ -270,6 +340,8 @@ export function PdfView({
       return;
     }
     anchorPageRef.current = currentPageRef.current;
+    zoomAnchorRef.current = null;
+    refocusFullscreenRef.current = true;
     setFullscreen(true);
     const viewer = viewerRef.current;
     if (!viewer || typeof viewer.requestFullscreen !== "function") {
@@ -529,17 +601,76 @@ export function PdfView({
     if (!owner) {
       return;
     }
-    // The toolbar is a sibling of the scroll surface, not a descendant, so
-    // look it up from the viewer when the modal body is the scroll owner.
-    const toolbarHeight =
-      owner === surface
-        ? 0
-        : (surface
-            .closest(".viewer-pdf")
-            ?.querySelector<HTMLElement>(".viewer-pdf__bar")?.offsetHeight ?? 0);
     const ownerTop = owner.getBoundingClientRect().top;
     const shellTop = shell.getBoundingClientRect().top;
-    owner.scrollTop += shellTop - ownerTop - toolbarHeight;
+    owner.scrollTop += shellTop - ownerTop - readingEdgeOffset(surface, owner);
+  }, []);
+
+  /**
+   * Remember the document point at a viewport position before a zoom: the
+   * pointer for a wheel zoom, else the reading edge at the top of the view.
+   */
+  const captureZoomAnchor = useCallback(
+    (clientX: number | null, clientY: number | null) => {
+      const surface = scrollRef.current;
+      const owner = surface ? findScrollOwner(surface) : null;
+      if (!surface || !owner) {
+        zoomAnchorRef.current = null;
+        return;
+      }
+      const ownerTop = owner.getBoundingClientRect().top;
+      const y = clientY ?? ownerTop + readingEdgeOffset(surface, owner);
+      const shells = surface.querySelectorAll<HTMLElement>("[data-pdf-page]");
+      let target: HTMLElement | null = null;
+      for (const shell of shells) {
+        target = shell;
+        if (shell.getBoundingClientRect().bottom > y) {
+          break;
+        }
+      }
+      const page = target ? pageNumberFrom(target) : null;
+      if (!target || page === null) {
+        zoomAnchorRef.current = null;
+        return;
+      }
+      const rect = target.getBoundingClientRect();
+      const surfaceLeft = surface.getBoundingClientRect().left;
+      zoomAnchorRef.current = {
+        page,
+        fractionY:
+          rect.height > 0
+            ? Math.min(1, Math.max(0, (y - rect.top) / rect.height))
+            : 0,
+        offsetY: y - ownerTop,
+        fractionX:
+          clientX !== null && rect.width > 0
+            ? Math.min(1, Math.max(0, (clientX - rect.left) / rect.width))
+            : null,
+        offsetX: clientX !== null ? clientX - surfaceLeft : 0,
+      };
+    },
+    [],
+  );
+
+  /** Scroll so the zoom anchor is back where it was on screen. */
+  const applyZoomAnchor = useCallback((anchor: ZoomAnchor) => {
+    const surface = scrollRef.current;
+    const owner = surface ? findScrollOwner(surface) : null;
+    const shell = surface?.querySelector<HTMLElement>(
+      `[data-pdf-page="${anchor.page}"]`,
+    );
+    if (!surface || !owner || !shell) {
+      return;
+    }
+    const rect = shell.getBoundingClientRect();
+    const ownerTop = owner.getBoundingClientRect().top;
+    owner.scrollTop +=
+      rect.top + anchor.fractionY * rect.height - (ownerTop + anchor.offsetY);
+    if (anchor.fractionX !== null) {
+      const surfaceLeft = surface.getBoundingClientRect().left;
+      surface.scrollLeft +=
+        rect.left + anchor.fractionX * rect.width - (surfaceLeft + anchor.offsetX);
+    }
   }, []);
 
   // Open at the cited page. Arming the anchor lets the re-anchor effect below
@@ -562,13 +693,46 @@ export function PdfView({
   // Re-anchor after fullscreen's first paint and again when the fitted width
   // has settled. The anchor follows the reading position for later width
   // changes; any direct interaction with the document clears it below.
+  // A zoom anchor, when set, wins: it keeps the exact point in place rather
+  // than snapping its page to the top.
   useLayoutEffect(() => {
+    if (numPages === 0) {
+      return;
+    }
+    const zoomAnchor = zoomAnchorRef.current;
+    if (zoomAnchor !== null) {
+      applyZoomAnchor(zoomAnchor);
+      return;
+    }
     const page = anchorPageRef.current;
-    if (page === null || numPages === 0) {
+    if (page === null) {
       return;
     }
     scrollPageToReadingOffset(page);
-  }, [fullscreenActive, numPages, renderedWidth, scrollPageToReadingOffset]);
+  }, [
+    applyZoomAnchor,
+    fullscreenActive,
+    numPages,
+    renderedWidth,
+    scrollPageToReadingOffset,
+  ]);
+
+  useLayoutEffect(() => {
+    liveScaleRef.current = activeScale;
+  }, [activeScale]);
+
+  // The controls move between the dialog header and the fullscreen viewer,
+  // which remounts them; keep keyboard focus on the fullscreen toggle.
+  useEffect(() => {
+    if (!refocusFullscreenRef.current) {
+      return;
+    }
+    refocusFullscreenRef.current = false;
+    const scope = fullscreenActive ? viewerRef.current : toolbarSlot?.element;
+    scope
+      ?.querySelector<HTMLElement>(".viewer-pdf__fullscreen")
+      ?.focus({ preventScroll: true });
+  }, [fullscreenActive, toolbarSlot]);
 
   useEffect(() => {
     const surface = scrollRef.current;
@@ -578,24 +742,72 @@ export function PdfView({
     const owner = findScrollOwner(surface) ?? surface;
     const clearAnchor = () => {
       anchorPageRef.current = null;
+      zoomAnchorRef.current = null;
     };
-    owner.addEventListener("wheel", clearAnchor, { passive: true });
+    // A Ctrl/Cmd wheel is a zoom, which sets its own anchor below.
+    const clearOnScrollWheel = (event: WheelEvent) => {
+      if (!event.ctrlKey && !event.metaKey) {
+        clearAnchor();
+      }
+    };
+    owner.addEventListener("wheel", clearOnScrollWheel, { passive: true });
     owner.addEventListener("touchstart", clearAnchor, { passive: true });
     owner.addEventListener("pointerdown", clearAnchor);
     owner.addEventListener("keydown", clearAnchor);
     return () => {
-      owner.removeEventListener("wheel", clearAnchor);
+      owner.removeEventListener("wheel", clearOnScrollWheel);
       owner.removeEventListener("touchstart", clearAnchor);
       owner.removeEventListener("pointerdown", clearAnchor);
       owner.removeEventListener("keydown", clearAnchor);
     };
   }, [fullscreenActive, documentError]);
 
-  const zoomBy = (delta: number) => {
-    const current = fitWidth ? fitScale : scale;
-    anchorPageRef.current = currentPageRef.current;
+  // Ctrl/Cmd + wheel over the PDF zooms the document instead of the browser
+  // page. The listener must not be passive to cancel the browser zoom, and it
+  // only cancels a modified wheel, so plain scrolling is untouched.
+  useEffect(() => {
+    const viewer = viewerRef.current;
+    if (!viewer) {
+      return;
+    }
+    const handleWheel = (event: WheelEvent) => {
+      if (!event.ctrlKey && !event.metaKey) {
+        return;
+      }
+      event.preventDefault();
+      const delta = wheelDeltaPixels(event);
+      if (delta === 0) {
+        return;
+      }
+      const current = liveScaleRef.current;
+      const next = clampZoom(current * Math.exp(-delta * WHEEL_ZOOM_RATE));
+      if (Math.abs(next - current) < 0.0001) {
+        return;
+      }
+      liveScaleRef.current = next;
+      anchorPageRef.current = null;
+      captureZoomAnchor(event.clientX, event.clientY);
+      setFitWidth(false);
+      setScale(next);
+    };
+    viewer.addEventListener("wheel", handleWheel, { passive: false });
+    return () => viewer.removeEventListener("wheel", handleWheel);
+  }, [captureZoomAnchor, documentError]);
+
+  /** Change the zoom from a control, keeping the reading edge in place. */
+  const applyZoom = (next: { readonly fit: true } | { readonly scale: number }) => {
+    anchorPageRef.current = null;
+    captureZoomAnchor(null, null);
+    if ("fit" in next) {
+      setFitWidth(true);
+      return;
+    }
     setFitWidth(false);
-    setScale(Math.min(4, Math.max(0.2, current + delta)));
+    setScale(clampZoom(next.scale));
+  };
+
+  const zoomBy = (delta: number) => {
+    applyZoom({ scale: activeScale + delta });
   };
 
   const retryDocument = () => {
@@ -622,6 +834,104 @@ export function PdfView({
     );
   }
 
+  // In a preview dialog the controls sit in the dialog's header row, so the
+  // pages get the whole body. Fullscreen covers that header, and a host
+  // without one (the agent inspector) keeps the inline sticky bar.
+  const zoomPercent = formatNumber(Math.round(activeScale * 100));
+  const controls = (
+    <ViewerControls className="viewer-pdf__bar" inline={fullscreenActive}>
+      <div className="viewer-pdf__group viewer-pdf__page-status">
+        <Icon
+          name="chevron-down"
+          size={14}
+          className="viewer-pdf__scroll-icon"
+        />
+        <span className="viewer-pdf__scroll-hint">
+          {t("library.viewer.pdf.scrollHint")}
+        </span>
+        <span className="viewer-pdf__page-count" aria-hidden="true">
+          {formatNumber(currentPage)} /{" "}
+          {numPages ? formatNumber(numPages) : "—"}
+        </span>
+        <span className="visually-hidden" role="status" aria-live="polite">
+          {numPages
+            ? t("library.viewer.pdf.pageOf", {
+                page: formatNumber(currentPage),
+                total: formatNumber(numPages),
+              })
+            : ""}
+        </span>
+      </div>
+
+      <div className="viewer-pdf__group">
+        <Button
+          variant="ghost"
+          size="sm"
+          iconOnly
+          onClick={() => zoomBy(-ZOOM_STEP)}
+          aria-label={t("library.viewer.zoomOut")}
+          title={t("library.viewer.zoomOut")}
+        >
+          <span aria-hidden="true">−</span>
+        </Button>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="viewer-pdf__zoom"
+          onClick={() => applyZoom({ scale: 1 })}
+          aria-label={t("library.viewer.pdf.resetZoomLabel", {
+            value: zoomPercent,
+          })}
+          title={t("library.viewer.pdf.resetZoom")}
+        >
+          {zoomPercent}%
+        </Button>
+        <Button
+          variant="ghost"
+          size="sm"
+          iconOnly
+          onClick={() => zoomBy(ZOOM_STEP)}
+          aria-label={t("library.viewer.zoomIn")}
+          title={t("library.viewer.zoomIn")}
+        >
+          <span aria-hidden="true">+</span>
+        </Button>
+        <Button
+          variant="ghost"
+          size="sm"
+          className="viewer-pdf__fit"
+          onClick={() => applyZoom({ fit: true })}
+          aria-pressed={fitWidth}
+        >
+          {t("library.viewer.pdf.fitWidth")}
+        </Button>
+        <Button
+          variant="ghost"
+          size="sm"
+          iconOnly
+          className="viewer-pdf__fullscreen"
+          onClick={toggleFullscreen}
+          aria-label={t(
+            fullscreenActive
+              ? "library.viewer.pdf.exitFullscreen"
+              : "library.viewer.pdf.enterFullscreen",
+          )}
+          title={t(
+            fullscreenActive
+              ? "library.viewer.pdf.exitFullscreen"
+              : "library.viewer.pdf.enterFullscreen",
+          )}
+          aria-pressed={fullscreenActive}
+        >
+          <Icon
+            name={fullscreenActive ? "minimize" : "maximize"}
+            size={16}
+          />
+        </Button>
+      </div>
+    </ViewerControls>
+  );
+
   return (
     <div
       ref={viewerRef}
@@ -633,103 +943,7 @@ export function PdfView({
       aria-label={fullscreenActive ? fileName : undefined}
       tabIndex={fullscreenActive ? -1 : undefined}
     >
-      <div className="viewer-pdf__bar">
-        <div className="viewer-pdf__group viewer-pdf__page-status">
-          <Icon
-            name="chevron-down"
-            size={14}
-            className="viewer-pdf__scroll-icon"
-          />
-          <span className="viewer-pdf__scroll-hint">
-            {t("library.viewer.pdf.scrollHint")}
-          </span>
-          <span className="viewer-pdf__page-count" aria-hidden="true">
-            {formatNumber(currentPage)} /{" "}
-            {numPages ? formatNumber(numPages) : "—"}
-          </span>
-          <span className="visually-hidden" role="status" aria-live="polite">
-            {numPages
-              ? t("library.viewer.pdf.pageOf", {
-                  page: formatNumber(currentPage),
-                  total: formatNumber(numPages),
-                })
-              : ""}
-          </span>
-        </div>
-
-        <div className="viewer-pdf__group">
-          <Button
-            variant="ghost"
-            size="sm"
-            iconOnly
-            onClick={() => zoomBy(-0.15)}
-            aria-label={t("library.viewer.zoomOut")}
-            title={t("library.viewer.zoomOut")}
-          >
-            <span aria-hidden="true">−</span>
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            className="viewer-pdf__zoom"
-            onClick={() => {
-              anchorPageRef.current = currentPageRef.current;
-              setFitWidth(false);
-              setScale(1);
-            }}
-            aria-label={t("library.viewer.pdf.resetZoomLabel", {
-              value: formatNumber(Math.round(activeScale * 100)),
-            })}
-            title={t("library.viewer.pdf.resetZoom")}
-          >
-            {formatNumber(Math.round(activeScale * 100))}%
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            iconOnly
-            onClick={() => zoomBy(0.15)}
-            aria-label={t("library.viewer.zoomIn")}
-            title={t("library.viewer.zoomIn")}
-          >
-            <span aria-hidden="true">+</span>
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            onClick={() => {
-              anchorPageRef.current = currentPageRef.current;
-              setFitWidth(true);
-            }}
-            aria-pressed={fitWidth}
-          >
-            {t("library.viewer.pdf.fitWidth")}
-          </Button>
-          <Button
-            variant="ghost"
-            size="sm"
-            iconOnly
-            className="viewer-pdf__fullscreen"
-            onClick={toggleFullscreen}
-            aria-label={t(
-              fullscreenActive
-                ? "library.viewer.pdf.exitFullscreen"
-                : "library.viewer.pdf.enterFullscreen",
-            )}
-            title={t(
-              fullscreenActive
-                ? "library.viewer.pdf.exitFullscreen"
-                : "library.viewer.pdf.enterFullscreen",
-            )}
-            aria-pressed={fullscreenActive}
-          >
-            <Icon
-              name={fullscreenActive ? "minimize" : "maximize"}
-              size={16}
-            />
-          </Button>
-        </div>
-      </div>
+      {controls}
 
       <div
         className="viewer-pdf__scroll"
