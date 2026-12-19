@@ -19,6 +19,7 @@ import {
 import { ApiError } from "../../apis/fetch-client";
 import { libraryFolderUrl } from "../../lib/library-url";
 import {
+  getIngestJob,
   getChatUploadFolder,
   getGetChatUploadFolderQueryKey,
 } from "../generated-apis-types/files/files";
@@ -56,9 +57,12 @@ import {
   type ResourceTarget,
 } from "../agent/trace";
 import { useMediaQuery } from "../agent/hook/useMediaQuery";
+import { watchIngestJob } from "../library/component/library-utils";
 import {
   MAX_CHAT_FILES_PER_MESSAGE,
+  attachmentsAllReady,
   chatFileView,
+  ingestPercent,
   isChatImageFile,
   isChatUploadFile,
   isUploadAbortError,
@@ -559,6 +563,36 @@ export function ChatPage() {
     ReadonlySet<number>
   >(() => new Set());
 
+  // The chip turns ready only once the worker has indexed the file, so the
+  // agent never reads a file that is still `file_indexing`.
+  const followIngest = useCallback(
+    async (key: string, jobId: number, signal: AbortSignal) => {
+      const patch = (change: Partial<ComposerAttachment>) =>
+        setComposerAttachments((current) =>
+          current.map((attachment) =>
+            attachment.key === key ? { ...attachment, ...change } : attachment,
+          ),
+        );
+      try {
+        const initial = await getIngestJob(jobId, { signal });
+        await watchIngestJob(jobId, initial, {
+          signal,
+          onUpdate: (job) => patch({ ingestPct: ingestPercent(job) }),
+        });
+        patch({ status: "ready", ingestPct: 100 });
+      } catch (error) {
+        // Removed or cleared chips abort the watch; nothing left to update.
+        if (signal.aborted || isUploadAbortError(error)) {
+          return;
+        }
+        const detail = describeError(error);
+        patch({ status: "error", error: detail, ingestPct: null });
+        toast.error(detail);
+      }
+    },
+    [toast],
+  );
+
   const addFiles = useCallback(
     (files: File[]) => {
       const named = files.map(nameClipboardImage);
@@ -587,6 +621,7 @@ export function ChatPage() {
         fileName: item.file.name,
         mimeType: item.file.type,
         progress: 0,
+        ingestPct: null,
         previewUrl: isChatImageFile(item.file)
           ? URL.createObjectURL(item.file)
           : null,
@@ -623,13 +658,14 @@ export function ChatPage() {
                 attachment.key === item.key
                   ? {
                       ...attachment,
-                      status: "ready",
+                      status: "processing",
                       progress: 100,
                       file: chatFileView(uploaded),
                     }
                   : attachment,
               ),
             );
+            return followIngest(item.key, uploaded.job_id, controller.signal);
           })
           .catch((error: unknown) => {
             const cancelled = cancelledUploads.current.delete(item.key);
@@ -651,7 +687,7 @@ export function ChatPage() {
           });
       }
     },
-    [composerAttachments.length, formatNumber, queryClient, t, toast],
+    [composerAttachments.length, followIngest, formatNumber, queryClient, t, toast],
   );
 
   const removeAttachment = useCallback(
@@ -693,9 +729,7 @@ export function ChatPage() {
       ),
     [composerAttachments],
   );
-  const attachmentsPending = composerAttachments.some(
-    (attachment) => attachment.status !== "ready",
-  );
+  const attachmentsPending = !attachmentsAllReady(composerAttachments);
 
   // Persist only the route id; the transcript itself never touches storage.
   useEffect(() => {
@@ -778,7 +812,11 @@ export function ChatPage() {
   const sendMessage = useCallback(
     (id: number, content: string) => {
       const trimmed = content.trim();
-      if ((trimmed.length === 0 && readyAttachments.length === 0) || isStreaming) {
+      if (
+        (trimmed.length === 0 && readyAttachments.length === 0) ||
+        isStreaming ||
+        attachmentsPending
+      ) {
         return;
       }
       stickRef.current();
@@ -795,6 +833,7 @@ export function ChatPage() {
       });
     },
     [
+      attachmentsPending,
       clearComposerAttachments,
       isStreaming,
       readyAttachments,

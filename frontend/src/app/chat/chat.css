@@ -3556,6 +3556,10 @@ ul.chat-memory-step__ids {
   border-color: var(--accent-seal);
 }
 
+.chat-attachment-chip--processing {
+  background: var(--mono-paper);
+}
+
 .chat-attachment-chip--uploading {
   background: var(--mono-paper);
 }
