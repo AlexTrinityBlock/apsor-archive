@@ -21,7 +21,6 @@ bound to the ``agent`` subject; story memories are read-only there.
 import logging
 from dataclasses import dataclass
 
-from app.module.knowledge.domain.candidate_bm25_domain import rerank_candidates
 from app.module.knowledge.exception.domain_error import EmbeddingProviderError
 from app.module.knowledge.protocol.agent_memory_protocol import (
     AgentMemorySearchRepositoryProtocol,
@@ -32,6 +31,7 @@ from app.module.knowledge.protocol.embedding_quota_protocol import EmbeddingQuot
 from app.module.knowledge.schema.memory_schema import MemoryReadSchema, MemorySchema
 from app.module.knowledge.service.memory_service import MemoryService
 from app.shared.cpu_runner import CpuRunner, run_inline
+from app.shared.text.bm25 import rerank_candidates
 from app.shared.text.ngram import unique_query_terms
 
 logger = logging.getLogger(__name__)

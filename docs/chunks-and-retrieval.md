@@ -432,7 +432,7 @@ model change; recall filters by `embedding_model` and `vector_dims`. It holds an
 provider returns (float32 or float64 JSON, any scale, normalized or not), the
 backend divides by the largest magnitude, then by the L2 norm, and rounds each
 component to fp16 once (`to_unit_half` in
-`backend/app/module/knowledge/domain/vector_recall_domain.py`). The
+`backend/app/shared/unit_vector.py`). The
 `UnitHalfVector` column type applies this on every write, so a high-precision
 embedding API needs no configuration, and queries are prepared the same way.
 Cosine ignores length, so normalizing changes no score, and the dot product of

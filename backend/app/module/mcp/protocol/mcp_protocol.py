@@ -75,6 +75,16 @@ class McpServerRepositoryProtocol(Protocol):
         now: datetime,
     ) -> None: ...
 
+    async def store_tool_embedding(
+        self,
+        server_id: int,
+        name: str,
+        *,
+        definition_hash: str,
+        embedding: Sequence[float],
+        model: str,
+    ) -> bool: ...
+
     async def touch(self, server: McpServerModel, **values: Any) -> None: ...
 
 

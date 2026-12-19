@@ -58,6 +58,7 @@ Keep one conversation resumable and auditable across model steps and process res
 - `domain/context_count_domain.py` / `service/context_token_meter.py` — the provider-reported baseline, the appended delta, and the official counters behind the compaction trigger.
 - `domain/tool_catalog.py` / `domain/tool_args.py` — frozen tool schemas and validators.
 - `service/tool_registry.py` — dispatch, error normalization, result clipping, UI previews.
+- `domain/tool_search_domain.py` / `service/tool_search_service.py`: the experimental tool search mode (`APSOR_AGENT_TOOL_SEARCH_ENABLED`, off by default). The provider gets only `search_tools`, `get_tools`, and `call_tool`, and the offered built-ins plus the usable MCP tools are ranked by Embedding + BM25 + RRF. `search_tools` takes `limit` (at most 30) and `offset`. A valid `call_tool` is rewritten into the real call before the assistant entry is stored, so approvals and cards are unchanged. Built-in vectors are cached in process; MCP vectors are stored on `mcp_server_tool`. With the flag off the tool list is byte-identical.
 - `service/chat_file_service.py` / `domain/chat_file_domain.py` — files sent with a message: validation, image renditions, the stored item shape, and the provider projection.
 - `service/tool_image_service.py` / `domain/tool_image_domain.py` — `read_file` image rendering, the rendition cache, the stored `image_ref`, and provider-time re-materialization.
 - `domain/image_tokens_domain.py` — header-only image size reading and the area-based image token estimate.

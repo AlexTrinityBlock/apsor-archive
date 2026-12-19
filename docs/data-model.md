@@ -943,6 +943,13 @@ mcp_server 1 --- * mcp_server_tool        mcp_lan_host (global allowlist)
   the account approves it again, so a server cannot quietly change what a tool
   does.
 - **Links:** composite `(server_id, user_id)` to `mcp_server`.
+- **Tool search columns:** `embedding` (halfvec unit vector, nullable),
+  `embedding_model` (nullable), and `embedding_hash` (nullable; the
+  `definition_hash` the vector was computed from). They are used only by the
+  experimental tool search mode and are filled lazily: a vector is stale, and
+  re-embedded, when it is missing or its model, dimension, or hash no longer
+  matches the current embedding model and `definition_hash`. A write is
+  skipped if the definition changed meanwhile.
 
 ### `mcp_lan_host`
 

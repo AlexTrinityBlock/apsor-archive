@@ -163,3 +163,31 @@ describe("buildToolPreview keeps the whole result", () => {
     });
   });
 });
+
+describe("buildToolPreview search_tools", () => {
+  test("lists each hit id with its purpose verbatim", () => {
+    const preview = buildToolPreview("search_tools", {
+      tool: "search_tools",
+      query: "issue",
+      ranking: "hybrid",
+      hits: [
+        { id: "read_file", purpose: "Read one file", source: "builtin" },
+        { id: "mcp.gh.create_issue", purpose: "Create an issue", source: "mcp" },
+      ],
+    });
+    expect(preview).toEqual({
+      kind: "excerpts",
+      items: [
+        { label: "read_file", title: null, excerpt: "Read one file" },
+        { label: "mcp.gh.create_issue", title: null, excerpt: "Create an issue" },
+      ],
+      total: 2,
+    });
+  });
+
+  test("shows nothing for an empty hit list", () => {
+    expect(buildToolPreview("search_tools", { hits: [] })).toEqual({
+      kind: "none",
+    });
+  });
+});

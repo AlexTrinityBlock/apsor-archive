@@ -5,7 +5,7 @@ summaries each recall their own ``candidate_limit`` chunks by dot product, and
 the conversation history recalls as many windows, so one kind can never crowd
 another out. The pool size is also the upper bound of every result count.
 Within each pool BM25 is computed in memory over only that pool's candidates,
-with statistics taken from them (``domain/candidate_bm25_domain.py``),
+with statistics taken from them (``app/shared/text/bm25.py``),
 reciprocal rank fusion combines the
 vector order with the lexical order, and the top N of the pool are kept. There
 is no similarity threshold anywhere. No inverted index is stored. Without a
@@ -31,7 +31,6 @@ from typing import Any, cast
 
 from pydantic import ValidationError
 
-from app.module.knowledge.domain.candidate_bm25_domain import rerank_candidates
 from app.module.knowledge.domain.contextual_retrieval_domain import compose_contextual_text
 from app.module.knowledge.domain.vector_search_domain import EXACT_SEARCH, VectorSearchSettings
 from app.module.knowledge.exception.domain_error import EmbeddingProviderError, InvalidQueryError
@@ -78,6 +77,7 @@ from app.shared.retrieval import (
     HISTORY_RESULT_LIMIT,
     HISTORY_RRF_K,
 )
+from app.shared.text.bm25 import rerank_candidates
 from app.shared.text.ngram import unique_query_terms
 
 logger = logging.getLogger(__name__)

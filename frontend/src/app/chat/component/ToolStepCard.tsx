@@ -597,6 +597,13 @@ export function ToolStepCard(props: ToolStepCardProps) {
   return <GenericToolStepCard {...props} />;
 }
 
+/** `get_tools` passes its tool ids as a list of strings. */
+function isStringList(value: unknown): boolean {
+  return (
+    Array.isArray(value) && value.every((item) => typeof item === "string")
+  );
+}
+
 function GenericToolStepCard({
   meta,
   step = null,
@@ -632,6 +639,7 @@ function GenericToolStepCard({
       : argumentsList
           .filter(([, value]) => {
             return (
+              (meta.tool === "get_tools" && isStringList(value)) ||
               typeof value === "string" ||
               typeof value === "number" ||
               typeof value === "boolean"
