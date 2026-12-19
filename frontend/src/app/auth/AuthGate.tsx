@@ -2,7 +2,7 @@ import { Outlet } from "react-router-dom";
 
 import { Button } from "../component/Button";
 import { Loader } from "../component/Loader";
-import { TreeMark } from "../component/TreeMark";
+import { BrandMark } from "../component/BrandMark";
 import { TreeRings } from "../component/TreeRings";
 import { useI18n } from "../i18n";
 import { useAuth } from "./AuthProvider";
@@ -20,8 +20,8 @@ function AuthLoading() {
       <div className="auth-loading__rings" aria-hidden="true">
         <TreeRings variant="quiet" />
       </div>
-      <span className="auth-loading__mark">
-        <TreeMark size={34} />
+      <span className="brand-seal brand-seal--image auth-loading__mark" aria-hidden="true">
+        <BrandMark size={58} />
       </span>
       <p className="eyebrow">{t("core.auth.loadingEyebrow")}</p>
       <Loader size={38} label={t("core.auth.loadingLabel")} />
@@ -44,8 +44,8 @@ function AuthLoadError({
       <div className="auth-loading__rings" aria-hidden="true">
         <TreeRings variant="quiet" />
       </div>
-      <span className="auth-loading__mark">
-        <TreeMark size={32} />
+      <span className="brand-seal brand-seal--image auth-loading__mark" aria-hidden="true">
+        <BrandMark size={58} />
       </span>
       <p className="eyebrow">{t("core.auth.loadErrorEyebrow")}</p>
       <h1>{t("core.auth.loadErrorTitle")}</h1>

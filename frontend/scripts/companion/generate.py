@@ -10,12 +10,21 @@ Usage (from the repository root):
         base --reference path/to/reference.png [--only vellum,atlas] [--n 2]
     uv run --no-project --with httpx python frontend/scripts/companion/generate.py \
         poses --reference path/to/reference.png [--only atlas] [--actions idle,greet] [--n 2]
+    uv run --no-project --with httpx --with pillow python frontend/scripts/companion/generate.py \
+        world [--only first-door] [--n 2]
+    uv run --no-project --with httpx --with pillow python frontend/scripts/companion/generate.py \
+        cover [--n 3]
 
 ``base`` writes ``<work>/<id>/base-<k>.png``. Pick one and copy it to
 ``<work>/<id>/base.png`` before running ``poses``, which writes
 ``<work>/<id>/<action>-<k>.png`` using the approved base (first image), the
 owner's reference, and an optional ``<work>/<id>/anchor.png`` approved pose as
 identity references.
+
+``world`` and ``cover`` need no ``--reference``: they use the references named in
+``characters.json`` (committed AVIF art under ``frontend/public/companions``,
+converted to PNG in ``<work>/refs``) and write opaque ``<work>/world/<name>-<k>.png``
+and ``<work>/cover/cover-<k>.png``.
 """
 
 from __future__ import annotations
@@ -59,6 +68,7 @@ def edit(
     n: int,
     mask: Path | None = None,
     size: str = "1024x1536",
+    background: str = "transparent",
 ) -> list[bytes]:
     files = [("image[]", (p.name, p.read_bytes(), "image/png")) for p in images]
     if mask is not None:
@@ -66,7 +76,7 @@ def edit(
     data = {
         "model": MODEL,
         "prompt": prompt,
-        "background": "transparent",
+        "background": background,
         "output_format": "png",
         "size": size,
         "quality": "high",
@@ -94,6 +104,19 @@ def edit(
     raise RuntimeError("gave up after retries")
 
 
+def load_refs(ids: list[str], work: Path) -> list[Path]:
+    from PIL import Image  # only the world and cover modes need Pillow
+
+    out_dir = work / "refs"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    paths = []
+    for ref in ids:
+        path = out_dir / f"{ref.replace('/', '-')}.png"
+        Image.open(REPO / "frontend/public/companions" / f"{ref}.avif").convert("RGB").save(path)
+        paths.append(path)
+    return paths
+
+
 def build_prompt(spec: dict, style: str, action_text: str, is_base: bool) -> str:
     action_text = action_text.replace("{props}", spec["props"])
     if is_base:
@@ -113,8 +136,8 @@ def build_prompt(spec: dict, style: str, action_text: str, is_base: bool) -> str
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("mode", choices=["base", "poses", "icon", "fix"])
-    parser.add_argument("--reference", required=True, type=Path)
+    parser.add_argument("mode", choices=["base", "poses", "icon", "fix", "world", "cover"])
+    parser.add_argument("--reference", type=Path, help="all modes except world and cover")
     parser.add_argument("--only", default="")
     parser.add_argument("--actions", default="")
     parser.add_argument("--n", type=int, default=2)
@@ -131,6 +154,28 @@ def main() -> None:
     work = work_dir()
     only = {s for s in args.only.split(",") if s}
     chars = [c for c in catalog["characters"] if not only or c["id"] in only]
+
+    if args.mode not in ("world", "cover") and args.reference is None:
+        parser.error(f"{args.mode} needs --reference")
+
+    if args.mode in ("world", "cover"):
+        if args.mode == "world":
+            section = catalog["world"]
+            names = [n for n in section if isinstance(section[n], dict) and (not only or n in only)]
+            jobs_w = [(n, section[n]["prompt"], "world") for n in names]
+        else:
+            section = catalog["cover"]
+            jobs_w = [("cover", section["prompt"], "cover")]
+        refs = load_refs(section["references"], work)
+        size = section.get("size") or catalog["world"]["size"]
+        for name, prompt, folder in jobs_w:
+            out_dir = work / folder
+            out_dir.mkdir(parents=True, exist_ok=True)
+            blobs = edit(key, prompt, refs, args.n, size=size, background="opaque")
+            for k, blob in enumerate(blobs, 1):
+                (out_dir / f"{name}{args.suffix}-{k}.png").write_bytes(blob)
+            print(f"ok {folder}/{name} ({len(blobs)})")
+        return
 
     if args.mode == "fix":
         spec = chars[0]

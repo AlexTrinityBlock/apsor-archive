@@ -12,3 +12,18 @@ endpoint) from two project references: Vellum's `greet` pose
 `../companions/world/first-door.avif` for the palette and painting style. Three
 candidates were made; the one where the librarian gestures toward the sign-in
 card was chosen by the owner. The images were converted to AVIF with Pillow.
+
+## Regenerating
+
+The prompt, size, and references are the `cover` entry of
+`frontend/scripts/companion/characters.json` (verbatim from the original run).
+With `COMPANION_WORK_DIR` and `COMPANION_OPENAI_ENV` set as in
+`../companions/README.md`:
+
+```bash
+uv run --no-project --with httpx --with pillow python frontend/scripts/companion/generate.py cover --n 3
+```
+
+Candidates land in `$COMPANION_WORK_DIR/cover/cover-<k>.png`; pick by eye and
+convert to AVIF with Pillow (1536x1024, 768x512, and the 48x32 blurred
+placeholder). See [docs/art-direction.md](../../../docs/art-direction.md).
