@@ -23,6 +23,7 @@ queue, at most ``max_attempts`` claims in all.
 """
 
 import asyncio
+import builtins
 import logging
 import mimetypes
 import time
@@ -234,7 +235,14 @@ class UrlDownloadService:
         folder: str | None,
         file_name: str | None,
         conversation_id: int | None,
+        origin_run_id: int | None = None,
+        wake_agent: bool = False,
     ) -> UrlDownloadSchema:
+        """Queue one download; ``wake_agent`` asks for a wake-up when it ends.
+
+        The wake-up itself is recorded by a database trigger in the same
+        transaction as the terminal transition; this slice never calls the agent.
+        """
         plan = self.plan(url, folder=folder, file_name=file_name)
         now = utcnow()
         async with self.session_scope() as session:
@@ -242,6 +250,8 @@ class UrlDownloadService:
                 UrlDownloadModel(
                     user_id=self.user_id,
                     conversation_id=conversation_id,
+                    origin_run_id=origin_run_id,
+                    wake_agent=bool(wake_agent and conversation_id is not None and origin_run_id),
                     url=plan.url,
                     folder_path=plan.folder_path,
                     requested_file_name=plan.requested_file_name,
@@ -272,6 +282,12 @@ class UrlDownloadService:
                 conversation_id=conversation_id, limit=LIST_LIMIT
             )
             return UrlDownloadListSchema(downloads=[to_schema(row) for row in rows])
+
+    async def unfinished_for_run(self, origin_run_id: int) -> "builtins.list[UrlDownloadSchema]":
+        """Downloads an agent run queued that want a wake-up and have not ended."""
+        async with self.session_scope() as session:
+            rows = await self.repository(session, self.user_id).unfinished_for_run(origin_run_id)
+            return [to_schema(row) for row in rows]
 
     async def cancel(self, download_id: int) -> UrlDownloadSchema:
         """Stop a download; idempotent.
@@ -519,6 +535,17 @@ class UrlDownloadWorker:
         self.concurrency = max(1, concurrency)
         self.progress_interval_seconds = max(0.0, progress_interval_seconds)
         self.clock = clock
+        # Called after a download reaches a terminal state: an in-process hint
+        # for whoever waits on it (the entrypoint wires the agent's wake-up
+        # dispatcher). The durable record is written by the database itself.
+        self.on_settled: Callable[[], None] | None = None
+
+    def _settled(self) -> None:
+        if self.on_settled is not None:
+            try:
+                self.on_settled()
+            except Exception as exc:
+                logger.warning("url download settle hint failed (%s)", type(exc).__name__)
 
     # ----- loop ---------------------------------------------------------
 
@@ -589,6 +616,7 @@ class UrlDownloadWorker:
             logger.warning("url download lease expired id=%s now=%s", download_id, status)
             if status != URL_DOWNLOAD_STATUS_QUEUED:
                 await self._drop_partial(download_id, user_id)
+                self._settled()
         return len(settled)
 
     async def _drop_partial(self, download_id: int, user_id: int) -> None:
@@ -646,6 +674,8 @@ class UrlDownloadWorker:
             for event in events:
                 await _publish(self.progress_bus, event)
             changed += len(events)
+        if changed:
+            self._settled()
         return changed
 
     # ----- one download -------------------------------------------------
@@ -912,6 +942,7 @@ class UrlDownloadWorker:
             event = to_event(row)
         await self._delete_object(*stored)
         await _publish(self.progress_bus, event)
+        self._settled()
         logger.info("url download ended id=%s status=%s code=%s", claimed.download_id, status, code)
 
     async def _delete_object(self, key: str | None, backend: str | None) -> None:

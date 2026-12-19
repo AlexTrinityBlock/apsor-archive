@@ -232,9 +232,22 @@ class UrlDownloadToolServiceProtocol(Protocol):
         """Validate without queueing; an invalid request raises its usual error."""
         ...
 
+    @property
+    def wakes_agent(self) -> bool:
+        """Whether a download queued here wakes the agent when it ends."""
+        ...
+
     async def enqueue(
-        self, url: str, *, folder: str | None, file_name: str | None
-    ) -> UrlDownloadSchema: ...
+        self,
+        url: str,
+        *,
+        folder: str | None,
+        file_name: str | None,
+        conversation_id: int | None = None,
+        origin_run_id: int | None = None,
+    ) -> UrlDownloadSchema:
+        """Queue it; ``conversation_id`` / ``origin_run_id`` name the calling run."""
+        ...
 
 
 class SummaryToolServiceProtocol(Protocol):

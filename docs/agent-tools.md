@@ -452,6 +452,7 @@ How it works:
 - **Where it lands.** The worker streams the body into storage and hands it to an ordinary ingestion job at `folder/name`. A name that is already taken gets a number (`report (2).pdf`), so nothing is overwritten. When indexing finishes the download is `ready` and carries the new `file_id`; if indexing fails, the download fails with the ingestion job's error code.
 - **Statuses:** `queued` → `downloading` → `ingesting` → `ready`, or `failed` / `canceled`. The person can cancel from the chat card while it is queued or downloading; a running download stops within about a second and keeps nothing.
 - A worker that stops mid-download leaves a lease that runs out; the download is queued again and tried at most 3 times in all.
+- **Wake-up.** The agent does not wait and must not poll. When the download ends (`ready` once indexing is done, `failed`, or `canceled`), the worker wakes the agent in the same conversation with the result (file id and path, or the error), and the agent continues or stops. Several downloads started by one run are reported together. The tool result's `<download_note>` says so. See [wake-ups](./agent.md#wake-ups-and-headless-runs); with `APSOR_AGENT_WAKEUP_ENABLED=false` the note does not promise a wake-up.
 
 **Result.** Returned at once, before anything is fetched:
 

@@ -1,7 +1,11 @@
 // @ts-expect-error -- `bun:test` is provided by the Bun runtime; the frontend tsconfig does not load @types/bun.
 import { describe, expect, test } from "bun:test";
 
-import { parseAgentStreamFrame, stepRetryKind } from "./agent-stream";
+import {
+  parseAgentAttachSnapshot,
+  parseAgentStreamFrame,
+  stepRetryKind,
+} from "./agent-stream";
 
 function frame(event: string, data: Record<string, unknown>): string {
   return `event: ${event}\ndata: ${JSON.stringify(data)}`;
@@ -145,5 +149,27 @@ describe("compaction frames", () => {
         frame("compaction_progress", { compaction_run_id: "run-a", phase: "dreaming", attempt: 1 }),
       ),
     ).toBeNull();
+  });
+});
+
+describe("attach snapshot", () => {
+  test("parses run, entries, approvals and the live flag", () => {
+    const snapshot = parseAgentAttachSnapshot(
+      JSON.stringify({
+        run: { id: 4 },
+        entries: [{ id: 1 }, "bad"],
+        pending_approvals: [{ id: 9 }],
+        live: false,
+      }),
+    );
+    expect(snapshot?.run.id).toBe(4);
+    expect(snapshot?.entries).toHaveLength(1);
+    expect(snapshot?.pendingApprovals).toHaveLength(1);
+    expect(snapshot?.live).toBe(false);
+  });
+
+  test("rejects a frame without a run", () => {
+    expect(parseAgentAttachSnapshot("{}")).toBeNull();
+    expect(parseAgentAttachSnapshot("nope")).toBeNull();
   });
 });

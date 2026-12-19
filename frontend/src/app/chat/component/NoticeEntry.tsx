@@ -1,3 +1,5 @@
+import type { ReactNode } from "react";
+import { readWakeupNotice } from "../wakeup";
 import { Icon } from "../../component/Icon";
 import type { AgentEntrySchema } from "../../generated-apis-types/schemas";
 import { useI18n, type TranslationKey } from "../../i18n";
@@ -57,14 +59,25 @@ function ProviderFailureNoticeText({
 export function NoticeEntry({ entry }: { readonly entry: AgentEntrySchema }) {
   const { t } = useI18n();
   const providerFailure = readProviderFailureNotice(entry);
+  const wakeup = readWakeupNotice(entry);
+  let body: ReactNode;
+  if (wakeup !== null) {
+    body = (
+      <p>
+        {wakeup.kind === "capped"
+          ? t("chat.wakeup.capped", { count: wakeup.count })
+          : t("chat.wakeup.failed")}
+      </p>
+    );
+  } else if (providerFailure !== null) {
+    body = <ProviderFailureNoticeText notice={providerFailure} />;
+  } else {
+    body = <p>{noticeText(entry, t("chat.notice.fallback"))}</p>;
+  }
   return (
     <aside className="chat-notice">
       <Icon name="info" size={15} />
-      {providerFailure !== null ? (
-        <ProviderFailureNoticeText notice={providerFailure} />
-      ) : (
-        <p>{noticeText(entry, t("chat.notice.fallback"))}</p>
-      )}
+      {body}
       <span className="chat-notice__entry">#{entry.id}</span>
     </aside>
   );

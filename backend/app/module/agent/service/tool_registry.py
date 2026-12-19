@@ -305,6 +305,16 @@ DOWNLOAD_NOTE = (
     "number. Do not call download_url again for this URL. Once it is ready, "
     "read_path lists it in its folder and read_file opens it."
 )
+# The note when the agent will be woken as the download ends (archive-tools-v43).
+DOWNLOAD_WAKEUP_NOTE = (
+    "The download runs in the background and the person sees its progress in the "
+    "chat; this call does not wait for it. When it finishes, fails, or is canceled, "
+    "you are woken in this conversation with its result (file id and path, or the "
+    "error), so do not poll, wait, or check on it: tell the person it has started "
+    "and end your turn, unless other work needs no file. The file is searchable "
+    "once that result arrives; its name may differ from the one asked for (a taken "
+    "name gets a number). Do not call download_url again for this URL."
+)
 TIMELINE_SAMPLED_NOTE = (
     "A sampled overview: a few events of each kind spread over the range, with "
     "counts of the rest. Read one day with day_range=1 to list all of its events."
@@ -655,6 +665,7 @@ class AgentToolRegistry:
                         plot_limits,
                         images=images,
                         legacy_path=legacy,
+                        turn=companion,
                     )
                 # The companion's own memories recalled beside this result.
                 with timer.phase("lore"):
@@ -923,11 +934,13 @@ async def _dispatch(
     *,
     images: _ImageContext | None = None,
     legacy_path: bool = False,
+    turn: CompanionTurnContext | None = None,
 ) -> tuple[str, dict[str, Any], dict[str, Any] | None]:
     """Run one validated call; every tool is always the latest (archive-tools-v38).
 
     ``legacy_path`` is set only when an approved call is resumed: an approval
-    made before file ids existed may name an existing file by path.
+    made before file ids existed may name an existing file by path. ``turn``
+    names the run (and conversation) making the call, when there is one.
     """
     if is_self_scope(args):
         if isinstance(args, SearchKnowledgeScopedArgs):
@@ -967,7 +980,7 @@ async def _dispatch(
     if name == MOVE_TOOL_NAME and isinstance(args, MoveFileDirectoryArgs):
         return await run_move(args, services)
     if name == DOWNLOAD_URL_TOOL_NAME and isinstance(args, DownloadUrlArgs):
-        return await _download_url(args, services)
+        return await _download_url(args, services, turn)
     if name == "present_resource" and isinstance(args, PresentResourceArgs):
         return await _present_resource(args, services)
     if name == "calculate" and isinstance(args, CalculateArgs):
@@ -986,17 +999,25 @@ async def _dispatch(
 async def _download_url(
     args: DownloadUrlArgs,
     services: AgentToolServices,
+    turn: CompanionTurnContext | None = None,
 ) -> tuple[str, dict[str, Any], None]:
     """Queue one download and return at once; the worker runs it.
 
     ``data.download_id`` (and the whole queued row in ``data.download``) lets
-    the chat render the live download card, also after a reload.
+    the chat render the live download card, also after a reload. With
+    wake-ups on, the download names the calling run, so the agent is woken
+    in this conversation when it ends (archive-tools-v43).
     """
     if services.url_downloads is None:
         raise AgentUrlDownloadUnavailableError()
     download = await services.url_downloads.enqueue(
-        args.url, folder=args.folder, file_name=args.file_name
+        args.url,
+        folder=args.folder,
+        file_name=args.file_name,
+        conversation_id=turn.conversation_id if turn is not None else None,
+        origin_run_id=turn.run_id if turn is not None else None,
     )
+    wakes = services.url_downloads.wakes_agent and turn is not None and turn.run_id is not None
     element = attributes(
         {
             "id": f"dl_{download.id}",
@@ -1006,7 +1027,8 @@ async def _download_url(
             "path": download.target_path,
         }
     )
-    note = f"<download_note>{xml_text(DOWNLOAD_NOTE)}</download_note>"
+    note_text = DOWNLOAD_WAKEUP_NOTE if wakes else DOWNLOAD_NOTE
+    note = f"<download_note>{xml_text(note_text)}</download_note>"
     content = f"<download{element}>{note}</download>"
     data: dict[str, Any] = {
         "download_id": download.id,

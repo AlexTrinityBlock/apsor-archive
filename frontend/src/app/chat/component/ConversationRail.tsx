@@ -7,6 +7,7 @@ import {
   type FormEvent,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
+  type ReactNode,
 } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "react-router-dom";
@@ -427,6 +428,24 @@ export const ConversationRail = memo(function ConversationRail({
               <ul className="chat-sessions__list">
                 {group.items.map((conversation) => {
                   const active = conversation.id === activeId;
+                  let sessionMarker: ReactNode = null;
+                  if (active) {
+                    sessionMarker = (
+                      <span
+                        className="chat-session__dot"
+                        aria-label={t("chat.rail.current")}
+                      />
+                    );
+                  } else if (conversation.unread) {
+                    sessionMarker = (
+                      <span
+                        className="chat-session__dot chat-session__dot--unread"
+                        role="img"
+                        aria-label={t("chat.wakeup.unread")}
+                        title={t("chat.wakeup.unread")}
+                      />
+                    );
+                  }
                   const busy = busyId === conversation.id;
                   const forking = forkingId === conversation.id;
                   const editing = editingId === conversation.id;
@@ -512,7 +531,13 @@ export const ConversationRail = memo(function ConversationRail({
                               <Icon name="chat" size={13} />
                             </span>
                             <span className="chat-session__copy">
-                              <span className="chat-session__title">
+                              <span
+                                className={
+                                  conversation.unread && !active
+                                    ? "chat-session__title is-unread"
+                                    : "chat-session__title"
+                                }
+                              >
                                 {conversation.title}
                               </span>
                               <span className="chat-session__meta">
@@ -525,12 +550,7 @@ export const ConversationRail = memo(function ConversationRail({
                             </span>
                           </Link>
 
-                          {active ? (
-                            <span
-                              className="chat-session__dot"
-                              aria-label={t("chat.rail.current")}
-                            />
-                          ) : null}
+                          {sessionMarker}
 
                           <div className="chat-session__menu">
                             <button

@@ -372,6 +372,23 @@
         "title": "AccountUsageSchema",
         "type": "object"
       },
+      "AgentActiveRunSchema": {
+        "description": "The conversation's running or waiting run, or ``null``.",
+        "properties": {
+          "run": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentRunSchema"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "title": "AgentActiveRunSchema",
+        "type": "object"
+      },
       "AgentApprovalSchema": {
         "description": "A durable human decision awaiting resolution.\n\n``arguments`` and ``preview`` are intentionally bounded, validated copies of\nthe proposed write. ``resume_state`` never leaves the repository.",
         "properties": {
@@ -538,6 +555,16 @@
       "AgentConversationDetailSchema": {
         "description": "Conversation metadata plus the latest entry page.",
         "properties": {
+          "active_run": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentRunSchema"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "archived_at": {
             "anyOf": [
               {
@@ -549,6 +576,18 @@
               }
             ],
             "title": "Archived At"
+          },
+          "background_activity_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Background Activity At"
           },
           "compaction_run_statuses": {
             "additionalProperties": {
@@ -686,6 +725,18 @@
             "title": "Provider Session Id",
             "type": "string"
           },
+          "seen_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seen At"
+          },
           "status": {
             "enum": [
               "active",
@@ -697,6 +748,12 @@
           "title": {
             "title": "Title",
             "type": "string"
+          },
+          "unread": {
+            "description": "Whether background activity happened after the person last looked.",
+            "readOnly": true,
+            "title": "Unread",
+            "type": "boolean"
           },
           "updated_at": {
             "format": "date-time",
@@ -719,7 +776,8 @@
           "archived_at",
           "deleted_at",
           "entries",
-          "entries_total"
+          "entries_total",
+          "unread"
         ],
         "title": "AgentConversationDetailSchema",
         "type": "object"
@@ -808,6 +866,18 @@
             ],
             "title": "Archived At"
           },
+          "background_activity_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Background Activity At"
+          },
           "created_at": {
             "format": "date-time",
             "title": "Created At",
@@ -876,6 +946,18 @@
             "title": "Provider Session Id",
             "type": "string"
           },
+          "seen_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Seen At"
+          },
           "status": {
             "enum": [
               "active",
@@ -887,6 +969,12 @@
           "title": {
             "title": "Title",
             "type": "string"
+          },
+          "unread": {
+            "description": "Whether background activity happened after the person last looked.",
+            "readOnly": true,
+            "title": "Unread",
+            "type": "boolean"
           },
           "updated_at": {
             "format": "date-time",
@@ -907,7 +995,8 @@
           "updated_at",
           "last_entry_at",
           "archived_at",
-          "deleted_at"
+          "deleted_at",
+          "unread"
         ],
         "title": "AgentConversationSchema",
         "type": "object"
@@ -1463,6 +1552,11 @@
             ],
             "title": "Finished At"
           },
+          "headless": {
+            "default": false,
+            "title": "Headless",
+            "type": "boolean"
+          },
           "id": {
             "title": "Id",
             "type": "integer"
@@ -1477,6 +1571,15 @@
               }
             ],
             "title": "Last Entry Id"
+          },
+          "origin": {
+            "default": "user",
+            "enum": [
+              "user",
+              "wakeup"
+            ],
+            "title": "Origin",
+            "type": "string"
           },
           "prompt_tokens": {
             "title": "Prompt Tokens",
@@ -18085,6 +18188,49 @@
         ]
       }
     },
+    "/api/v1/agent/conversations/{conversation_id}/active-run": {
+      "get": {
+        "description": "Return the conversation's running or waiting run, request-bound or headless.",
+        "operationId": "getAgentActiveRun",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "conversation_id",
+            "required": true,
+            "schema": {
+              "title": "Conversation Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentActiveRunSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Active Run",
+        "tags": [
+          "agent"
+        ]
+      }
+    },
     "/api/v1/agent/conversations/{conversation_id}/approvals": {
       "get": {
         "description": "Return durable approvals for one conversation, oldest first.",
@@ -18550,6 +18696,153 @@
           }
         },
         "summary": "Retry Run",
+        "tags": [
+          "agent"
+        ]
+      }
+    },
+    "/api/v1/agent/conversations/{conversation_id}/runs/{run_id}/cancel": {
+      "post": {
+        "description": "Stop a run: headless runs stop within about a second; idempotent.",
+        "operationId": "cancelAgentRun",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "conversation_id",
+            "required": true,
+            "schema": {
+              "title": "Conversation Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentRunSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cancel Run",
+        "tags": [
+          "agent"
+        ]
+      }
+    },
+    "/api/v1/agent/conversations/{conversation_id}/runs/{run_id}/events": {
+      "get": {
+        "description": "Watch a run the browser did not start (a wake-up run in the worker).\n\nThe stream starts with a snapshot of the run and its entries, then\nforwards the live events, and ends at a terminal state. Reconnecting gives\na fresh snapshot.",
+        "operationId": "attachAgentRun",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "conversation_id",
+            "required": true,
+            "schema": {
+              "title": "Conversation Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "A server-sent event stream: one `snapshot` event (AgentRunSnapshotSchema), then the run's live events, keepalive comments, and a final `run_end`; or `live_unavailable` when no live view exists (poll the entries instead)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Attach Run",
+        "tags": [
+          "agent"
+        ]
+      }
+    },
+    "/api/v1/agent/conversations/{conversation_id}/seen": {
+      "post": {
+        "description": "Record that the person has seen the conversation (clears ``unread``).",
+        "operationId": "markAgentConversationSeen",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "conversation_id",
+            "required": true,
+            "schema": {
+              "title": "Conversation Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentConversationSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Mark Seen",
         "tags": [
           "agent"
         ]

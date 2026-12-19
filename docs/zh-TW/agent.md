@@ -84,6 +84,40 @@ stateDiagram-v2
 
 帳號指定的是 AI **端點**，而不是模型。`app_user` 存四個欄位：主要、輔助、主要備援、輔助備援，各是一個 `chat_provider_config` 列 id。端點列擁有模型、推理強度與（加密的）金鑰；編輯端點會改變所有指派到它的帳號。解析依精確的列 id 進行，沒有隱藏的全域後備。唯一的後備是該欄位明確指定的備援，`FallbackTextGenerator` 會在串流輸出開始前遇到逾時、傳輸錯誤、非 2xx 狀態或格式錯誤的回應時立即切換過去（上下文視窗或輸出上限的錯誤則不切換）。空的輔助欄位會繼承主要端點。指派與端點管理請見 [features.md](./features.md) 與 `backend/README.md`。
 
+## 喚醒與無頭執行
+
+一般的執行活在瀏覽器的請求裡：答案透過一條 SSE 連線串流。有些工作會在很久之後才結束，例如 `download_url` 的下載。**喚醒（wake-up）** 讓 agent 在那項工作結束時自行繼續對話，方式是由 worker 執行、沒有瀏覽器連著的**無頭執行（headless run）**。
+
+### 喚醒如何發生
+
+1. `download_url` 排入下載後立刻返回；下載會記住是哪一次執行要求的（`origin_run_id`）。工具結果會告訴模型：下載結束時會喚醒它，所以不需要輪詢。
+2. 下載到達終止狀態（`ready` 只會在它的匯入工作完成之後，檔案才可搜尋；或 `failed`；或 `canceled`）時，資料庫觸發器會在同一個交易中記錄一筆 `agent_wakeup` 資料列。重複的狀態轉換不會插入任何東西（`UNIQUE (user_id, wakeup_key)`）。
+3. worker 的**調度器**（[背景作業](./background-work.md#413-agent-喚醒與無頭執行)）取得該資料列並投遞。它會先在**屏障**處等待，直到同一次執行啟動的所有下載都結束，所以同一次執行的下載會一起、只投遞一次。TTL（下載的總逾時加上 `APSOR_AGENT_WAKEUP_BARRIER_MARGIN_SECONDS`）會結束等待：已完成的照常投遞，其餘標為 `timed_out`。
+4. 接著它會**在對話有進行中的執行時等待**，不論是哪一種（每隔 `APSOR_AGENT_WAKEUP_RETRY_SECONDS` 重試，絕不空轉）。如果你在工作開始之後寫了訊息，該次投遞會標為 `merged`，並告訴 agent 你已經寫了新的訊息。
+5. 然後檢查**上限**（見下）。否則它會附加一筆通知項目，並以 `origin = wakeup` 啟動一個無頭執行。
+
+通知是一筆新的 `pi.user` 項目，與其他項目一樣只附加；先前的上下文絕不改寫。它的 `model` 是提供者看到的 `<background_work_finished>` 區塊，每個下載一個 `<background_task_result>`（狀態、檔案 `ref`、路徑、大小，或錯誤），外加一行可信的指示：如果原本的請求還有剩下的部分就繼續，否則停止。它的 `data.wakeup` 標示這是通知而不是你寫的內容，所以聊天會顯示分隔列（「背景工作完成，館員繼續處理」）而不是訊息氣泡，「最後一則真正的使用者訊息」的規則也會忽略它。
+
+### 無頭執行
+
+無頭執行是 `headless = true` 的一般 `agent_run`。worker 的執行器只領取它一次，在任何 HTTP 請求之外建立該帳號的 agent，並驅動與瀏覽器輪次相同的迴圈：相同的工具、核准、用量額度、MCP、壓縮與只附加的對話紀錄。agent 以平常的方式停止，也就是不呼叫工具直接回覆；它也可以啟動新的背景工作，再次喚醒自己。
+
+- **附加（attach）。** 執行期間，聊天頁面用 `GET /api/v1/agent/conversations/{id}/runs/{run_id}/events`（SSE）附加到它。第一個訊框是 `snapshot`（該執行、它到目前為止附加的項目、待處理的核准）；接著是即時事件（名稱與訊息輪次相同）、每 15 秒一次的 `: keepalive` 註解，最後是 `run_end`。執行器以盡力而為的方式把事件發佈到每個執行一個的 Valkey 頻道；重新連線會得到新的快照。若即時頻道無法使用，串流會送出 `live_unavailable`，頁面改為輪詢項目與 `GET /api/v1/agent/conversations/{id}/active-run`。對話的詳細資料也帶有 `active_run`。
+- **停止。** 一般的停止按鈕呼叫 `POST /api/v1/agent/conversations/{id}/runs/{run_id}/cancel`。它會設定 `abort_requested`；執行器大約每秒檢查一次，並把執行結算為 `cancelled`。取消 `waiting` 的執行會立即生效，並使其核准過期。取消已結束的執行不會改變任何東西。
+- **未讀。** 無頭執行結算或附加喚醒通知時，對話會得到 `background_activity_at`；你開啟它時則更新 `seen_at`（`POST /api/v1/agent/conversations/{id}/seen`）。活動比你上次看到的時間新時 `unread` 為 true，對話清單會顯示標記。
+
+### 上限
+
+為了避免「工作喚醒 agent、agent 又啟動更多工作」的無限循環，自動接續依鏈限制：即自對話中你最後一則真正的訊息以來，喚醒執行的次數。達到 `APSOR_AGENT_WAKEUP_MAX_PER_CHAIN`（預設 5）時，調度器會把該喚醒標為 `capped`，並附加一則可見的 `ui.notice`（「已自動接續 N 次後暫停，請傳送訊息以繼續」）。它不會呼叫模型。結果仍在通知的 `model` 裡，所以 agent 會在你的下一輪看到，而傳送任何訊息都會開始新的一條鏈。
+
+用完聊天額度的帳號會得到原因為 `wakeup_failed`（`usage_limit_exceeded`）的 `ui.notice`，該喚醒變成 `failed`，不會啟動執行。
+
+### 核准與 worker 遺失
+
+- **核准。** 需要核准的無頭執行與瀏覽器執行一樣暫停：變成 `waiting`，附加串流以 `run_end` `waiting` 結束，核准卡片出現在聊天中。既有的核准與拒絕端點會把它當作一般綁定請求的執行繼續（`headless` 變為 `false`，`origin` 仍是 `wakeup`），並透過該請求串流，所以核准對喚醒沒有任何特殊之處。
+- **Worker 遺失。** 執行器每隔幾秒更新一次租約（`APSOR_AGENT_HEADLESS_LEASE_SECONDS`），並以嘗試權杖防護。若 worker 當掉，租約會到期，該執行會以 `interrupted` 失敗，與任何中斷的執行規則相同。無頭執行絕不會重跑，因為某個步驟可能只做到一半。此時喚醒本身已經是 `delivered`；請傳送訊息或使用重試來繼續。
+- **關閉。** 設定 `APSOR_AGENT_WAKEUP_ENABLED=false` 時，`download_url` 不記錄喚醒意願、不寫入喚醒資料列、也不執行調度器；工具結果不再承諾會被喚醒。
+
 ## 工具目錄
 
 代理被提供十七個工具（`backend/app/module/agent/domain/tool_catalog.py`）。每個一行；參數、結果與錯誤碼請見 [agent-tools.md](./agent-tools.md)。

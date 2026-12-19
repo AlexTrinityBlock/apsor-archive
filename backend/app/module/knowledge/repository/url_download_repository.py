@@ -21,6 +21,7 @@ from app.module.knowledge.model.url_download_model import (
     URL_DOWNLOAD_STATUS_FAILED,
     URL_DOWNLOAD_STATUS_INGESTING,
     URL_DOWNLOAD_STATUS_QUEUED,
+    URL_DOWNLOAD_TERMINAL_STATUSES,
     UrlDownloadModel,
 )
 from app.module.knowledge.protocol.url_download_protocol import ClaimedDownload, IngestOutcome
@@ -62,6 +63,20 @@ class UrlDownloadRepository:
         statement = statement.order_by(
             UrlDownloadModel.created_at.desc(), UrlDownloadModel.id.desc()
         ).limit(limit)
+        return list((await self.session.execute(statement)).scalars().all())
+
+    async def unfinished_for_run(self, origin_run_id: int) -> list[UrlDownloadModel]:
+        """The run's downloads that want a wake-up and have not reached a terminal state."""
+        statement = (
+            select(UrlDownloadModel)
+            .where(
+                UrlDownloadModel.user_id == self.user_id,
+                UrlDownloadModel.origin_run_id == origin_run_id,
+                UrlDownloadModel.wake_agent.is_(True),
+                UrlDownloadModel.status.not_in(URL_DOWNLOAD_TERMINAL_STATUSES),
+            )
+            .order_by(UrlDownloadModel.id)
+        )
         return list((await self.session.execute(statement)).scalars().all())
 
     async def owned_attempt(self, download_id: int, token: str) -> UrlDownloadModel | None:

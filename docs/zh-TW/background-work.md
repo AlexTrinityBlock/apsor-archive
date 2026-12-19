@@ -144,6 +144,8 @@ worker 用 `SELECT ... FOR UPDATE SKIP LOCKED` 領取最舊的排隊工作：已
 | Chunk 範圍補齊 | `chunk-range-backfill` | 每批 20 個連續處理；閒置時 300 秒 | 僅 worker |
 | 向量維護 | `vector-maintenance` | 重新嵌入時連續處理；閒置或暫停時 30 秒 | 僅 worker |
 | 網址下載 | `url-downloads` | 每 1 秒輪詢；同時最多 2 個下載 | worker；API 開發模式 |
+| Agent 喚醒 | `agent-wakeups` | `APSOR_AGENT_WAKEUP_POLL_SECONDS`（2 秒）；下載結束時會立即催促 | worker；API 開發模式 |
+| 無頭 agent 執行 | `agent-headless-runs` | 每 1 秒輪詢，調度器建立執行時立即催促；同時最多 4 個 | worker；API 開發模式 |
 
 某個週期失敗時會記錄日誌（只含 id 與數量，絕不含內容），迴圈繼續；一個壞項目絕不會讓迴圈停下。
 
@@ -196,6 +198,22 @@ worker 用 `SELECT ... FOR UPDATE SKIP LOCKED` 領取最舊的排隊工作：已
 ### 4.12 網址下載
 
 *做什麼*（`backend/app/module/knowledge/service/url_download_service.py`）。執行 agent 的 `download_url` 工具排入的下載。工具只插入一筆 `url_download` 資料列；HTTP 連線由這個迴圈持有。*節奏。* 每 `APSOR_URL_DOWNLOAD_POLL_SECONDS`（1 秒）輪詢一次，同時最多執行 `APSOR_URL_DOWNLOAD_CONCURRENCY`（2）個下載；沒有 RabbitMQ 訊息。*方式。* 在維護工作階段中認領時只回傳 id 與新的 `attempt_token`（`FOR UPDATE SKIP LOCKED`）；其餘一切都在擁有者的 `user_session` 中執行。跨越網路 I/O 時不會開著任何資料庫交易：受防護的抓取器（只限公開位址、固定連線、手動重新導向且每一跳都重新審核）開啟網址，內容在位元組上限內串流進儲存空間，進度則以簡短的擁有者交易寫入，大約每秒最多一次。每次進度寫入都會更新租約、讀取 `cancel_requested`，並發佈到 Valkey（`apsor:url-download:progress:<id>`）供聊天的 SSE 串流使用。儲存好的位元組接著交給一個位於可用路徑的普通上傳匯入工作（已被占用的名稱會加上編號），資料列變成 `ingesting`；每個週期都會結算匯入工作已結束的資料列（`ready` 並帶檔案 id，或以該工作的錯誤代碼 `failed`）。被拒絕、失敗或已取消的下載會刪除其部分物件。*當機。* 租約到期（至少 120 秒，且為閒置讀取逾時的兩倍加 30 秒）的下載會重新排入佇列並重設位元組，總共最多認領 `APSOR_URL_DOWNLOAD_MAX_ATTEMPTS`（3）次；之後以 `url_download_failed` 失敗。`apsor-archive worker --once` 會在匯入處理之前先把佇列處理完。細節：[agent 工具](./agent-tools.md#download_url)。
+
+### 4.13 Agent 喚醒與無頭執行
+
+*做什麼*（`backend/app/module/agent/service/wakeup_dispatcher.py`、`headless_run_executor.py`）。兩個迴圈一起啟動（`start_agent_wakeups`），把完成的背景工作變成一個 agent 輪次。worker 不認識模型，調度器也不知道工作是怎麼做的：下載結束時（`ready` 只會在它的匯入工作完成之後，或 `failed`、`canceled`），`url_download` 上的資料庫觸發器會在同一個交易中寫入一筆 `agent_wakeup` 資料列，重複的轉換不會插入任何東西。設定 `APSOR_AGENT_WAKEUP_ENABLED=false` 時不會建立調度器，`download_url` 也不記錄喚醒意願；無頭執行器仍會執行已存在的任何無頭執行。
+
+*調度器的節奏。* 每 `APSOR_AGENT_WAKEUP_POLL_SECONDS`（2 秒）尋找一次到期的資料列，同一程序內的下載一結束就立即尋找；輪詢是 API 端取消或其他程序的保底。*方式。* 在維護工作階段中認領時只回傳 id：同一次來源執行的所有未結資料列在一個租約之下（嘗試權杖、`FOR UPDATE SKIP LOCKED`，每個週期最多 20 次執行）。其餘工作都在擁有者自己的工作階段中進行。對一次來源執行，它會：
+
+1. **屏障。** 只要該次執行的另一個下載仍在進行，資料列就保持 `waiting_barrier`，下一個下載一結束，生產者觸發器就會立即釋放它們。TTL 為 `APSOR_URL_DOWNLOAD_TOTAL_TIMEOUT_SECONDS` 加上 `APSOR_AGENT_WAKEUP_BARRIER_MARGIN_SECONDS`（900 秒），到期即結束等待：已完成的照常投遞，每個缺少的下載標為 `timed_out`。
+2. **進行中的執行。** 只要對話有 `running` 或 `waiting` 的執行（不論綁定請求或無頭），資料列就等待 `APSOR_AGENT_WAKEUP_RETRY_SECONDS`（5 秒）後再試。期間若使用者傳了訊息，該次投遞會標為 `merged`。
+3. **上限。** 計算自使用者最後一則真正的訊息以來的自動接續次數（喚醒通知項目不算）。達到 `APSOR_AGENT_WAKEUP_MAX_PER_CHAIN`（5）時，資料列變成 `capped`，並附加一則可見的 `ui.notice`；不呼叫模型。
+4. **額度。** 用完聊天額度的帳號會得到 `wakeup_failed` 通知，資料列變成 `failed`。對話已刪除或帳號已停用時資料列同樣會結束（`reason` 說明原因）。
+5. 否則它會附加一筆通知項目（只附加），並在同一個交易中建立一個無頭 `agent_run`（`origin = wakeup`）；資料列變成 `delivered` 並帶有 `delivered_run_id`。
+
+*無頭執行器。* 它輪詢沒有嘗試權杖的 `headless` 執行（`ix_agent_run_headless_running`），每 1 秒一次，調度器建立執行時立即進行，同時最多執行 `APSOR_AGENT_HEADLESS_CONCURRENCY`（4）個。在維護工作階段中認領時回傳執行 id 與新的 `attempt_token`，租約為 `APSOR_AGENT_HEADLESS_LEASE_SECONDS`（60 秒）。接著在任何請求之外建立擁有者的 `AgentService`，驅動一般的輪次迴圈；每個 `AgentStreamEvent` 都以盡力而為的方式發佈到每個執行一個的 Valkey 頻道，供附加端點使用。心跳大約每秒一次，更新租約（以權杖防護）並讀取 `abort_requested`；收到停止請求就取消迴圈，執行結算為 `cancelled`。暫停等待核准的執行在此以 `waiting` 結束；由核准端點以綁定請求的方式繼續。租約到期（worker 當掉）的執行會以 `interrupted` 失敗，絕不重跑。執行結算後會設定對話的 `background_activity_at`。
+
+*失敗。* 失敗的週期會被記錄（只有 id 與數量），迴圈繼續。若無法連到模型（未指派端點、端點停用、額度），執行會以對應的代碼失敗，使用者在聊天中看到失敗。喚醒資料列與執行都是擁有者典藏中的私有資料列，會隨帳號一起移除。產品行為見 [代理](./agent.md#喚醒與無頭執行)。
 
 ## 5. 明確的維護指令
 

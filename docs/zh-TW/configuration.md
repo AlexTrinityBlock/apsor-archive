@@ -1109,3 +1109,17 @@ agent 的 `download_url` 工具會把下載排入佇列；專用的 worker 負�
 | `APSOR_URL_DOWNLOAD_MAX_ATTEMPTS` | `3` | 一個下載在遺失的 worker 讓它失敗之前可被認領的次數。 |
 | `APSOR_URL_DOWNLOAD_POLL_SECONDS` | `1` | worker 多久找一次排隊中的下載。 |
 | `APSOR_URL_DOWNLOAD_CONCURRENCY` | `2` | 一個 worker 同時執行的下載數。 |
+
+#### Agent 喚醒
+
+agent 啟動的背景工作（`download_url` 的下載）結束時，worker 可以用無頭執行喚醒 agent，讓它自行繼續（[代理](./agent.md#喚醒與無頭執行)）。上限與時間是每個部署各自的設定；上限計算自使用者最後一則訊息以來的自動接續次數。
+
+| 變數 | 預設值 | 意義 |
+|---|---|---|
+| `APSOR_AGENT_WAKEUP_ENABLED` | `true` | 開啟喚醒。關閉時：`download_url` 不記錄喚醒意願、不寫入喚醒資料列、也不執行調度器。 |
+| `APSOR_AGENT_WAKEUP_MAX_PER_CHAIN` | `5` | 自對話中使用者最後一則真正的訊息以來允許的自動接續次數（1 到 50）。達到上限時，一則可見的通知會請使用者繼續，且不呼叫模型。 |
+| `APSOR_AGENT_WAKEUP_BARRIER_MARGIN_SECONDS` | `900` | 加到 `APSOR_URL_DOWNLOAD_TOTAL_TIMEOUT_SECONDS` 上，作為等待同一次執行其他下載的最長時間；到期後已完成的照常投遞，其餘標為逾時（0 到 86,400）。 |
+| `APSOR_AGENT_WAKEUP_POLL_SECONDS` | `2` | 調度器多久找一次到期的喚醒。 |
+| `APSOR_AGENT_WAKEUP_RETRY_SECONDS` | `5` | 對話有進行中的執行時，喚醒等多久再重新查看。 |
+| `APSOR_AGENT_HEADLESS_LEASE_SECONDS` | `60` | worker 中無頭執行的租約，大約每秒更新一次；租約到期的執行會以 `interrupted` 失敗（5 到 3,600）。 |
+| `APSOR_AGENT_HEADLESS_CONCURRENCY` | `4` | 一個 worker 同時執行的無頭執行數（1 到 32）。 |

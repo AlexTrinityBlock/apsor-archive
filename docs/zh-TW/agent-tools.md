@@ -451,6 +451,7 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 - **存放位置。** worker 把內容串流進儲存空間，再交給 `folder/name` 的一個普通匯入工作。已被占用的名稱會加上編號（`report (2).pdf`），因此不會覆蓋任何東西。索引完成時下載變成 `ready` 並帶有新的 `file_id`；若索引失敗，下載會以匯入工作的錯誤代碼失敗。
 - **狀態：** `queued` → `downloading` → `ingesting` → `ready`，或 `failed`／`canceled`。使用者可在下載排隊或進行中時從聊天卡片取消；進行中的下載約在一秒內停止，且不保留任何東西。
 - 下載途中停止的 worker 會留下一個逐漸到期的租約（lease）；該下載會被重新排入佇列，總共最多嘗試 3 次。
+- **喚醒。** agent 不會等待，也不應輪詢。下載結束時（索引完成後為 `ready`，或 `failed`、`canceled`），worker 會在同一個對話中以結果（檔案 id 與路徑，或錯誤）喚醒 agent，agent 接著繼續或停止。同一次執行啟動的多個下載會一起回報。工具結果的 `<download_note>` 會這樣說明。見[喚醒](./agent.md#喚醒與無頭執行)；設定 `APSOR_AGENT_WAKEUP_ENABLED=false` 時，該說明不再承諾喚醒。
 
 **結果。** 在抓取任何東西之前立刻回傳：
 

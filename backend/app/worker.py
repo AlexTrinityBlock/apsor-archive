@@ -116,11 +116,17 @@ async def run_worker(settings: Settings, *, once: bool = False) -> None:
                     await services.chunk_range_backfill.run_once()
                 if services.vector_maintenance is not None:
                     await services.vector_maintenance.drain()
+                wakeups = len(await services.wakeups.drain()) if services.wakeups is not None else 0
+                headless_runs = (
+                    await services.headless_runs.drain()
+                    if services.headless_runs is not None
+                    else 0
+                )
                 logger.info(
                     "Worker --once finished; rebuild_jobs=%s processed=%s "
                     "chat_uploads_backfilled=%s history_examined=%s history_indexed=%s "
                     "thumbnails=%s life_stories=%s embeddings_backfilled=%s storage_cleanups=%s "
-                    "url_downloads=%s",
+                    "url_downloads=%s wakeups=%s headless_runs=%s",
                     rebuilds,
                     processed,
                     moved,
@@ -131,6 +137,8 @@ async def run_worker(settings: Settings, *, once: bool = False) -> None:
                     embeddings,
                     cleanups,
                     downloads,
+                    wakeups,
+                    headless_runs,
                 )
             else:
                 services.start_side_loops(settings, stop_event)
@@ -141,6 +149,7 @@ async def run_worker(settings: Settings, *, once: bool = False) -> None:
                 services.start_window_reindex(stop_event)
                 services.start_storage_cleanup(stop_event)
                 services.start_url_downloads(stop_event)
+                services.start_agent_wakeups(stop_event)
                 services.start_chunk_range_backfill(stop_event)
                 services.start_vector_maintenance(stop_event)
                 await services.worker.run_forever(stop_event)

@@ -671,7 +671,9 @@ file_index_rebuild_job <--rebuild_job_id-- chunk (staged chunks, not current)
   ingest job and the reserved file, without foreign keys, so a later delete
   never blocks), `error_code` / `error_detail`, `cancel_requested`,
   `attempts`, `attempt_token` and `lease_expires_at` (the fence of a running
-  attempt), and timestamps.
+  attempt), `wake_agent` and `origin_run_id` (the agent run whose tool call
+  queued it, a plain id without a foreign key; set only while wake-ups are on),
+  and timestamps.
 - **Invariants:** every write of a running attempt carries its
   `attempt_token`; an expired lease is requeued at most three claims in all,
   then failed. A failed or canceled download keeps no stored object.
@@ -800,7 +802,10 @@ agent_conversation 1 --- * agent_entry (immutable log)
 - **Columns:** `title`, `provider` and `model` (what answered), `provider_session_id`
   (a UUID, unique per account), `status` (`active` or `archived`),
   `parent_conversation_id` and `fork_at_entry_id` (set when a conversation is
-  forked from another), `last_entry_at`, `archived_at`, `deleted_at` (soft).
+  forked from another), `last_entry_at`, `archived_at`, `deleted_at` (soft), `seen_at` (when the
+  person last opened it) and `background_activity_at` (a headless run settled
+  or a wake-up notice was appended; the API's `unread` is true while it is newer
+  than `seen_at`).
 - **Links:** the parent link and the fork entry link are composite
   `(id, user_id)` references that use `SET NULL (column)`.
 
@@ -831,7 +836,10 @@ agent_conversation 1 --- * agent_entry (immutable log)
   `waiting`, `completed`, `failed`, or `cancelled`), `abort_requested`,
   `last_entry_id`, `error_code`, `error_detail`, token usage counters
   (`prompt_tokens`, `completion_tokens`, `total_tokens`, `cached_tokens`,
-  `api_calls`), and timestamps.
+  `api_calls`), `origin` (`user` or `wakeup`), `headless` (the worker runs it,
+  no browser attached; a resumed approval makes it `false` again),
+  `attempt_token` and `lease_expires_at` (the fence and lease of the headless
+  executor), and timestamps.
 - **Invariants:** a conversation has at most one `running` run
   (`uq_agent_run_running`), and a request id is unique within it.
 - **Links:** composite keys to `agent_conversation` (`CASCADE`) and `agent_entry`.
@@ -870,6 +878,33 @@ A user entry names the files sent with it in `data.attachments`: one
 `{file_id, file_name, mime_type, size_bytes, image_ref?}` per file, where
 `image_ref` describes the image rendition the model saw. An item of a retired
 image that could not be moved keeps its old `{id, ...}` shape.
+
+### `agent_wakeup`
+
+- **Purpose:** the ledger of background work that should wake the agent. One
+  row per finished job, written by the trigger `trg_url_download_wakeup` in the
+  same transaction as a download's terminal transition (`ready` only after its
+  ingest job finished, `failed`, `canceled`); the dispatcher in the worker
+  delivers it ([agent](./agent.md#wake-ups-and-headless-runs)).
+- **Access:** owner only (`agent_wakeup_owner`, forced RLS). The dispatcher
+  claims rows in the maintenance session (ids and a fence token only) and does
+  the rest in the owner's session.
+- **Columns:** `conversation_id`, `origin_run_id` (the run whose tool call
+  started the work; rows sharing it are delivered together), `source_kind`
+  (`url_download`), `source_id`, `wakeup_key` (`url_download:<id>`), `status`
+  (`pending`, `waiting_barrier`, `delivered`, `merged`, `capped`, `canceled`,
+  or `failed`), `payload` (JSON: the terminal status, file id, path, size and
+  error as the agent is told them), `reason` (why a row ended without a run),
+  `created_at`, `deliver_after` (when the dispatcher looks again),
+  `delivered_at`, `delivered_run_id`, `attempt_token` and `lease_expires_at`.
+- **Invariants:** `UNIQUE (user_id, wakeup_key)` makes a repeated terminal
+  transition insert nothing (idempotency). The trigger also moves
+  `deliver_after` of the run's `waiting_barrier` rows to now, so the barrier
+  looks again when the next download ends.
+- **Links:** `user_id` to `app_user` (`ON DELETE CASCADE`, so account hard
+  delete removes it), and owner-safe composite keys to `agent_conversation`
+  (`CASCADE`) and `agent_run` (`origin_run_id` `CASCADE`; `delivered_run_id`
+  `SET NULL`).
 
 ### `agent_web_source`
 

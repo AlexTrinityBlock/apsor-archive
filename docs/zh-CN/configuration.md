@@ -1103,3 +1103,17 @@ GitHub-Flavored Markdown 措辞，响应也会带回警告。
 | `APSOR_URL_DOWNLOAD_MAX_ATTEMPTS` | `3` | 一个下载在丢失的 worker 让它失败之前可被认领的次数。 |
 | `APSOR_URL_DOWNLOAD_POLL_SECONDS` | `1` | worker 多久找一次排队中的下载。 |
 | `APSOR_URL_DOWNLOAD_CONCURRENCY` | `2` | 一个 worker 同时执行的下载数。 |
+
+#### 代理唤醒
+
+代理启动的后台工作（`download_url` 的下载）结束时，worker 可以用无头运行唤醒代理，让它自行继续（[代理](./agent.md#唤醒与无头运行)）。上限与时间是每个部署各自的设置；上限计算自用户最后一条消息以来的自动接续次数。
+
+| 变量 | 默认值 | 含义 |
+|---|---|---|
+| `APSOR_AGENT_WAKEUP_ENABLED` | `true` | 开启唤醒。关闭时：`download_url` 不记录唤醒意愿、不写入唤醒数据行、也不运行调度器。 |
+| `APSOR_AGENT_WAKEUP_MAX_PER_CHAIN` | `5` | 自对话中用户最后一条真正的消息以来允许的自动接续次数（1 到 50）。达到上限时，一条可见的通知会请用户继续，且不调用模型。 |
+| `APSOR_AGENT_WAKEUP_BARRIER_MARGIN_SECONDS` | `900` | 加到 `APSOR_URL_DOWNLOAD_TOTAL_TIMEOUT_SECONDS` 上，作为等待同一次运行其他下载的最长时间；到期后已完成的照常投递，其余标为超时（0 到 86,400）。 |
+| `APSOR_AGENT_WAKEUP_POLL_SECONDS` | `2` | 调度器多久查找一次到期的唤醒。 |
+| `APSOR_AGENT_WAKEUP_RETRY_SECONDS` | `5` | 对话有进行中的运行时，唤醒等多久再重新查看。 |
+| `APSOR_AGENT_HEADLESS_LEASE_SECONDS` | `60` | worker 中无头运行的租约，大约每秒续一次；租约到期的运行会以 `interrupted` 失败（5 到 3,600）。 |
+| `APSOR_AGENT_HEADLESS_CONCURRENCY` | `4` | 一个 worker 同时执行的无头运行数（1 到 32）。 |

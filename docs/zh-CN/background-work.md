@@ -144,6 +144,8 @@ worker 用 `SELECT ... FOR UPDATE SKIP LOCKED` 领取最旧的排队任务：已
 | 分块范围补齐 | `chunk-range-backfill` | 每批 20 个连续处理；空闲时 300 秒 | 仅 worker |
 | 向量维护 | `vector-maintenance` | 重新嵌入时连续处理；空闲或暂停时 30 秒 | 仅 worker |
 | 网址下载 | `url-downloads` | 每 1 秒轮询；同时最多 2 个下载 | worker；API 开发模式 |
+| 代理唤醒 | `agent-wakeups` | `APSOR_AGENT_WAKEUP_POLL_SECONDS`（2 秒）；下载结束时会立即催促 | worker；API 开发模式 |
+| 无头代理运行 | `agent-headless-runs` | 每 1 秒轮询，调度器创建运行时立即催促；同时最多 4 个 | worker；API 开发模式 |
 
 某个周期失败时会记录日志（只含 id 与数量，绝不含内容），循环继续；一个坏项目绝不会让循环停下。
 
@@ -196,6 +198,22 @@ worker 用 `SELECT ... FOR UPDATE SKIP LOCKED` 领取最旧的排队任务：已
 ### 4.12 网址下载
 
 *做什么*（`backend/app/module/knowledge/service/url_download_service.py`）。执行代理的 `download_url` 工具排入的下载。工具只插入一条 `url_download` 数据行；HTTP 连接由这个循环持有。*节奏。* 每 `APSOR_URL_DOWNLOAD_POLL_SECONDS`（1 秒）轮询一次，同时最多执行 `APSOR_URL_DOWNLOAD_CONCURRENCY`（2）个下载；没有 RabbitMQ 消息。*方式。* 在维护会话中认领时只返回 id 与新的 `attempt_token`（`FOR UPDATE SKIP LOCKED`）；其余一切都在所有者的 `user_session` 中执行。跨越网络 I/O 时不会开着任何数据库事务：受防护的抓取器（只限公开地址、固定连接、手动重定向且每一跳都重新审核）打开网址，内容在字节上限内流式写入存储，进度则以简短的所有者事务写入，大约每秒最多一次。每次进度写入都会续租、读取 `cancel_requested`，并发布到 Valkey（`apsor:url-download:progress:<id>`）供聊天的 SSE 流使用。存储好的字节接着交给一个位于可用路径的普通上传摄取任务（已被占用的名称会加上编号），数据行变成 `ingesting`；每个周期都会结算摄取任务已结束的数据行（`ready` 并带文件 id，或以该任务的错误代码 `failed`）。被拒绝、失败或已取消的下载会删除其部分对象。*崩溃。* 租约到期（至少 120 秒，且为空闲读取超时的两倍加 30 秒）的下载会重新排入队列并重置字节，总共最多认领 `APSOR_URL_DOWNLOAD_MAX_ATTEMPTS`（3）次；之后以 `url_download_failed` 失败。`apsor-archive worker --once` 会在摄取处理之前先把队列处理完。细节：[代理工具](./agent-tools.md#download_url)。
+
+### 4.13 代理唤醒与无头运行
+
+*做什么*（`backend/app/module/agent/service/wakeup_dispatcher.py`、`headless_run_executor.py`）。两个循环一起启动（`start_agent_wakeups`），把完成的后台工作变成一个代理轮次。worker 不认识模型，调度器也不知道工作是怎么做的：下载结束时（`ready` 只会在它的摄取任务完成之后，或 `failed`、`canceled`），`url_download` 上的数据库触发器会在同一个事务中写入一条 `agent_wakeup` 数据行，重复的转换不会插入任何东西。设置 `APSOR_AGENT_WAKEUP_ENABLED=false` 时不会创建调度器，`download_url` 也不记录唤醒意愿；无头执行器仍会执行已存在的任何无头运行。
+
+*调度器的节奏。* 每 `APSOR_AGENT_WAKEUP_POLL_SECONDS`（2 秒）查找一次到期的数据行，同一进程内的下载一结束就立即查找；轮询是 API 端取消或其他进程的保底。*方式。* 在维护会话中认领时只返回 id：同一次来源运行的所有未结数据行在一个租约之下（尝试令牌、`FOR UPDATE SKIP LOCKED`，每个周期最多 20 次运行）。其余工作都在所有者自己的会话中进行。对一次来源运行，它会：
+
+1. **屏障。** 只要该次运行的另一个下载仍在进行，数据行就保持 `waiting_barrier`，下一个下载一结束，生产者触发器就会立即释放它们。TTL 为 `APSOR_URL_DOWNLOAD_TOTAL_TIMEOUT_SECONDS` 加上 `APSOR_AGENT_WAKEUP_BARRIER_MARGIN_SECONDS`（900 秒），到期即结束等待：已完成的照常投递，每个缺少的下载标为 `timed_out`。
+2. **进行中的运行。** 只要对话有 `running` 或 `waiting` 的运行（不论绑定请求或无头），数据行就等待 `APSOR_AGENT_WAKEUP_RETRY_SECONDS`（5 秒）后再试。期间若用户发了消息，该次投递会标为 `merged`。
+3. **上限。** 计算自用户最后一条真正的消息以来的自动接续次数（唤醒通知条目不算）。达到 `APSOR_AGENT_WAKEUP_MAX_PER_CHAIN`（5）时，数据行变成 `capped`，并追加一条可见的 `ui.notice`；不调用模型。
+4. **额度。** 用完聊天额度的账号会得到 `wakeup_failed` 通知，数据行变成 `failed`。对话已删除或账号已停用时数据行同样会结束（`reason` 说明原因）。
+5. 否则它会追加一条通知条目（只追加），并在同一个事务中创建一个无头 `agent_run`（`origin = wakeup`）；数据行变成 `delivered` 并带有 `delivered_run_id`。
+
+*无头执行器。* 它轮询没有尝试令牌的 `headless` 运行（`ix_agent_run_headless_running`），每 1 秒一次，调度器创建运行时立即进行，同时最多执行 `APSOR_AGENT_HEADLESS_CONCURRENCY`（4）个。在维护会话中认领时返回运行 id 与新的 `attempt_token`，租约为 `APSOR_AGENT_HEADLESS_LEASE_SECONDS`（60 秒）。接着在任何请求之外构建所有者的 `AgentService`，驱动一般的轮次循环；每个 `AgentStreamEvent` 都以尽力而为的方式发布到每个运行一个的 Valkey 频道，供附加端点使用。心跳大约每秒一次，续租约（以令牌防护）并读取 `abort_requested`；收到停止请求就取消循环，运行结算为 `cancelled`。暂停等待批准的运行在此以 `waiting` 结束；由批准端点以绑定请求的方式继续。租约到期（worker 崩溃）的运行会以 `interrupted` 失败，绝不重跑。运行结算后会设置对话的 `background_activity_at`。
+
+*失败。* 失败的周期会被记录（只有 id 与数量），循环继续。若无法连到模型（未分配端点、端点停用、额度），运行会以对应的代码失败，用户在聊天中看到失败。唤醒数据行与运行都是所有者存档中的私有数据行，会随账号一起移除。产品行为见 [代理](./agent.md#唤醒与无头运行)。
 
 ## 5. 显式的维护命令
 
