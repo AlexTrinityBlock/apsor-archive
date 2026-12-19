@@ -37,3 +37,12 @@ describe("toolStepLabel", () => {
     expect(toolStepLabel(null, null, t)).toBe("chat.tool.resultFallback");
   });
 });
+
+describe("toolStepLabel for Google tools", () => {
+  test("Gmail and Calendar tools read as plain actions", () => {
+    expect(toolStepLabel("gmail_send", null, t)).toBe("chat.googleStep.gmail_send");
+    expect(toolStepLabel("calendar_list_events", null, t)).toBe(
+      "chat.googleStep.calendar_list_events",
+    );
+  });
+});
