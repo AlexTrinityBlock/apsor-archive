@@ -51,8 +51,10 @@ class GmailSearchArgs(_GoogleArgs):
             "newest mail."
         ),
     )
-    max_results: int = Field(default=10, ge=1, le=GMAIL_SEARCH_MAX_RESULTS)
-    page_token: str = Field(default="", max_length=512)
+    max_results: int = Field(
+        default=10, ge=1, le=GMAIL_SEARCH_MAX_RESULTS, description="Messages per page."
+    )
+    page_token: str = Field(default="", max_length=512, description="The next page's token.")
 
     @field_validator("page_token")
     @classmethod
@@ -61,7 +63,7 @@ class GmailSearchArgs(_GoogleArgs):
 
 
 class GmailReadArgs(_GoogleArgs):
-    message_id: str
+    message_id: str = Field(description="The message id from an earlier result.")
 
     @field_validator("message_id")
     @classmethod
@@ -75,14 +77,16 @@ class _ComposeArgs(_GoogleArgs):
         max_length=MAX_RECIPIENTS,
         description="Recipients; a reply defaults to the original sender.",
     )
-    cc: list[str] = Field(default_factory=list, max_length=MAX_RECIPIENTS)
+    cc: list[str] = Field(
+        default_factory=list, max_length=MAX_RECIPIENTS, description="Copy recipients."
+    )
     subject: str = Field(
         default="",
         max_length=500,
         description="A reply or forward defaults to the original's, with Re: or Fwd:.",
     )
     body: str = Field(default="", max_length=MAIL_BODY_MAX_CHARS, description="Plain text.")
-    reply_to_message_id: str = ""
+    reply_to_message_id: str = Field(default="", description="Reply in this message's thread.")
 
     @field_validator("to", "cc")
     @classmethod
@@ -150,9 +154,13 @@ class GmailSendArgs(_ComposeArgs):
 
 
 class GmailModifyArgs(_GoogleArgs):
-    message_id: str
-    add_labels: list[str] = Field(default_factory=list, max_length=MAX_LABEL_CHANGES)
-    remove_labels: list[str] = Field(default_factory=list, max_length=MAX_LABEL_CHANGES)
+    message_id: str = Field(description="The message id from an earlier result.")
+    add_labels: list[str] = Field(
+        default_factory=list, max_length=MAX_LABEL_CHANGES, description="Label names to add."
+    )
+    remove_labels: list[str] = Field(
+        default_factory=list, max_length=MAX_LABEL_CHANGES, description="Label names to remove."
+    )
 
     @field_validator("message_id")
     @classmethod
@@ -170,7 +178,7 @@ class GmailModifyArgs(_GoogleArgs):
 
 
 class GmailTrashArgs(_GoogleArgs):
-    message_id: str
+    message_id: str = Field(description="The message id from an earlier result.")
 
     @field_validator("message_id")
     @classmethod
@@ -179,7 +187,7 @@ class GmailTrashArgs(_GoogleArgs):
 
 
 class _CalendarArgs(_GoogleArgs):
-    calendar_id: str = "primary"
+    calendar_id: str = Field(default="primary", description="Default: the main calendar.")
 
     @field_validator("calendar_id")
     @classmethod
@@ -195,8 +203,10 @@ class CalendarListEventsArgs(_CalendarArgs):
     )
     time_max: str = Field(default="", max_length=64, description="Window end, the same way.")
     query: str = Field(default="", max_length=300, description="Free-text filter.")
-    max_results: int = Field(default=20, ge=1, le=CALENDAR_LIST_MAX_RESULTS)
-    page_token: str = Field(default="", max_length=512)
+    max_results: int = Field(
+        default=20, ge=1, le=CALENDAR_LIST_MAX_RESULTS, description="Events per page."
+    )
+    page_token: str = Field(default="", max_length=512, description="The next page's token.")
 
     @field_validator("page_token")
     @classmethod
@@ -210,8 +220,8 @@ class _EventFieldArgs(_CalendarArgs):
         default="", max_length=64, description="A date (all day) or an ISO 8601 date-time."
     )
     end: str = Field(default="", max_length=64, description="Same form as start.")
-    description: str = Field(default="", max_length=8_000)
-    location: str = Field(default="", max_length=1_000)
+    description: str = Field(default="", max_length=8_000, description="Event notes.")
+    location: str = Field(default="", max_length=1_000, description="Where it happens.")
     attendees: list[str] = Field(
         default_factory=list,
         max_length=MAX_RECIPIENTS,
@@ -234,7 +244,7 @@ class CalendarCreateEventArgs(_EventFieldArgs):
 
 
 class CalendarUpdateEventArgs(_EventFieldArgs):
-    event_id: str
+    event_id: str = Field(description="The event id from an earlier listing.")
 
     @field_validator("event_id")
     @classmethod
@@ -257,7 +267,7 @@ class CalendarUpdateEventArgs(_EventFieldArgs):
 
 
 class CalendarDeleteEventArgs(_CalendarArgs):
-    event_id: str
+    event_id: str = Field(description="The event id from an earlier listing.")
 
     @field_validator("event_id")
     @classmethod
