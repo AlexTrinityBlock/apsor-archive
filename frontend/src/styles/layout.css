@@ -300,10 +300,6 @@
   text-overflow: ellipsis;
 }
 
-.app-shell.rail-collapsed .rail-item-badge {
-  display: none !important;
-}
-
 /* Collapsed labels are clipped, not removed, so links keep their name. */
 .app-shell.rail-collapsed .rail-item-text {
   position: absolute;
@@ -312,17 +308,6 @@
   overflow: hidden;
   clip-path: inset(50%);
   white-space: nowrap;
-}
-
-.rail-item-badge {
-  padding: 1px 6px;
-  color: var(--mono-muted);
-  font-family: var(--mono-font-mono);
-  font-size: 10px;
-  font-weight: 600;
-  background: var(--mono-subtle);
-  border: 0.7px solid var(--mono-grid);
-  border-radius: 2px;
 }
 
 /* Tooltip lives outside the scrolling menu so it cannot be clipped. */
@@ -722,14 +707,12 @@
 
   .app-shell.rail-collapsed .brand-meta,
   .app-shell.rail-collapsed .rail-item-text,
-  .app-shell.rail-collapsed .rail-item-badge,
   .app-shell.rail-collapsed .rail-account__copy,
   .app-shell.rail-collapsed .rail-status__copy {
     display: flex !important;
   }
 
   .app-shell.rail-collapsed .rail-item-text,
-  .app-shell.rail-collapsed .rail-item-badge,
   .app-shell.rail-collapsed .rail-status__copy {
     display: initial !important;
   }

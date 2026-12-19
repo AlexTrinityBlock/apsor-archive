@@ -47,14 +47,6 @@ interface NavSection {
   readonly items: readonly NavItem[];
 }
 
-interface IndexedNavItem extends NavItem {
-  readonly index: string;
-}
-
-interface IndexedNavSection extends Omit<NavSection, "items"> {
-  readonly items: readonly IndexedNavItem[];
-}
-
 /**
  * The rail is grouped, not flat: archive workspaces, a personal block with the
  * self-only profile, then system pages. The personal block deliberately sits
@@ -132,21 +124,11 @@ const NAV_SECTIONS: readonly NavSection[] = [
   },
 ];
 
-/**
- * Filter role-only entries first, then number what is actually rendered. This
- * keeps the mono indices contiguous for non-root readers instead of leaving a
- * gap where Accounts would have been.
- */
-function buildNavSections(isRoot: boolean): readonly IndexedNavSection[] {
-  let position = 0;
+/** Role-only entries are filtered out, and empty sections dropped. */
+function buildNavSections(isRoot: boolean): readonly NavSection[] {
   return NAV_SECTIONS.map((section) => ({
     ...section,
-    items: section.items
-      .filter((item) => !item.rootOnly || isRoot)
-      .map((item) => {
-        position += 1;
-        return { ...item, index: String(position).padStart(2, "0") };
-      }),
+    items: section.items.filter((item) => !item.rootOnly || isRoot),
   })).filter((section) => section.items.length > 0);
 }
 
@@ -632,9 +614,6 @@ export function AppShell() {
                       <Icon name={item.icon} size={18} />
                     </span>
                     <span className="rail-item-text">{label}</span>
-                    <span className="rail-item-badge" aria-hidden="true">
-                      {item.index}
-                    </span>
                   </>
                 );
                 if (item.action !== undefined) {
@@ -653,7 +632,7 @@ export function AppShell() {
                           setPasswordDialogOpen(true);
                         }
                       }}
-                      data-tooltip={`${label} (${item.index})`}
+                      data-tooltip={label}
                       onPointerEnter={(event) =>
                         placeRailTooltip(event.currentTarget)
                       }
@@ -674,7 +653,7 @@ export function AppShell() {
                       returnFocusToMenuRef.current = false;
                       closeDrawer();
                     }}
-                    data-tooltip={`${label} (${item.index})`}
+                    data-tooltip={label}
                     onPointerEnter={(event) =>
                       placeRailTooltip(event.currentTarget)
                     }
