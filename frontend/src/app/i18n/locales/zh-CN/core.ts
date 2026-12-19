@@ -101,24 +101,8 @@ export const core = {
     loadErrorEyebrow: "档案馆没有响应",
     loadErrorTitle: "无法检查会话。",
     tryAgain: "重试",
-    frame: {
-      asideAria: "Apsor Archive",
-      asideEyebrow: "私人田野站 · 第 01 卷",
-      asideHeadline: "记忆不是数据。",
-      asideHeadlineAccent: "而是生长。",
-      asideDescription:
-        "一座本地优先的档案馆，收藏文件、记忆，以及它们之间的通道。私密账号；没有云端工作区；年轮留在这台机器上。",
-      localFirst: "本地优先",
-      privateAccounts: "私密账号",
-      noTelemetry: "无遥测",
-      footerProtocol: "0.7px 细线协议",
-      footerYear: "MMXXVI",
-    },
     login: {
-      eyebrow: "账号登录",
       title: "回到档案馆。",
-      description:
-        "档案馆是私密的。请用自己的账号登录，阅读你的文件和记忆；每个账号都有各自的档案馆。",
       footer:
         "没有云端恢复，也不能自行注册。这台机器上的账号由根账号管理。",
       username: "用户名",
@@ -131,7 +115,6 @@ export const core = {
       submitting: "正在打开档案馆…",
     },
     setup: {
-      eyebrow: "首次运行 · 创建根账号",
       title: "按下第一圈年轮。",
       description:
         "这座档案馆还没有任何账号。请创建根账号；它管理账号和全局设置，并拥有自己的私人档案馆。",

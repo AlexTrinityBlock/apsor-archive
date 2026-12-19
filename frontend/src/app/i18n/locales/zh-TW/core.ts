@@ -101,24 +101,8 @@ export const core = {
     loadErrorEyebrow: "檔案館沒有回應",
     loadErrorTitle: "無法確認工作階段。",
     tryAgain: "再試一次",
-    frame: {
-      asideAria: "Apsor Archive",
-      asideEyebrow: "私密田野站 · 第 01 卷",
-      asideHeadline: "記憶不是資料。",
-      asideHeadlineAccent: "而是生長。",
-      asideDescription:
-        "一座本機優先的檔案館，收藏檔案、記憶，以及它們之間的通道。私密帳號；沒有雲端工作區；年輪留在這台機器上。",
-      localFirst: "本機優先",
-      privateAccounts: "私密帳號",
-      noTelemetry: "無遙測",
-      footerProtocol: "0.7px 細線協定",
-      footerYear: "MMXXVI",
-    },
     login: {
-      eyebrow: "帳號登入",
       title: "回到檔案館。",
-      description:
-        "檔案館是私密的。請以自己的帳號登入，閱讀你的檔案與記憶；每個帳號都有各自的檔案館。",
       footer:
         "沒有雲端復原，也不能自行註冊。這台機器上的帳號由根帳號管理。",
       username: "使用者名稱",
@@ -131,7 +115,6 @@ export const core = {
       submitting: "正在開啟檔案館…",
     },
     setup: {
-      eyebrow: "首次啟動 · 建立根帳號",
       title: "按下第一圈年輪。",
       description:
         "這座檔案館還沒有任何帳號。請建立根帳號；它會管理帳號與全域設定，並擁有自己的私人檔案館。",

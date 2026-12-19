@@ -44,7 +44,6 @@ export function SetupScreen() {
 
   return (
     <AuthFrame
-      eyebrow={t("core.auth.setup.eyebrow")}
       title={t("core.auth.setup.title")}
       description={t("core.auth.setup.description")}
       footer={<p>{t("core.auth.setup.footer")}</p>}
