@@ -118,6 +118,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 background.start_side_loops(resolved_settings, None)
                 background.start_storage_cleanup(None)
                 background.start_url_downloads(None)
+                background.start_agent_wakeups(None)
                 app.state.job_consumer = background.consumer
             yield
         finally:

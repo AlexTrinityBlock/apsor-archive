@@ -84,6 +84,40 @@ The loop never holds a request database session; it opens short sessions for eac
 
 An account names AI **endpoints**, not models. `app_user` stores four slots: primary, auxiliary, primary backup, and auxiliary backup, each a `chat_provider_config` row id. The endpoint row owns the model, the reasoning effort and the (encrypted) key; editing an endpoint changes every account assigned to it. Resolution is by exact row id, with no hidden global fallback. The only fallback is the slot's explicit backup, which `FallbackTextGenerator` switches to immediately on a timeout, transport error, non-2xx status or malformed response before any streamed output (never on context-window or output-limit errors). An empty auxiliary slot inherits the primary endpoint. Assignment and endpoint administration are documented in [features.md](./features.md) and `backend/README.md`.
 
+## Wake-ups and headless runs
+
+A normal run lives inside the browser's request: the answer streams over one SSE connection. Some work finishes long after that, such as a `download_url` download. A **wake-up** lets the agent continue the conversation on its own when that work ends, in a **headless run** that the worker executes with no browser attached.
+
+### How a wake-up happens
+
+1. `download_url` queues a download and returns at once; the download remembers which run asked for it (`origin_run_id`). The tool result tells the model that it will be woken when the download finishes, so it should not poll.
+2. When the download reaches a terminal state (`ready` only after its ingestion job has finished, so the file is searchable; or `failed`; or `canceled`), a database trigger records one `agent_wakeup` row in the same transaction. A repeated transition inserts nothing (`UNIQUE (user_id, wakeup_key)`).
+3. The worker's **dispatcher** ([background work](./background-work.md#413-agent-wake-ups-and-headless-runs)) picks the row up and delivers it. It first **waits at a barrier** until every download the same run started is done, so one run's downloads are delivered together, once. A TTL (the download's total timeout plus `APSOR_AGENT_WAKEUP_BARRIER_MARGIN_SECONDS`) ends the wait: what finished is delivered and the rest is reported as `timed_out`.
+4. It then **waits while the conversation has an active run** of any kind (retrying every `APSOR_AGENT_WAKEUP_RETRY_SECONDS`, never a busy loop). If you wrote a message after the work started, the delivery is marked `merged` and tells the agent that you have written since.
+5. It checks the account's chat allowance (below). Otherwise it appends one notification entry and starts a headless run with `origin = wakeup`.
+
+The notification is a new `pi.user` entry, appended like every other entry; earlier context is never rewritten. Its `model` is a provider-facing `<background_work_finished>` block holding one `<background_task_result>` per download (status, file `ref`, path, size, or the error) and one trusted instruction line: continue the original request if anything is left, or stop. Its `data.wakeup` marks it as a notification rather than something you wrote, so the chat shows a divider ("Background work finished — continuing") instead of a message bubble, and the "last real user message" rules ignore it.
+
+### The headless run
+
+A headless run is an ordinary `agent_run` with `headless = true`. The worker's executor claims it once, builds the account's agent outside any HTTP request, and drives the same loop as a browser turn: the same tools, approvals, usage quotas, MCP, compaction and append-only transcript. The agent stops the usual way, by replying without tool calls; it can also start new background work, which wakes it again.
+
+- **Attach.** While the run is going, the chat page attaches to it with `GET /api/v1/agent/conversations/{id}/runs/{run_id}/events` (SSE). The first frame is a `snapshot` (the run, the entries it has appended so far, its pending approvals); then come the live events, with the same names as a message turn, `: keepalive` comments every 15 seconds, and a final `run_end`. The executor publishes the events to a Valkey channel per run on a best-effort basis; a reconnect gets a fresh snapshot. If the live channel is unavailable the stream says `live_unavailable` and the page falls back to polling the entries and `GET /api/v1/agent/conversations/{id}/active-run`. A conversation's detail also carries its `active_run`.
+- **Stop.** The normal stop button calls `POST /api/v1/agent/conversations/{id}/runs/{run_id}/cancel`. It sets `abort_requested`; the executor checks it about once a second and settles the run as `cancelled`. Cancelling a `waiting` run is immediate and expires its approvals. Cancelling a finished run changes nothing.
+- **Unread.** A conversation gains `background_activity_at` when a headless run settles or a wake-up notice is appended, and `seen_at` when you open it (`POST /api/v1/agent/conversations/{id}/seen`). `unread` is true while the activity is newer than the last time you saw it, and the conversation list shows a marker.
+
+### Limits on automatic continuation
+
+There is no cap on how many times the agent is woken: it keeps searching and downloading until its goal is reached. What bounds it is the account's chat quota, the Stop button on a background run, and the download size and timeout limits.
+
+An account that is out of its chat allowance gets a `ui.notice` with the reason `wakeup_failed` (`usage_limit_exceeded`) and the wake-up becomes `failed`; no run starts.
+
+### Approvals and worker loss
+
+- **Approval.** A headless run that needs an approval pauses exactly as a browser run does: it becomes `waiting`, the attach stream ends with `run_end` `waiting`, and the approval card appears in the chat. The existing approve and reject endpoints resume it as an ordinary request-bound run (`headless` becomes `false`, `origin` stays `wakeup`) streamed over that request, so nothing about approvals is special for wake-ups.
+- **Worker loss.** The executor renews a lease (`APSOR_AGENT_HEADLESS_LEASE_SECONDS`) every few seconds, fenced by an attempt token. If the worker dies, the lease runs out and the run is failed as `interrupted`, the same rule as for any interrupted run. A headless run is never re-run, because a step may have half happened. The wake-up itself is already `delivered` by then; send a message or use retry to continue.
+- **Switching it off.** With `APSOR_AGENT_WAKEUP_ENABLED=false` `download_url` records no interest, no wake-up rows are written, and no dispatcher runs; the tool result no longer promises a wake-up.
+
 ## The tool catalog
 
 The agent is offered seventeen tools (`backend/app/module/agent/domain/tool_catalog.py`). One line each; parameters, results and error codes are in [agent-tools.md](./agent-tools.md).

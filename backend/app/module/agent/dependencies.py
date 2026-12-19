@@ -11,10 +11,10 @@ settings routers; they never carry a ``user_id``.
 """
 
 import logging
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import PurePosixPath
 from typing import cast
 
@@ -65,6 +65,10 @@ from app.module.agent.protocol.companion_protocol import (
     RelationshipFacts,
     SpeakerOverride,
 )
+from app.module.agent.protocol.run_event_bus_protocol import (
+    NullRunEventBus,
+    RunEventBusProtocol,
+)
 from app.module.agent.protocol.system_prompt_cache_protocol import (
     SystemPromptCacheProtocol,
 )
@@ -77,8 +81,17 @@ from app.module.agent.protocol.tool_service_protocol import (
     AgentToolServices,
     ToolServiceScopeProtocol,
 )
+from app.module.agent.protocol.wakeup_protocol import (
+    BackgroundWorkProbeProtocol,
+    UnfinishedWork,
+)
 from app.module.agent.repository.agent_config_repository import AgentConfigRepository
 from app.module.agent.repository.agent_repository import AgentRepository
+from app.module.agent.repository.agent_wakeup_repository import (
+    AgentRunQueueRepository,
+    AgentWakeupQueueRepository,
+    AgentWakeupRepository,
+)
 from app.module.agent.repository.chat_upload_backfill_repository import (
     ChatUploadBackfillRepository,
     open_backfill_refs,
@@ -96,8 +109,10 @@ from app.module.agent.service.agent_service import AgentService
 from app.module.agent.service.agent_settings_service import AgentSettingsService
 from app.module.agent.service.chat_file_service import ChatFileService
 from app.module.agent.service.chat_upload_backfill import ChatUploadBackfill
+from app.module.agent.service.headless_run_executor import HeadlessRunExecutor
 from app.module.agent.service.history_message_service import AgentHistoryMessageService
 from app.module.agent.service.librarian_access_service import LibrarianAccessService
+from app.module.agent.service.run_attach_service import AgentRunAttachService
 from app.module.agent.service.saved_question_service import SavedQuestionService
 from app.module.agent.service.system_prompt_service import SystemPromptService
 from app.module.agent.service.tool_image_service import (
@@ -105,6 +120,7 @@ from app.module.agent.service.tool_image_service import (
     ToolImageService,
 )
 from app.module.agent.service.tool_registry import AgentToolRegistry
+from app.module.agent.service.wakeup_dispatcher import WakeupDispatcher
 from app.module.auth.dependencies import get_auth_service
 from app.module.auth.schema.auth_schema import UserSchema
 from app.module.auth.service.auth_service import AuthService
@@ -162,7 +178,7 @@ from app.module.knowledge.service.svg_rasterizer import (
 from app.module.knowledge.service.trash_service import TrashMoveOutcome, TrashService
 from app.module.knowledge.service.url_download_service import UrlDownloadService
 from app.module.mcp.dependencies import build_mcp_agent_service
-from app.module.web_research.dependencies import get_web_research_service
+from app.module.web_research.dependencies import build_web_research_service
 from app.shared.byte_stream import StreamLimitExceeded, iterate_bytes
 from app.shared.cpu_runner import state_cpu_runner
 from app.shared.spooled_file import SpooledFile, spool_stream
@@ -220,9 +236,14 @@ async def get_user_generator(
     turns that into ``model_not_assigned`` or ``provider_inactive`` before the
     SSE response starts.
     """
-    runtime = cast(AiRuntime, request.app.state.ai_runtime)
+    return _user_generator(request.app.state, assignment)
+
+
+def _user_generator(state: State, assignment: ChatAssignment | None) -> UserGenerator:
+    """The primary-slot generator from process state (the request path and the worker)."""
+    runtime = cast(AiRuntime, state.ai_runtime)
     if assignment is None:
-        override = getattr(request.app.state, "agent_chat_generator", None)
+        override = getattr(state, "agent_chat_generator", None)
         assert override is not None
         # Test seam only: the conversation metadata keeps using the runtime
         # default so existing mechanics tests do not need assignment rows.
@@ -333,6 +354,15 @@ def get_agent_model_plan(
     unknown model, and a primary already at the top tier. In every one of those
     cases the model is pinned and no escalation is attempted.
     """
+    return _model_plan(cast(AiRuntime, request.app.state.ai_runtime), assignment, generator)
+
+
+def _model_plan(
+    runtime: AiRuntime,
+    assignment: ChatAssignment | None,
+    generator: UserGenerator,
+) -> AgentModelPlan | None:
+    """The escalation plan from process state (the request path and the worker)."""
     if (
         assignment is None
         or generator.provider == "none"
@@ -340,7 +370,6 @@ def get_agent_model_plan(
         or not generator.model
     ):
         return None
-    runtime = cast(AiRuntime, request.app.state.ai_runtime)
     resolved = resolve_endpoint(runtime.chat_chain, generator.provider_config_id)
     if (
         resolved is None
@@ -396,21 +425,25 @@ class _ToolServiceScope:
     with that ``user_id``; RLS remains the defense-in-depth boundary.
     """
 
-    def __init__(self, request: Request, *, user_id: int, role: str) -> None:
-        self.request = request
-        self.database = cast(Database, request.app.state.db)
+    def __init__(
+        self,
+        state: State,
+        *,
+        user_id: int,
+        role: str,
+        conversation_id: int | None,
+    ) -> None:
+        self.state = state
+        self.database = cast(Database, state.db)
         self.user_id = user_id
         self.role = role
+        self.conversation_id = conversation_id
 
     def __call__(self) -> AbstractAsyncContextManager[AgentToolServices]:
         return self._scope()
 
     def _conversation_id(self) -> int | None:
-        raw = self.request.path_params.get("conversation_id")
-        try:
-            return int(raw) if raw is not None else None
-        except (TypeError, ValueError):
-            return None
+        return self.conversation_id
 
     async def _companion_context(
         self,
@@ -421,7 +454,7 @@ class _ToolServiceScope:
         if conversation_id is None:
             return None
         return await _conversation_contributor(
-            self.request.app.state,
+            self.state,
             session,
             user_id=self.user_id,
             conversation_id=conversation_id,
@@ -431,7 +464,7 @@ class _ToolServiceScope:
     @asynccontextmanager
     async def _scope(self) -> AsyncIterator[AgentToolServices]:
         async with self.database.user_session(self.user_id, self.role) as session:
-            state = self.request.app.state
+            state = self.state
             companion_context = await self._companion_context(session)
             conversation_id = self._conversation_id()
             companion_memories = (
@@ -497,8 +530,8 @@ class _ToolServiceScope:
                 # WebResearchServiceProtocol, and the web_research slice builds
                 # the concrete implementation from app.state.ai_runtime (it opens
                 # no database session).
-                web_research_service=get_web_research_service(
-                    self.request,
+                web_research_service=build_web_research_service(
+                    state,
                     user_id=self.user_id,
                 ),
                 companion_context=companion_context,
@@ -528,26 +561,54 @@ class _ToolServiceScope:
                         state, self.database, user_id=self.user_id, role=self.role
                     ),
                     conversation_id=conversation_id,
+                    wakes_agent=cast(Settings, state.settings).agent_wakeup_enabled,
                 ),
             )
             yield services
 
 
 class _AgentUrlDownloads:
-    """URL downloads bound to one tool call's conversation."""
+    """URL downloads bound to one tool call's conversation and run.
 
-    def __init__(self, downloads: UrlDownloadService, *, conversation_id: int | None) -> None:
+    With wake-ups on, a download names the calling run and asks to wake the
+    agent; the knowledge slice's trigger records the wake-up when it ends.
+    """
+
+    def __init__(
+        self,
+        downloads: UrlDownloadService,
+        *,
+        conversation_id: int | None,
+        wakes_agent: bool = False,
+    ) -> None:
         self.downloads = downloads
         self.conversation_id = conversation_id
+        self._wakes_agent = wakes_agent
+
+    @property
+    def wakes_agent(self) -> bool:
+        return self._wakes_agent
 
     def plan(self, url: str, *, folder: str | None, file_name: str | None) -> UrlDownloadPlanSchema:
         return self.downloads.plan(url, folder=folder, file_name=file_name)
 
     async def enqueue(
-        self, url: str, *, folder: str | None, file_name: str | None
+        self,
+        url: str,
+        *,
+        folder: str | None,
+        file_name: str | None,
+        conversation_id: int | None = None,
+        origin_run_id: int | None = None,
     ) -> UrlDownloadSchema:
+        conversation = conversation_id if conversation_id is not None else self.conversation_id
         return await self.downloads.enqueue(
-            url, folder=folder, file_name=file_name, conversation_id=self.conversation_id
+            url,
+            folder=folder,
+            file_name=file_name,
+            conversation_id=conversation,
+            origin_run_id=origin_run_id,
+            wake_agent=self._wakes_agent and conversation is not None and origin_run_id is not None,
         )
 
 
@@ -680,9 +741,9 @@ class _FileImageReader:
 class _ChatFileCatalog:
     """Resolve chat file ids through the owner's file service in a short session."""
 
-    def __init__(self, request: Request, *, user_id: int, role: str) -> None:
-        self.state = request.app.state
-        self.database = cast(Database, request.app.state.db)
+    def __init__(self, state: State, *, user_id: int, role: str) -> None:
+        self.state = state
+        self.database = cast(Database, state.db)
         self.user_id = user_id
         self.role = role
 
@@ -752,9 +813,9 @@ class _SvgRenderer:
 class _ToolImageReaderScope:
     """Open one owner-scoped session for replaying read_file image renditions."""
 
-    def __init__(self, request: Request, *, user_id: int, role: str) -> None:
-        self.state = request.app.state
-        self.database = cast(Database, request.app.state.db)
+    def __init__(self, state: State, *, user_id: int, role: str) -> None:
+        self.state = state
+        self.database = cast(Database, state.db)
         self.user_id = user_id
         self.role = role
 
@@ -773,7 +834,7 @@ class _ToolImageReaderScope:
 
 
 def _vision_override(
-    request: Request,
+    state: State,
     runtime: AiRuntime,
     user_generator: UserGenerator,
     *,
@@ -785,7 +846,7 @@ def _vision_override(
     decides per model. The test seam may set ``app.state.agent_vision_override``.
     """
     if test_seam:
-        override = getattr(request.app.state, "agent_vision_override", None)
+        override = getattr(state, "agent_vision_override", None)
         return override if isinstance(override, bool) else None
     if user_generator.provider_config_id is None:
         return None
@@ -1078,6 +1139,11 @@ async def get_agent_runtime_config(request: Request) -> AgentRuntimeConfig:
 
 
 def get_system_prompt_service(request: Request) -> SystemPromptService:
+    """The global section service for a request (see ``build_system_prompt_service``)."""
+    return build_system_prompt_service(request.app.state)
+
+
+def build_system_prompt_service(state: State) -> SystemPromptService:
     """Build the global section service on the app cache and system sessions.
 
     The cache is injected through the agent slice's own
@@ -1086,8 +1152,8 @@ def get_system_prompt_service(request: Request) -> SystemPromptService:
     ``app.state.cache`` in. Reads are global; writes are only reachable from the
     root-guarded system-prompt router.
     """
-    database = cast(Database, request.app.state.db)
-    cache = cast(SystemPromptCacheProtocol, request.app.state.cache)
+    database = cast(Database, state.db)
+    cache = cast(SystemPromptCacheProtocol, state.cache)
     return SystemPromptService(
         repository=SystemPromptRepository(database),
         cache=cache,
@@ -1126,7 +1192,6 @@ def get_history_message_service(
 def get_agent_service(
     request: Request,
     user: UserSchema = Depends(require_stateless_authenticated),
-    chat_generator: ChatGeneratorProtocol = Depends(get_agent_chat_generator),
     config: AgentRuntimeConfig = Depends(get_agent_runtime_config),
     assignment: ChatAssignment | None = Depends(get_chat_assignment),
     user_generator: UserGenerator = Depends(get_user_generator),
@@ -1143,7 +1208,46 @@ def get_agent_service(
     runtime-default metadata so conversation mechanics tests do not need
     assignment rows.
     """
-    runtime = cast(AiRuntime, request.app.state.ai_runtime)
+    return build_agent_service(
+        request.app.state,
+        user_id=user.user_id,
+        role=user.role,
+        conversation_id=_path_conversation_id(request),
+        config=config,
+        assignment=assignment,
+        user_generator=user_generator,
+        model_plan=model_plan,
+    )
+
+
+def _path_conversation_id(request: Request) -> int | None:
+    raw = request.path_params.get("conversation_id")
+    try:
+        return int(raw) if raw is not None else None
+    except (TypeError, ValueError):
+        return None
+
+
+def build_agent_service(
+    state: State,
+    *,
+    user_id: int,
+    role: str,
+    conversation_id: int | None,
+    config: AgentRuntimeConfig,
+    assignment: ChatAssignment | None,
+    user_generator: UserGenerator,
+    model_plan: AgentModelPlan | None,
+) -> AgentService:
+    """Compose one account's agent service from process state, with no request.
+
+    ``get_agent_service`` calls it for a request; the worker's headless-run
+    executor calls it (through ``build_headless_agent_service``) for a run
+    nobody is watching. ``conversation_id`` binds the tool scope (web-source
+    numbering, companion context, downloads) to the conversation.
+    """
+    chat_generator = cast(ChatGeneratorProtocol, user_generator.generator)
+    runtime = cast(AiRuntime, state.ai_runtime)
     effective_config = config
     display_label = ""
     # The chain entry name of the primary endpoint row, recorded with each
@@ -1180,33 +1284,33 @@ def get_agent_service(
             model_status = "missing" if values.row_id is None else "inactive"
         else:
             model_status = "assigned"
-    database = cast(Database, request.app.state.db)
+    database = cast(Database, state.db)
     repository = AgentRepository(
         database,
-        user_id=user.user_id,
-        role=user.role,
+        user_id=user_id,
+        role=role,
     )
     tool_images = ToolImageService(
-        user_id=user.user_id,
-        reader_scope=_ToolImageReaderScope(request, user_id=user.user_id, role=user.role),
+        user_id=user_id,
+        reader_scope=_ToolImageReaderScope(state, user_id=user_id, role=role),
         svg_renderer=_SvgRenderer(),
-        render_cache=cast(RenderCacheProtocol, request.app.state.cache),
+        render_cache=cast(RenderCacheProtocol, state.cache),
     )
     tool_registry = AgentToolRegistry(
-        _ToolServiceScope(request, user_id=user.user_id, role=user.role),
+        _ToolServiceScope(state, user_id=user_id, role=role, conversation_id=conversation_id),
         tool_images=tool_images,
         # The account's own MCP Library; it opens its own short owner-scoped
         # sessions and never holds one across a remote call.
-        mcp=build_mcp_agent_service(request.app.state, user_id=user.user_id, role=user.role),
+        mcp=build_mcp_agent_service(state, user_id=user_id, role=role),
         # The account's own "ask before" switches, read when a file change is
         # about to run, so a change in Settings applies to the next call.
-        librarian_access=_LibrarianAccessReader(database, user_id=user.user_id, role=user.role),
+        librarian_access=_LibrarianAccessReader(database, user_id=user_id, role=role),
     )
     companion_observer = _CompanionRunObserver(
         database,
-        request.app.state,
-        user_id=user.user_id,
-        role=user.role,
+        state,
+        user_id=user_id,
+        role=role,
     )
     return AgentService(
         repository=repository,
@@ -1215,13 +1319,13 @@ def get_agent_service(
         default_provider=provider,
         default_model=model,
         config=effective_config,
-        system_prompt_service=get_system_prompt_service(request),
+        system_prompt_service=build_system_prompt_service(state),
         chat_files=ChatFileService(
-            catalog=_ChatFileCatalog(request, user_id=user.user_id, role=user.role),
+            catalog=_ChatFileCatalog(state, user_id=user_id, role=role),
             tool_images=tool_images,
             max_per_message=MAX_CHAT_FILES_PER_MESSAGE,
         ),
-        server_timezone=cast(Settings, request.app.state.settings).timezone,
+        server_timezone=cast(Settings, state.settings).timezone,
         active_provider=active_provider,
         model_plan=model_plan,
         model_status=model_status,
@@ -1235,24 +1339,24 @@ def get_agent_service(
             runtime.web_fetch_config,
             runtime.web_fetch_client,
         ),
-        quota=AccountQuotaService(database, user.user_id),
+        quota=AccountQuotaService(database, user_id),
         companion_runs=companion_observer,
         companion_context=_MessageContextContributor(
             database,
-            request.app.state,
-            user_id=user.user_id,
-            role=user.role,
+            state,
+            user_id=user_id,
+            role=role,
         ),
-        cpu_runner=state_cpu_runner(request.app.state),
+        cpu_runner=state_cpu_runner(state),
         companion_handoff=_CompanionHandoff(
             database,
-            request.app.state,
-            user_id=user.user_id,
-            role=user.role,
+            state,
+            user_id=user_id,
+            role=role,
         ),
         tool_images=tool_images,
         vision_override=_vision_override(
-            request,
+            state,
             runtime,
             user_generator,
             test_seam=assignment is None,
@@ -1260,11 +1364,133 @@ def get_agent_service(
         # Test seam: a short deadline exercises the compaction-turn timeout.
         compaction_timeout_seconds=float(
             getattr(
-                request.app.state,
+                state,
                 "agent_compaction_timeout_seconds",
                 SELF_COMPACTION_TIMEOUT_SECONDS,
             )
         ),
+    )
+
+
+async def build_headless_agent_service(
+    state: State,
+    *,
+    user_id: int,
+    role: str,
+    conversation_id: int,
+) -> AgentService:
+    """Compose the owner's agent service for a headless run (worker, no request).
+
+    It resolves exactly what a request does, in the same order: the account's
+    endpoint assignment (or the ``agent_chat_generator`` test seam), the
+    primary generator and its escalation plan, and a fresh runtime snapshot.
+    """
+    assignment: ChatAssignment | None = None
+    if getattr(state, "agent_chat_generator", None) is None:
+        async with cast(Database, state.db).system_session() as session:
+            assignment = await load_assignment(session, user_id)
+    generator = _user_generator(state, assignment)
+    return build_agent_service(
+        state,
+        user_id=user_id,
+        role=role,
+        conversation_id=conversation_id,
+        config=await load_agent_runtime_config(cast(Database, state.db)),
+        assignment=assignment,
+        user_generator=generator,
+        model_plan=_model_plan(cast(AiRuntime, state.ai_runtime), assignment, generator),
+    )
+
+
+def _run_event_bus(state: State) -> RunEventBusProtocol:
+    bus = getattr(state, "agent_run_bus", None)
+    return cast(RunEventBusProtocol, bus) if bus is not None else NullRunEventBus()
+
+
+def build_run_attach_service(
+    state: State,
+    agent_service: AgentService,
+) -> AgentRunAttachService:
+    """The attach stream of one account's runs over the live run bus."""
+    return AgentRunAttachService(agent_service=agent_service, bus=_run_event_bus(state))
+
+
+def get_run_attach_service(
+    request: Request,
+    agent_service: AgentService = Depends(get_agent_service),
+) -> AgentRunAttachService:
+    return build_run_attach_service(request.app.state, agent_service)
+
+
+def build_headless_run_executor(state: State) -> HeadlessRunExecutor:
+    """Compose the worker's headless-run loop.
+
+    Claims and lease recovery run in the maintenance session (ids only); each
+    run then executes with the owner's own agent service.
+    """
+    settings = cast(Settings, state.settings)
+    database = cast(Database, state.db)
+
+    async def service_factory(user_id: int, role: str, conversation_id: int) -> AgentService:
+        return await build_headless_agent_service(
+            state, user_id=user_id, role=role, conversation_id=conversation_id
+        )
+
+    return HeadlessRunExecutor(
+        maintenance_scope=database.maintenance_session,
+        queue=AgentRunQueueRepository,
+        service_factory=service_factory,
+        bus=_run_event_bus(state),
+        lease=timedelta(seconds=settings.agent_headless_lease_seconds),
+        poll_seconds=settings.agent_wakeup_poll_seconds,
+        concurrency=settings.agent_headless_concurrency,
+    )
+
+
+class _DownloadWorkProbe:
+    """The knowledge slice's downloads, as background work of an agent run."""
+
+    def __init__(self, downloads: UrlDownloadService) -> None:
+        self.downloads = downloads
+
+    async def unfinished(self, origin_run_id: int) -> list[UnfinishedWork]:
+        return [
+            UnfinishedWork(download_id=item.id, url=item.url, path=item.target_path)
+            for item in await self.downloads.unfinished_for_run(origin_run_id)
+        ]
+
+
+def build_wakeup_dispatcher(
+    state: State,
+    *,
+    on_run_created: Callable[[], None] | None = None,
+) -> WakeupDispatcher:
+    """Compose the worker's wake-up dispatcher (``APSOR_AGENT_WAKEUP_*``)."""
+    settings = cast(Settings, state.settings)
+    database = cast(Database, state.db)
+
+    def probe(user_id: int, role: str) -> BackgroundWorkProbeProtocol:
+        return _DownloadWorkProbe(
+            build_url_download_service(state, database, user_id=user_id, role=role)
+        )
+
+    return WakeupDispatcher(
+        maintenance_scope=database.maintenance_session,
+        owner_scope=database.user_session,
+        queue=AgentWakeupQueueRepository,
+        repository=AgentWakeupRepository,
+        probe=probe,
+        quota=lambda user_id: AccountQuotaService(database, user_id),
+        barrier_ttl=timedelta(
+            seconds=settings.url_download_total_timeout_seconds
+            + settings.agent_wakeup_barrier_margin_seconds
+        ),
+        retry=timedelta(seconds=settings.agent_wakeup_retry_seconds),
+        lease=timedelta(seconds=max(30.0, settings.agent_headless_lease_seconds)),
+        server_timezone=settings.timezone,
+        enabled=settings.agent_wakeup_enabled,
+        poll_seconds=settings.agent_wakeup_poll_seconds,
+        on_run_created=on_run_created,
     )
 
 
@@ -1326,7 +1552,12 @@ def get_saved_question_ask_service(
 __all__ = [
     "AgentModelPlan",
     "ToolServiceScopeProtocol",
+    "build_agent_service",
     "build_chat_upload_backfill",
+    "build_headless_agent_service",
+    "build_headless_run_executor",
+    "build_run_attach_service",
+    "build_wakeup_dispatcher",
     "get_agent_chat_generator",
     "get_agent_model_plan",
     "get_agent_runtime_config",
@@ -1336,6 +1567,7 @@ __all__ = [
     "get_chat_assignment",
     "get_current_user_profile",
     "get_history_message_service",
+    "get_run_attach_service",
     "get_saved_question_ask_service",
     "get_saved_question_service",
     "get_system_prompt_admin_service",

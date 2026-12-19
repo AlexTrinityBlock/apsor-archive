@@ -894,6 +894,11 @@ export const chat = {
       retryAfter: "Retry-After（秒）",
     },
   },
+  wakeup: {
+    divider: "背景工作完成，館員繼續處理",
+    failed: "背景工作完成後館員無法繼續，請傳送訊息以繼續",
+    unread: "此對話有新的背景活動",
+  },
   notice: {
     fallback: "這個對話串加入了一則無聲註記。",
     providerFailure: {

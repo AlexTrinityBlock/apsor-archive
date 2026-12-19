@@ -262,7 +262,7 @@ def test_replayed_data_urls_name_the_bytes_actually_sent() -> None:
 
 
 def test_read_file_is_always_the_latest_definition() -> None:
-    assert TOOLS_VERSION == "archive-tools-v42"
+    assert TOOLS_VERSION == "archive-tools-v43"
     current = next(t for t in tool_definitions() if t["function"]["name"] == "read_file")
     frozen = [
         {"type": "function", "function": {"name": "read_file", "description": "old"}},
@@ -669,18 +669,14 @@ def test_the_render_note_survives_result_clipping(
     padding = "\n".join(f"<!-- line {index:04d} of padding -->" for index in range(400))
     file = _upload_svg(alice.client, "/art/long.svg", _svg(padding + "\n<rect width='9'/>"))
 
-    class _Request:
-        def __init__(self, app: Any) -> None:
-            self.app = app
-            self.path_params: dict[str, str] = {}
-
-    request = _Request(alice.client.app)
     registry = AgentToolRegistry(
-        _ToolServiceScope(request, user_id=alice.user_id, role="user"),  # type: ignore[arg-type]
+        _ToolServiceScope(
+            alice.client.app.state, user_id=alice.user_id, role="user", conversation_id=None
+        ),
         tool_images=ToolImageService(
             user_id=alice.user_id,
             reader_scope=_ToolImageReaderScope(
-                request,  # type: ignore[arg-type]
+                alice.client.app.state,
                 user_id=alice.user_id,
                 role="user",
             ),
@@ -767,14 +763,10 @@ def test_a_replayed_drawing_ref_to_another_accounts_file_is_never_loaded(
         sha256="d" * 64,
     )
 
-    class _Request:
-        def __init__(self, app: Any) -> None:
-            self.app = app
-
     service = ToolImageService(
         user_id=bob.user_id,
         reader_scope=_ToolImageReaderScope(
-            _Request(bob.client.app),  # type: ignore[arg-type]
+            bob.client.app.state,
             user_id=bob.user_id,
             role="user",
         ),

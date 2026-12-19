@@ -453,6 +453,7 @@ How it works:
 - **Statuses:** `queued` → `downloading` → `ingesting` → `ready`, or `failed` / `canceled`. The person can cancel from the chat card while it is queued or downloading; a running download stops within about a second and keeps nothing.
 - **Progress card.** The chat card shows three stages with a bar each: **Download** (bytes, indeterminate while the size is unknown), **Understand content** (contextual retrieval, `312 / 549 chunks`), and **Index** (embedding, `96 / 549 chunks`). Before the chunk count is known the running bar slides; **Understand content** reads *Skipped* when there is no auxiliary model or the file has too many chunks. The two ingestion stages show while the download is `ingesting` and follow the `ingest` field below.
 - A worker that stops mid-download leaves a lease that runs out; the download is queued again and tried at most 3 times in all.
+- **Wake-up.** The agent does not wait and must not poll. When the download ends (`ready` once indexing is done, `failed`, or `canceled`), the worker wakes the agent in the same conversation with the result (file id and path, or the error), and the agent continues or stops. Several downloads started by one run are reported together. The tool result's `<download_note>` says so. See [wake-ups](./agent.md#wake-ups-and-headless-runs); with `APSOR_AGENT_WAKEUP_ENABLED=false` the note does not promise a wake-up.
 
 **Result.** Returned at once, before anything is fetched:
 

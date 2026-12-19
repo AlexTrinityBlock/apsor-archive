@@ -1,4 +1,5 @@
-/* ==========================================================================
+/* ===================================================================}
+
    Chat workspace: slim header, session drawer, stream, resizer, and inspector.
    Tokens and shared controls live in src/styles; this file composes the desk.
    ========================================================================== */
@@ -5636,6 +5637,33 @@ a.chat-file:hover {
   }
 }
 
+/* Wake-up divider ----------------------------------------------------------- */
+
+.wakeup-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 8px 0;
+  color: var(--mono-muted);
+  font-size: 12px;
+}
+
+.wakeup-divider::before,
+.wakeup-divider::after {
+  content: "";
+  height: 0;
+  flex: 1;
+  border-top: 0.7px solid var(--mono-grid);
+}
+
+.chat-session__title.is-unread {
+  font-weight: 800;
+}
+
+.chat-session__dot--unread {
+  width: 6px;
+  height: 6px;
+=======
 /* Download, Understand content, and Index stacked in the same meter language. */
 .url-download__stages {
   display: flex;

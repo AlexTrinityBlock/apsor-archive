@@ -138,7 +138,10 @@ class AgentHistoryIndexer:
                          AND c.user_id = e.user_id
                         WHERE e.id > :after_id
                           AND (
-                                e.kind IN ('pi.user', 'pi.assistant', 'pi.full-summary')
+                                e.kind IN ('pi.assistant', 'pi.full-summary')
+                                -- A wake-up notification is not something the
+                                -- person wrote, so it is never history text.
+                                OR (e.kind = 'pi.user' AND (e.data -> 'wakeup') IS NULL)
                                 OR (
                                     e.kind = 'pi.compaction'
                                     AND e.data ->> 'summary_source'

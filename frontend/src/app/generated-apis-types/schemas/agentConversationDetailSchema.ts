@@ -7,12 +7,15 @@
 import type { AgentConversationDetailSchemaCompactionRunStatuses } from './agentConversationDetailSchemaCompactionRunStatuses';
 import type { AgentConversationDetailSchemaStatus } from './agentConversationDetailSchemaStatus';
 import type { AgentEntrySchema } from './agentEntrySchema';
+import type { AgentRunSchema } from './agentRunSchema';
 
 /**
  * Conversation metadata plus the latest entry page.
  */
 export interface AgentConversationDetailSchema {
+  active_run?: AgentRunSchema | null;
   archived_at: string | null;
+  background_activity_at?: string | null;
   compaction_run_statuses?: AgentConversationDetailSchemaCompactionRunStatuses;
   created_at: string;
   deleted_at: string | null;
@@ -30,7 +33,10 @@ export interface AgentConversationDetailSchema {
   parent_conversation_id: number | null;
   provider: string;
   provider_session_id: string;
+  seen_at?: string | null;
   status: AgentConversationDetailSchemaStatus;
   title: string;
+  /** Whether background activity happened after the person last looked. */
+  readonly unread: boolean;
   updated_at: string;
 }

@@ -893,6 +893,11 @@ export const chat = {
       retryAfter: "Retry-After（秒）",
     },
   },
+  wakeup: {
+    divider: "后台工作完成，馆员继续处理",
+    failed: "后台工作完成后馆员无法继续，请发送消息以继续",
+    unread: "此对话有新的后台活动",
+  },
   notice: {
     fallback: "这个对话串加入了一则无声备注。",
     providerFailure: {

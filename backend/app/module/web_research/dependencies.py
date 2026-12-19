@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from typing import Literal, cast
 
 from fastapi import Request
+from starlette.datastructures import State
 
 from app.infrastructure.config.settings import Settings
 from app.infrastructure.database.session import Database
@@ -173,36 +174,33 @@ def get_web_research_service(
     and record the captured account's web allowance. Callers without an account
     (and the test override) get no quota policy.
     """
-    override = getattr(request.app.state, "web_research_service", None)
-    if override is not None:
-        return cast(WebResearchService, override)
-    return _build_web_research_service(request, user_id=user_id)
+    return build_web_research_service(request.app.state, user_id=user_id)
 
 
-def _build_web_research_service(
-    request: Request,
+def build_web_research_service(
+    state: State,
     *,
     user_id: int | None = None,
 ) -> WebResearchService:
-    settings = cast(Settings, request.app.state.settings)
-    runtime = request.app.state.ai_runtime
+    """The same service from process state, for callers outside a request (worker)."""
+    override = getattr(state, "web_research_service", None)
+    if override is not None:
+        return cast(WebResearchService, override)
+    settings = cast(Settings, state.settings)
+    runtime = state.ai_runtime
     # Provider settings are only read from the runtime snapshot: no DB session is
     # opened during SSE, and a provider write triggers runtime.reload() so the next
     # tool call already sees the new settings.
     search_config = _runtime_config(runtime, "web_search_config", "web_search")
     fetch_config = _runtime_config(runtime, "web_fetch_config", "web_fetch")
     factory: WebClientFactoryProtocol = WebClientFactory(settings)
-    quota = (
-        AccountQuotaService(cast(Database, request.app.state.db), user_id)
-        if user_id is not None
-        else None
-    )
+    quota = AccountQuotaService(cast(Database, state.db), user_id) if user_id is not None else None
     return WebResearchService(
         search_config=search_config,
         fetch_config=fetch_config,
         search_client=factory.build_search(search_config),
         fetch_client=factory.build_fetch(fetch_config),
-        cache=cast(WebCacheProtocol, request.app.state.cache),
+        cache=cast(WebCacheProtocol, state.cache),
         search_ttl_seconds=int(getattr(settings, "web_search_cache_ttl_seconds", 900)),
         fetch_ttl_seconds=int(getattr(settings, "web_fetch_cache_ttl_seconds", 3_600)),
         fetch_max_chars=int(getattr(settings, "web_fetch_max_chars", 20_000)),
@@ -221,4 +219,4 @@ def _runtime_config(
     return cast(WebProviderConfigProtocol, config)
 
 
-__all__ = ["WebClientFactory", "get_web_research_service"]
+__all__ = ["WebClientFactory", "build_web_research_service", "get_web_research_service"]
