@@ -502,6 +502,7 @@ export const library = {
       "Metadata comes from the file record. No checksum, job identifier, or page number is stored on `FileSchema`.",
     summary: "Summary",
     indexedTextOnly: "Indexed text only",
+    moreActions: "More actions",
     eyebrow: "File preview",
     eyebrowKind: "File preview · {kind}",
   },
@@ -598,6 +599,7 @@ export const library = {
       renderFallback: "This Markdown could not be formatted, so it is shown as plain text.",
     },
     zoomOut: "Zoom out",
+    controls: "Viewer controls",
     zoomIn: "Zoom in",
     loading: {
       rendering: "Preparing the renderer",

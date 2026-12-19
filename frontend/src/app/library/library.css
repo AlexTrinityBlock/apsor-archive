@@ -2112,16 +2112,22 @@ button.library-crumb:hover {
   font-size: 11.5px;
 }
 
-.library-preview__actions {
+/* Row two: what is shown. Tabs, the version's facts, then the viewer's own
+   controls pushed to the end; it wraps instead of overflowing. */
+.library-preview__bar {
   display: flex;
   flex: none;
   flex-wrap: wrap;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px 14px;
-  padding: 7px 16px;
+  gap: 6px 14px;
+  min-height: 42px;
+  padding: 5px 16px;
   background: var(--mono-card-bg);
   border-bottom: 0.7px solid var(--mono-grid);
+}
+
+.library-preview__bar > .viewer-toolbar-slot {
+  margin-left: auto;
 }
 
 .library-preview__badges {
@@ -2131,11 +2137,13 @@ button.library-crumb:hover {
   gap: 5px;
 }
 
+/* Row one's file actions, between the title and the close button. */
 .library-preview__action-buttons {
   display: flex;
+  flex: none;
   flex-wrap: wrap;
   align-items: center;
-  gap: 2px;
+  gap: 4px;
 }
 
 .library-preview__action-buttons .btn {
@@ -2150,14 +2158,6 @@ button.library-crumb:hover {
   text-transform: uppercase;
 }
 
-.library-preview__delete {
-  color: var(--accent-seal);
-}
-
-.library-preview__delete:hover {
-  color: var(--accent-seal-deep);
-  background: rgba(200, 75, 49, 0.07);
-}
 
 .library-preview__body {
   padding: 16px;
@@ -3202,22 +3202,9 @@ button.library-crumb:hover {
     text-overflow: ellipsis;
   }
 
-  .library-preview__tabs {
-    order: 3;
-    width: 100%;
-  }
-
-  .library-preview__actions {
+  .library-preview__bar {
     padding: 5px 12px;
     gap: 5px 10px;
-  }
-
-  .library-preview__tabs .tabs {
-    width: 100%;
-  }
-
-  .library-preview__tabs .tab {
-    flex: 1;
   }
 
   .library-preview__body {
@@ -3240,7 +3227,7 @@ button.library-crumb:hover {
 
   .library-preview--pdf .library-preview__identity .eyebrow,
   .library-preview--pdf .library-preview__path,
-  .library-preview--pdf .library-preview__actions {
+  .library-preview--pdf .library-preview__badges {
     display: none;
   }
 
@@ -3248,13 +3235,8 @@ button.library-crumb:hover {
     font-size: 12.5px;
   }
 
-  .library-preview--pdf .library-preview__tabs {
-    order: 0;
-    width: auto;
-  }
-
-  .library-preview--pdf .library-preview__tabs .tabs {
-    width: auto;
+  .library-preview--pdf .library-preview__bar {
+    padding: 4px 10px;
   }
 
   .library-preview--pdf .library-preview__tabs .tab {
@@ -3283,20 +3265,15 @@ button.library-crumb:hover {
     padding: 14px 16px 18px;
   }
 
-  .library-preview__actions {
-    align-items: flex-start;
-  }
-
-  .library-preview__action-buttons {
-    width: 100%;
-  }
-
-  .library-preview__action-buttons .btn {
-    flex: 1;
-  }
-
-  .library-preview__action-buttons a.btn {
-    flex: 1;
+  /* Edit and Download keep only their icons on phones; the label stays for
+     screen readers and as the tooltip. */
+  .library-preview__action-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
   }
 
   .library-preview__meta {

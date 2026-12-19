@@ -8,6 +8,7 @@ import { MemoryRouter } from "react-router-dom";
 import { ToastProvider } from "../../component/Toast";
 import { I18nProvider } from "../../i18n";
 import { memoryPreviewText, previewMode, ResourceCard, textThumbnailBadge } from "./ResourceCard";
+import { pdfThumbPage, showsFirstPage } from "./resource-frame";
 import { readResource, type ResourceMeta } from "../types";
 
 const MEMORY_CARD: ResourceMeta = {
@@ -200,5 +201,75 @@ describe("previewMode", () => {
   test("keeps the live image and PDF renderers", () => {
     expect(previewMode("image", false, true)).toBe("image");
     expect(previewMode("pdf", false, true)).toBe("pdf");
+  });
+
+  test("a card that shows one page paints its text, except a PDF draws the page", () => {
+    expect(previewMode("pptx", true, true, false, true)).toBe("page");
+    expect(previewMode("docx", false, false, false, true)).toBe("page");
+    expect(previewMode("markdown", false, true, true, true)).toBe("page");
+    expect(previewMode("pdf", true, true, false, true)).toBe("pdf");
+    expect(previewMode("pdf", false, false, false, true)).toBe("pdf");
+  });
+});
+
+describe("pdfThumbPage", () => {
+  test("draws the requested page when the document has it", () => {
+    expect(pdfThumbPage(3, 40)).toBe(3);
+    expect(pdfThumbPage(40, 40)).toBe(40);
+  });
+
+  test("falls back to page 1 without a page or outside the document", () => {
+    expect(pdfThumbPage(null, 40)).toBe(1);
+    expect(pdfThumbPage(41, 40)).toBe(1);
+    expect(pdfThumbPage(0, 40)).toBe(1);
+    expect(pdfThumbPage(2.5, 40)).toBe(1);
+  });
+
+  test("paints the page-1 thumbnail only under page 1", () => {
+    expect(showsFirstPage(null)).toBe(true);
+    expect(showsFirstPage(1)).toBe(true);
+    expect(showsFirstPage(3)).toBe(false);
+  });
+});
+
+describe("a presented file card that shows one page", () => {
+  const PAGE_CARD: ResourceMeta = {
+    ...MEMORY_CARD,
+    resourceType: "file",
+    resourceId: 42,
+    viewerUrl: "/viewer/file/42?page=3",
+    title: "Annual report.pdf",
+    mimeType: "application/pdf",
+    rawFilePath: "/Reports/Annual report.pdf",
+    page: 3,
+    thumbnail: { version: "abc123", width: 362, height: 512 },
+    excerpt: "Revenue grew on page three",
+  };
+
+  test("a PDF reserves the thumbnail's box for the page image, not its text", () => {
+    const markup = render(
+      createElement(ResourceCard, { resource: PAGE_CARD, onOpen: () => undefined }),
+    );
+    expect(markup).toContain("chat-resource__thumb--framed chat-resource__thumb--pdf");
+    expect(markup).toContain("aspect-ratio");
+    expect(markup).not.toContain("Revenue grew on page three");
+    // The server thumbnail is page 1, so it never stands in for page 3.
+    expect(markup).not.toContain("<img");
+  });
+
+  test("other kinds keep the page's text", () => {
+    const markup = render(
+      createElement(ResourceCard, {
+        resource: {
+          ...PAGE_CARD,
+          title: "Deck.pptx",
+          mimeType:
+            "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+          rawFilePath: "/Deck.pptx",
+        },
+        onOpen: () => undefined,
+      }),
+    );
+    expect(markup).toContain("Revenue grew on page three");
   });
 });

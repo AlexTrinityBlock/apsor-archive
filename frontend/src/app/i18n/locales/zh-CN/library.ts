@@ -491,6 +491,7 @@ export const library = {
       "元数据来自文件记录。`FileSchema` 不会存储校验和、任务标识符或页码。",
     summary: "摘要",
     indexedTextOnly: "仅有索引文本",
+    moreActions: "更多操作",
     eyebrow: "文件预览",
     eyebrowKind: "文件预览 · {kind}",
   },
@@ -586,6 +587,7 @@ export const library = {
       renderFallback: "这份 Markdown 无法排版，先以纯文本显示。",
     },
     zoomOut: "缩小",
+    controls: "查看器控件",
     zoomIn: "放大",
     loading: {
       rendering: "正在准备渲染器",

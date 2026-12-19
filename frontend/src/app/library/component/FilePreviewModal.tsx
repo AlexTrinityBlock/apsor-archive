@@ -2,12 +2,13 @@ import {
   useCallback,
   useEffect,
   useId,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
 } from "react";
 import type { UseQueryResult } from "@tanstack/react-query";
-import { FilePenLine, PencilLine } from "lucide-react";
+import { FilePenLine } from "lucide-react";
 
 import type {
   FileChunksSchema,
@@ -17,12 +18,17 @@ import type {
 import { useGetFile, useReadFile } from "../../generated-apis-types/files/files";
 import { Badge } from "../../component/Badge";
 import { Button } from "../../component/Button";
+import { ContextMenu, type ContextMenuItem } from "../../component/ContextMenu";
 import { CopyButton } from "../../component/CopyButton";
 import { Icon } from "../../component/Icon";
 import { translateApiError } from "../../i18n/errors";
 import { useI18n } from "../../i18n";
 import { useScrollLock } from "../../hook/useScrollLock";
 import { FileRenderer } from "../../viewer/component/FileViewer";
+import {
+  ViewerToolbarSlotContext,
+  type ViewerToolbarSlot,
+} from "../../viewer/component/viewer-toolbar-slot";
 import { ViewerErrorState, ViewerLoading } from "../../viewer/component/ViewerStates";
 import {
   classifyFile,
@@ -515,6 +521,29 @@ function PreviewBody({
   );
 }
 
+/** Row two's facts about the shown version: state, version, size, chunks. */
+function PreviewFacts({ file }: { readonly file: FileSchema }) {
+  const { t, formatBytes, tp } = useI18n();
+  const state = fileState(file);
+  return (
+    <div className="library-preview__badges">
+      <Badge tone={state.tone} dot>
+        {t(state.labelKey)}
+      </Badge>
+      <Badge tone="neutral">v{file.version}</Badge>
+      <Badge tone="neutral">{formatBytes(file.size_bytes)}</Badge>
+      <Badge tone="neutral">
+        {tp("library.units.chunk", file.total_chunks)}
+      </Badge>
+    </div>
+  );
+}
+
+/**
+ * Row one's file actions, like a Drive or Explorer preview: the common ones
+ * (Edit for Markdown, Download) stay visible, and Rename, Move, Copy, and Move
+ * to paper basket live in a "More actions" menu.
+ */
 function PreviewActions({
   file,
   onEdit,
@@ -530,72 +559,115 @@ function PreviewActions({
   readonly onRename: (target: FileOperationTarget) => void;
   readonly onDelete: (target: FileOperationTarget) => void;
 }) {
-  const { t, formatBytes, tp } = useI18n();
-  const state = fileState(file);
+  const { t } = useI18n();
   const markdown = classifyFile(file) === "markdown";
+  const moreRef = useRef<HTMLButtonElement>(null);
+  const [menuAt, setMenuAt] = useState<{
+    readonly x: number;
+    readonly y: number;
+    readonly trigger: HTMLButtonElement;
+  } | null>(null);
+  const target = operationTarget(file);
+  const moreItems: ContextMenuItem[] = file.deleted_at
+    ? []
+    : [
+        {
+          id: "rename",
+          label: t("library.common.rename"),
+          icon: "pencil",
+          onSelect: () => onRename(target),
+        },
+        {
+          id: "move",
+          label: t("library.common.move"),
+          icon: "branch",
+          onSelect: () => onMove(target),
+        },
+        {
+          id: "copy",
+          label: t("library.common.copy"),
+          icon: "copy",
+          onSelect: () => onCopy(target),
+        },
+        // Only the current version moves to the paper basket; an older
+        // version is history of that file, not a file of its own.
+        ...(file.is_current
+          ? [
+              {
+                id: "delete",
+                label: t("library.common.delete"),
+                icon: "paperBasket" as const,
+                danger: true,
+                onSelect: () => onDelete(target),
+              },
+            ]
+          : []),
+      ];
+
+  const openMenu = () => {
+    const trigger = moreRef.current;
+    if (trigger) {
+      const rect = trigger.getBoundingClientRect();
+      setMenuAt({ x: rect.right, y: rect.bottom + 4, trigger });
+    }
+  };
+
   return (
-    <div className="library-preview__actions">
-      <div className="library-preview__badges">
-        <Badge tone={state.tone} dot>
-          {t(state.labelKey)}
-        </Badge>
-        <Badge tone="neutral">v{file.version}</Badge>
-        <Badge tone="neutral">{formatBytes(file.size_bytes)}</Badge>
-        <Badge tone="neutral">
-          {tp("library.units.chunk", file.total_chunks)}
-        </Badge>
-      </div>
-      <div className="library-preview__action-buttons">
-        {markdown && file.is_current && !file.deleted_at ? (
-          <Button variant="secondary" size="sm" onClick={onEdit}>
-            <FilePenLine size={14} strokeWidth={1.7} aria-hidden="true" />
+    <div className="library-preview__action-buttons">
+      {markdown && file.is_current && !file.deleted_at ? (
+        <Button
+          variant="secondary"
+          size="sm"
+          onClick={onEdit}
+          title={t("library.editor.editFile")}
+        >
+          <FilePenLine size={14} strokeWidth={1.7} aria-hidden="true" />
+          <span className="library-preview__action-label">
             {t("library.editor.editFile")}
-          </Button>
-        ) : null}
-        {file.has_original ? (
-          <a
-            className="btn btn--secondary btn--sm"
-            href={fileDownloadUrl(file.id)}
-            download={file.file_name}
-          >
-            <Icon name="arrow-down" size={14} />
-            {t("library.common.download")}
-          </a>
-        ) : (
-          <span className="library-preview__text-only">
-            {t("library.preview.indexedTextOnly")}
           </span>
-        )}
-        {file.deleted_at ? null : (
-          <>
-            <Button variant="ghost" size="sm" onClick={() => onRename(operationTarget(file))}>
-              <PencilLine size={14} strokeWidth={1.7} aria-hidden="true" />
-              {t("library.common.rename")}
-            </Button>
-            <Button variant="ghost" size="sm" onClick={() => onMove(operationTarget(file))}>
-              <Icon name="branch" size={14} />
-              {t("library.common.move")}
-            </Button>
-            <Button variant="ghost" size="sm" onClick={() => onCopy(operationTarget(file))}>
-              <Icon name="copy" size={14} />
-              {t("library.common.copy")}
-            </Button>
-            {/* Only the current version moves to the paper basket; an older
-                version is history of that file, not a file of its own. */}
-            {file.is_current ? (
-              <Button
-                variant="ghost"
-                size="sm"
-                className="library-preview__delete"
-                onClick={() => onDelete(operationTarget(file))}
-              >
-                <Icon name="paperBasket" size={14} />
-                {t("library.common.delete")}
-              </Button>
-            ) : null}
-          </>
-        )}
-      </div>
+        </Button>
+      ) : null}
+      {file.has_original ? (
+        <a
+          className="btn btn--secondary btn--sm"
+          href={fileDownloadUrl(file.id)}
+          download={file.file_name}
+          title={t("library.common.download")}
+        >
+          <Icon name="arrow-down" size={14} />
+          <span className="library-preview__action-label">
+            {t("library.common.download")}
+          </span>
+        </a>
+      ) : (
+        <span className="library-preview__text-only">
+          {t("library.preview.indexedTextOnly")}
+        </span>
+      )}
+      {moreItems.length > 0 ? (
+        <button
+          ref={moreRef}
+          type="button"
+          className="btn btn--ghost btn--sm btn--icon library-preview__more"
+          aria-label={t("library.preview.moreActions")}
+          title={t("library.preview.moreActions")}
+          aria-haspopup="menu"
+          aria-expanded={menuAt !== null}
+          onClick={() => (menuAt === null ? openMenu() : setMenuAt(null))}
+        >
+          <Icon name="more" size={16} />
+        </button>
+      ) : null}
+      {menuAt !== null ? (
+        <ContextMenu
+          x={menuAt.x}
+          y={menuAt.y}
+          items={moreItems}
+          label={t("library.preview.moreActions")}
+          onClose={() => setMenuAt(null)}
+          returnFocus={menuAt.trigger}
+        />
+      ) : null}
     </div>
   );
 }
@@ -633,6 +705,9 @@ export function FilePreviewModal({
   );
   const [editing, setEditing] = useState(false);
   const [editingFile, setEditingFile] = useState<FileSchema | null>(null);
+  // The PDF viewer portals its page status and zoom controls into this
+  // header element instead of drawing a second bar above the pages.
+  const [toolbarElement, setToolbarElement] = useState<HTMLDivElement | null>(null);
 
   useScrollLock(true);
 
@@ -748,6 +823,14 @@ export function FilePreviewModal({
       ? file
       : (editingFile ?? file);
 
+  // Row one offers Download whenever the original is stored, so a viewer bar
+  // in row two leaves its own download link out.
+  const offersDownload = file?.has_original ?? false;
+  const toolbarSlot = useMemo<ViewerToolbarSlot | null>(
+    () => (toolbarElement === null ? null : { element: toolbarElement, offersDownload }),
+    [offersDownload, toolbarElement],
+  );
+
   const handleCancelEdit = useCallback(() => {
     setEditingFile(null);
     setEditing(false);
@@ -798,6 +881,9 @@ export function FilePreviewModal({
         aria-label={editing ? t("library.editor.editing") : undefined}
         tabIndex={-1}
       >
+        {/* Two rows above the document, like a Drive preview: row one is the
+            file (title, path, actions, close), row two is what is shown
+            (tabs, the version's facts, and the viewer's own controls). */}
         {editing ? null : (
           <header className="modal-head library-preview__head">
             <div className="library-preview__identity">
@@ -814,6 +900,31 @@ export function FilePreviewModal({
               ) : null}
             </div>
 
+            {file ? (
+              <PreviewActions
+                file={file}
+                onEdit={handleStartEdit}
+                onMove={onMove}
+                onCopy={onCopy}
+                onRename={onRename}
+                onDelete={onDelete}
+              />
+            ) : null}
+
+            <button
+              type="button"
+              className="modal-btn-close"
+              onClick={onClose}
+              aria-label={t("library.common.closePreview")}
+              title={t("library.common.closePreview")}
+            >
+              <Icon name="close" size={18} />
+            </button>
+          </header>
+        )}
+
+        {editing ? null : (
+          <div className="library-preview__bar">
             <div
               className="tabs library-preview__tabs"
               role="tablist"
@@ -833,29 +944,10 @@ export function FilePreviewModal({
                 </button>
               ))}
             </div>
-
-            <button
-              type="button"
-              className="modal-btn-close"
-              onClick={onClose}
-              aria-label={t("library.common.closePreview")}
-              title={t("library.common.closePreview")}
-            >
-              <Icon name="close" size={18} />
-            </button>
-          </header>
+            {file ? <PreviewFacts file={file} /> : null}
+            <div ref={setToolbarElement} className="viewer-toolbar-slot" />
+          </div>
         )}
-
-        {file && !editing ? (
-          <PreviewActions
-            file={file}
-            onEdit={handleStartEdit}
-            onMove={onMove}
-            onCopy={onCopy}
-            onRename={onRename}
-            onDelete={onDelete}
-          />
-        ) : null}
 
         <div
           className={
@@ -874,20 +966,22 @@ export function FilePreviewModal({
               onSaved={handleSaved}
             />
           ) : (
-            <PreviewBody
-              fileId={fileId}
-              fileQuery={fileQuery}
-              file={file}
-              activeTab={activeTab}
-              requestedChunk={requestedChunk}
-              pageTarget={pageTarget}
-              effectiveChunk={effectiveChunk}
-              chunkQuery={chunkQuery}
-              onChunkChange={onChunkChange}
-              onClose={onClose}
-              reingestActive={reingestActive}
-              onReingest={onReingest}
-            />
+            <ViewerToolbarSlotContext value={toolbarSlot}>
+              <PreviewBody
+                fileId={fileId}
+                fileQuery={fileQuery}
+                file={file}
+                activeTab={activeTab}
+                requestedChunk={requestedChunk}
+                pageTarget={pageTarget}
+                effectiveChunk={effectiveChunk}
+                chunkQuery={chunkQuery}
+                onChunkChange={onChunkChange}
+                onClose={onClose}
+                reingestActive={reingestActive}
+                onReingest={onReingest}
+              />
+            </ViewerToolbarSlotContext>
           )}
         </div>
       </div>

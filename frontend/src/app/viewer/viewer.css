@@ -509,6 +509,13 @@
 /* XLSX / XLS / XLSM / ODS sheet */
 
 .viewer-xlsx {
+  /* The sheet itself reads like a spreadsheet: white cells, neutral gray
+     gridlines and headers. The sheet tabs and frame keep the app tokens. */
+  --viewer-xlsx-cell: #ffffff;
+  --viewer-xlsx-head: #f3f3f3;
+  --viewer-xlsx-stripe: #f8f8f8;
+  --viewer-xlsx-line: #e2e2e2;
+
   display: flex;
   min-width: 0;
   flex-direction: column;
@@ -595,7 +602,7 @@
 .viewer-xlsx__grid {
   min-width: 0;
   overflow: hidden;
-  background: var(--mono-card-bg);
+  background: var(--viewer-xlsx-cell);
   border: 0.7px solid var(--mono-grid);
   border-radius: 4px;
 }
@@ -629,8 +636,8 @@
   max-width: 40ch;
   padding: 6px 9px;
   overflow: hidden;
-  border-right: 0.7px solid var(--mono-subtle);
-  border-bottom: 0.7px solid var(--mono-subtle);
+  border-right: 0.7px solid var(--viewer-xlsx-line);
+  border-bottom: 0.7px solid var(--viewer-xlsx-line);
   text-align: left;
   text-overflow: ellipsis;
   vertical-align: top;
@@ -642,18 +649,18 @@
   top: 0;
   z-index: 2;
   color: var(--mono-ink);
-  background: var(--mono-paper);
-  border-bottom: 0.7px solid var(--mono-grid);
+  background: var(--viewer-xlsx-head);
+  border-bottom: 0.7px solid var(--viewer-xlsx-line);
   font-size: 9.5px;
   letter-spacing: 0.06em;
 }
 
 .viewer-xlsx__table tbody tr:nth-child(even) {
-  background: var(--mono-card-warm);
+  background: var(--viewer-xlsx-stripe);
 }
 
 .viewer-xlsx__table tbody tr:hover {
-  background: rgba(46, 75, 62, 0.06);
+  background: rgba(0, 0, 0, 0.04);
 }
 
 .viewer-xlsx__index {
@@ -662,7 +669,7 @@
   z-index: 1;
   width: 44px;
   color: var(--mono-faint) !important;
-  background: var(--mono-paper) !important;
+  background: var(--viewer-xlsx-head) !important;
   font-size: 9px !important;
   text-align: right !important;
 }
@@ -762,8 +769,9 @@
    -------------------------------------------------------------------------- */
 
 .viewer-pdf {
-  /* Matches the canvas background passed to each react-pdf page. */
-  --viewer-pdf-paper: #fdfaf3;
+  /* A PDF's paper is white, not the app's warm paper. Matches the
+     `canvasBackground` passed to each react-pdf page. */
+  --viewer-pdf-paper: #ffffff;
 
   display: flex;
   min-width: 0;
@@ -774,8 +782,9 @@
   border-radius: 5px;
 }
 
-/* Keep the page indicator and zoom controls reachable while the modal body
-   scrolls the continuous page stream. */
+/* Without a dialog header (the agent inspector) and in fullscreen, keep the
+   page indicator and zoom controls reachable in a sticky bar while the modal
+   body scrolls the continuous page stream. */
 .viewer-pdf__bar {
   position: sticky;
   top: 0;
@@ -788,6 +797,66 @@
   padding: 6px 9px;
   background: var(--mono-paper);
   border-bottom: 0.7px solid var(--mono-grid);
+}
+
+/* --------------------------------------------------------------------------
+   Viewer controls in a dialog header
+   -------------------------------------------------------------------------- */
+
+/* The header element a preview dialog lends to a viewer's controls. It takes
+   no room in the header until a viewer portals something into it. */
+.viewer-toolbar-slot {
+  display: flex;
+  min-width: 0;
+  max-width: 100%;
+  flex: 0 1 auto;
+  align-items: center;
+  justify-content: flex-end;
+}
+
+.viewer-toolbar-slot:empty {
+  display: none;
+}
+
+/* Every viewer bar (PDF, text/code/Markdown/CSV/HTML, spreadsheet, image,
+   slides) drops its own frame in the header: the header row is the frame. The
+   doubled class outranks each bar's single-class rules and their media
+   queries. */
+.viewer-controls--header.viewer-controls--header {
+  position: static;
+  z-index: auto;
+  min-width: 0;
+  max-width: 100%;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px 12px;
+  margin: 0;
+  padding: 0;
+  background: none;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+/* The dialog's eyebrow already names the kind, and the explanatory hints
+   would crowd the row; the controls and counts stay. */
+.viewer-controls--header .viewer-toolbar__kind,
+.viewer-controls--header .viewer-pdf__scroll-icon,
+.viewer-controls--header .viewer-pdf__scroll-hint,
+.viewer-controls--header .viewer-image__hint,
+.viewer-controls--header .viewer-pptx__hint {
+  display: none;
+}
+
+/* Sheet tabs scroll sideways inside the row instead of widening it. */
+.viewer-controls--header .viewer-xlsx__tabs {
+  max-width: min(46vw, 520px);
+  padding-bottom: 0;
+}
+
+/* Without its bar above, the image stage closes its own top corners. */
+.viewer-image > .viewer-image__stage:first-child {
+  border-radius: 5px;
 }
 
 .viewer-pdf__group {
@@ -1309,9 +1378,32 @@
    Responsive and motion
    -------------------------------------------------------------------------- */
 
+/* In a narrower dialog header, the controls take their own line under the
+   title, so the close button stays in the first line and nothing overflows. */
+@media (max-width: 900px) {
+  .modal-head > .viewer-toolbar-slot {
+    order: 4;
+    flex-basis: 100%;
+    justify-content: flex-start;
+  }
+
+  .modal-head > .viewer-toolbar-slot > .viewer-controls--header {
+    width: 100%;
+    justify-content: space-between;
+  }
+}
+
 @media (max-width: 720px) {
   .viewer-pdf__bar {
     align-items: flex-start;
+  }
+
+  .viewer-controls--header.viewer-controls--header {
+    align-items: center;
+  }
+
+  .viewer-controls--header .viewer-xlsx__tabs {
+    max-width: 100%;
   }
 
   /* The passive counter stays; the explanatory hint would crowd the wrapped
@@ -1365,6 +1457,14 @@
   }
 
   .viewer-image__hint {
+    display: none;
+  }
+}
+
+/* On the narrowest phones the zoom percentage goes first; the zoom steps and
+   Fit width stay. */
+@media (max-width: 400px) {
+  .viewer-controls--header .viewer-pdf__zoom {
     display: none;
   }
 }

@@ -28,7 +28,7 @@ import { formatPageLabel } from "../../viewer/hook/useChunkPages";
 import { CardLivePreview } from "./CardLivePreview";
 import { InlineFramePreview } from "./InlineFramePreview";
 import { inlineFrameKind } from "../inline-frame";
-import { framedThumbnailStyle } from "./resource-frame";
+import { framedThumbnailStyle, showsFirstPage } from "./resource-frame";
 
 const RESOURCE_LABEL_KEYS = {
   file: "chat.resource.file",
@@ -50,23 +50,35 @@ const MEMORY_PREVIEW_LIMIT = 420;
 const FILE_TEXT_PREVIEW_LIMIT = 320;
 
 /** Which preview a presented file card paints. */
-export type PreviewMode = "thumbnail" | "image" | "pdf" | "live" | "text" | "tile";
+export type PreviewMode =
+  | "thumbnail"
+  | "image"
+  | "pdf"
+  | "page"
+  | "live"
+  | "text"
+  | "tile";
 
 /**
- * The preview order for a presented file: a PDF keeps its live first page
- * (with the server thumbnail underneath), a text or tabular file with live
- * preview data paints it as text or a mini table, any other server thumbnail
- * comes next, then an image's original, then the text read_file showed, and
- * finally the type tile.
+ * The preview order for a presented file: a PDF keeps its live page (the
+ * card's page, else page 1, with the server thumbnail underneath page 1); any
+ * other file whose card shows one page paints that page's text; a text or
+ * tabular file with live preview data paints it as text or a mini table; any
+ * other server thumbnail comes next, then an image's original, then the text
+ * read_file showed, and finally the type tile.
  */
 export function previewMode(
   kind: ViewerKind | null,
   hasThumbnail: boolean,
   hasText: boolean,
   hasLive: boolean = false,
+  hasPageText: boolean = false,
 ): PreviewMode {
   if (kind === "pdf") {
     return "pdf";
+  }
+  if (hasPageText) {
+    return "page";
   }
   if (hasLive) {
     return "live";
@@ -362,6 +374,27 @@ function ImageOriginal({
 }
 
 /** The reserved A4 sheet a PDF card shows until page 1 is drawn. */
+/**
+ * The reserved box of a PDF card that shows a page other than 1: the server
+ * thumbnail's size, but blank white paper until pdf.js draws that page.
+ */
+function PdfBlankFrame({
+  thumbnail,
+  title,
+}: {
+  readonly thumbnail: ThumbnailInfo;
+  readonly title: string;
+}) {
+  return (
+    <span
+      className="chat-resource__thumb chat-resource__thumb--framed chat-resource__thumb--pdf"
+      style={framedThumbnailStyle(thumbnail)}
+      aria-hidden="true"
+      title={title}
+    />
+  );
+}
+
 function PdfPendingSheet() {
   return (
     <span className="chat-resource__thumb chat-resource__thumb--pdf" aria-hidden="true">
@@ -371,9 +404,75 @@ function PdfPendingSheet() {
 }
 
 /**
+ * A presented PDF's page drawn by pdf.js: the card's page, else page 1. The
+ * lazy chunk keeps pdf.js out of the transcript until a PDF is presented.
+ */
+function PdfPagePreview({
+  fileId,
+  page,
+  thumbnail,
+  title,
+  pagePreview,
+  fallback,
+}: {
+  readonly fileId: number;
+  readonly page: number | null;
+  readonly thumbnail: ThumbnailInfo | null;
+  readonly title: string;
+  /** The shown page's text: what a failed page falls back to. */
+  readonly pagePreview: ReturnType<typeof pageExcerptPreview>;
+  /** The card's ordinary fallback without a picture. */
+  readonly fallback: ReactNode;
+}) {
+  const [failed, setFailed] = useState(false);
+  const markFailed = useCallback(() => setFailed(true), []);
+  // If pdf.js fails on a shown page, that page's text still says what it is.
+  const pageFallback =
+    pagePreview !== null ? <CardLivePreview preview={pagePreview} title={title} /> : null;
+
+  if (thumbnail !== null) {
+    const firstPage = (
+      <FramedThumbnail fileId={fileId} thumbnail={thumbnail} title={title} />
+    );
+    if (failed) {
+      return pageFallback ?? firstPage;
+    }
+    // The server thumbnail is page 1. It is both the Suspense fallback and
+    // the layer under the pdf.js canvas for page 1; another page keeps the
+    // same box but stays blank white until it draws.
+    const still = showsFirstPage(page) ? (
+      firstPage
+    ) : (
+      <PdfBlankFrame thumbnail={thumbnail} title={title} />
+    );
+    return (
+      <Suspense fallback={still}>
+        <ResourcePdfThumb
+          fileId={fileId}
+          thumbnail={thumbnail}
+          page={page}
+          onError={markFailed}
+        />
+      </Suspense>
+    );
+  }
+  if (failed) {
+    return pageFallback ?? fallback;
+  }
+  // Without a thumbnail the fallback is the reserved A4 sheet, so the card
+  // already has its final height while pdf.js loads.
+  return (
+    <Suspense fallback={<PdfPendingSheet />}>
+      <ResourcePdfThumb fileId={fileId} thumbnail={null} page={page} onError={markFailed} />
+    </Suspense>
+  );
+}
+
+/**
  * Chooses the preview for one presented resource, in a fixed order:
- * the shown page's text (a card with `page`) → PDF page 1 → live text or table (text and tabular files) → server WebP
- * thumbnail → image original → read text → type tile. Every
+ * a PDF's page (the card's `page`, else page 1) → the shown page's text (any
+ * other card with `page`) → live text or table (text and tabular files) →
+ * server WebP thumbnail → image original → read text → type tile. Every
  * branch reserves its final box up front, so loading never shifts the
  * transcript.
  */
@@ -391,12 +490,19 @@ function ResourceThumb({
   const isImage = kind === "image" && resourceId !== null;
   const title = resource.title ?? t(RESOURCE_LABEL_KEYS[resource.resourceType]);
   const { thumbnail, text, live } = previewInputs(resource, kind);
-  const mode = previewMode(kind, thumbnail !== null, text.length > 0, live !== null);
   const pagePreview =
     resource.resourceType === "file" ? pageExcerptPreview(resource.page, resource.excerpt) : null;
+  const mode = previewMode(
+    kind,
+    thumbnail !== null,
+    text.length > 0,
+    live !== null,
+    pagePreview !== null,
+  );
 
-  // A card that shows one page paints that page's text, whatever the kind.
-  if (pagePreview !== null) {
+  // A card that shows one page of a non-PDF file paints that page's text; a
+  // PDF draws the page itself below.
+  if (mode === "page" && pagePreview !== null) {
     return <CardLivePreview preview={pagePreview} title={title} />;
   }
 
@@ -404,7 +510,7 @@ function ResourceThumb({
     return <CardLivePreview preview={live} title={title} />;
   }
 
-  // Order (see previewMode): PDF page 1 → live text/table → server thumbnail → original image →
+  // Order (see previewMode): PDF page → page text → live text/table → server thumbnail → original image →
   // read text → file tile. A thumbnail fixes the box size up front, so
   // nothing below it can shift.
   if (mode === "thumbnail" && thumbnail !== null && resourceId !== null && !failed) {
@@ -443,37 +549,18 @@ function ResourceThumb({
       <FileTile icon={icon} badge={badge} title={title} />
     );
 
-  // A PDF shows its first page instead of a generic file tile. The lazy chunk
-  // keeps pdf.js out of the transcript until a PDF is actually presented.
-  if (resource.resourceType === "file" && kind === "pdf" && resourceId !== null) {
-    if (thumbnail !== null) {
-      // The thumbnail is both the Suspense fallback and the layer under the
-      // pdf.js canvas, so the box keeps one size from first paint onwards.
-      const still = (
-        <FramedThumbnail fileId={resourceId} thumbnail={thumbnail} title={title} />
-      );
-      if (failed) {
-        return still;
-      }
-      return (
-        <Suspense fallback={still}>
-          <ResourcePdfThumb
-            fileId={resourceId}
-            thumbnail={thumbnail}
-            onError={markFailed}
-          />
-        </Suspense>
-      );
-    }
-    if (failed) {
-      return fallback;
-    }
-    // Without a thumbnail the fallback is the reserved A4 sheet, so the card
-    // already has its final height while pdf.js loads.
+  // A PDF shows a page (the card's page, else page 1) instead of a generic
+  // file tile.
+  if (mode === "pdf" && resource.resourceType === "file" && resourceId !== null) {
     return (
-      <Suspense fallback={<PdfPendingSheet />}>
-        <ResourcePdfThumb fileId={resourceId} thumbnail={null} onError={markFailed} />
-      </Suspense>
+      <PdfPagePreview
+        fileId={resourceId}
+        page={resource.page}
+        thumbnail={thumbnail}
+        title={title}
+        pagePreview={pagePreview}
+        fallback={fallback}
+      />
     );
   }
 

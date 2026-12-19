@@ -24,3 +24,16 @@ export function framedThumbnailStyle(thumbnail: ThumbnailInfo): CSSProperties {
     aspectRatio: thumbnailAspect(thumbnail),
   };
 }
+
+/** The page to draw: the requested one when the document has it, else 1. */
+export function pdfThumbPage(page: number | null, numPages: number): number {
+  if (page === null || !Number.isInteger(page) || page < 1 || page > numPages) {
+    return 1;
+  }
+  return page;
+}
+
+/** Whether the server thumbnail (always page 1) may paint under the page. */
+export function showsFirstPage(page: number | null): boolean {
+  return page === null || page === 1;
+}

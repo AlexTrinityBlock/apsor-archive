@@ -1,6 +1,7 @@
 import {
   useEffect,
   useId,
+  useMemo,
   useRef,
   useState,
   type ReactNode,
@@ -26,6 +27,11 @@ import {
 } from "../../../lib/library-url";
 import { CitedChunk } from "../../viewer/component/CitedChunk";
 import { FileRenderer } from "../../viewer/component/FileViewer";
+import {
+  ViewerToolbarSlotContext,
+  useViewerToolbarSlot,
+  type ViewerToolbarSlot,
+} from "../../viewer/component/viewer-toolbar-slot";
 import { formatPageLabel, useChunkPages } from "../../viewer/hook/useChunkPages";
 import {
   ViewerErrorState,
@@ -63,6 +69,15 @@ function ResourceDialogShell({
   const titleId = useId();
   const dialogRef = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
+  // The viewer portals its own controls (PDF page and zoom, text wrap, sheet
+  // tabs...) into this header element instead of drawing a bar above the
+  // document. This header has no Download, so a viewer keeps its own.
+  const [toolbarElement, setToolbarElement] = useState<HTMLDivElement | null>(null);
+  const toolbarSlot = useMemo<ViewerToolbarSlot | null>(
+    () =>
+      toolbarElement === null ? null : { element: toolbarElement, offersDownload: false },
+    [toolbarElement],
+  );
 
   useScrollLock(true);
 
@@ -138,6 +153,7 @@ function ResourceDialogShell({
             <h2 id={titleId}>{title}</h2>
             <code>{meta}</code>
           </div>
+          <div ref={setToolbarElement} className="viewer-toolbar-slot" />
           <div className="chat-resource-modal__actions">
             {action}
             <button
@@ -152,7 +168,11 @@ function ResourceDialogShell({
           </div>
         </header>
         <div className="modal-body chat-resource-modal__body">
-          <div className="chat-resource-modal__stage">{children}</div>
+          <div className="chat-resource-modal__stage">
+            <ViewerToolbarSlotContext value={toolbarSlot}>
+              {children}
+            </ViewerToolbarSlotContext>
+          </div>
         </div>
       </div>
     </div>,
@@ -225,6 +245,9 @@ function FileResourceTabs({
     citations: t("chat.resource.citationsTab"),
   };
   const icons: Record<FileTab, IconName> = { full: "file", citations: "quote" };
+  // The viewer's header controls belong to the Full text tab; while Citations
+  // is open the hidden viewer keeps them in its own (hidden) inline bar.
+  const toolbarSlot = useViewerToolbarSlot();
 
   return (
     <>
@@ -258,13 +281,15 @@ function FileResourceTabs({
         className="chat-resource-modal__panel"
         hidden={tab !== "full"}
       >
-        <FileResourceBody
-          fileId={fileId}
-          chunk={chunk}
-          page={page}
-          fallbackTitle={fallbackTitle}
-          thumbnail={thumbnail}
-        />
+        <ViewerToolbarSlotContext value={tab === "full" ? toolbarSlot : null}>
+          <FileResourceBody
+            fileId={fileId}
+            chunk={chunk}
+            page={page}
+            fallbackTitle={fallbackTitle}
+            thumbnail={thumbnail}
+          />
+        </ViewerToolbarSlotContext>
       </div>
       {tab === "citations" ? (
         <div

@@ -10,6 +10,7 @@ import type { PPTXViewer as PptxViewerInstance } from "pptxviewjs";
 
 import { Button } from "../../component/Button";
 import { useI18n } from "../../i18n";
+import { ViewerControls } from "./ViewerControls";
 import { ChunkFallback } from "./ChunkFallback";
 import { ViewerErrorState, ViewerLoading } from "./ViewerStates";
 import { fetchViewerBinary, fileDownloadUrl } from "./viewer-utils";
@@ -262,7 +263,7 @@ export function PptxView({
         <span className="viewer-chip">{t("library.viewer.pptx.chip")}</span>
         <p>{t("library.viewer.pptx.notice")}</p>
       </div>
-      <div className="viewer-pptx__bar">
+      <ViewerControls className="viewer-pptx__bar">
         <div className="viewer-pptx__controls">
           <Button
             variant="ghost"
@@ -297,7 +298,7 @@ export function PptxView({
           </Button>
         </div>
         <span className="viewer-pptx__hint">{t("library.viewer.pptx.keyboardHint")}</span>
-      </div>
+      </ViewerControls>
       <div className="viewer-pptx__stage" ref={setContainerElement}>
         {!deckReady || !hasRendered ? (
           <div className="viewer-pptx__overlay">
