@@ -23,6 +23,11 @@ dependencies = [
     # Official Exa SDK (AsyncExa) for web search and contents.
     "exa-py>=2.30.0",
     "fastapi>=0.121.0",
+    # Official Google API client, auth, and OAuth libraries: the Google
+    # connector's sign-in, token refresh, Gmail, and Calendar calls.
+    "google-api-python-client>=2.204.1",
+    "google-auth>=2.63.7",
+    "google-auth-oauthlib>=1.6.0",
     # Official Google Gen AI SDK for native Gemini chat and vision endpoints.
     "google-genai>=3.12.0",
     "httpcore2>=2.13.1",
