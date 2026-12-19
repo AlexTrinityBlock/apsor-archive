@@ -26,14 +26,10 @@ of another model or dimension never score; a zero vector scores 0. There is no
 similarity threshold; ties keep ``id`` order.
 """
 
-import math
-import struct
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-# pgvector's limit for ``halfvec``.
-VECTOR_MAX_DIMENSION = 16000
-_HALF = struct.Struct("<e")
+from app.shared.unit_vector import VECTOR_MAX_DIMENSION, to_unit_half
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,26 +44,6 @@ class VectorQuery:
     model: str
     dimension: int
     vector: str
-
-
-def to_unit_half(values: Sequence[float]) -> list[float]:
-    """Return ``values`` as an fp16-rounded unit vector (see module doc).
-
-    A zero vector stays zero (it never scores). Raises ``ValueError`` for an
-    empty or over-long vector or a non-finite component, which PostgreSQL
-    would reject too.
-    """
-    if not values or len(values) > VECTOR_MAX_DIMENSION:
-        raise ValueError("embedding dimension out of range")
-    floats = [float(value) for value in values]
-    if not all(math.isfinite(value) for value in floats):
-        raise ValueError("embedding has a non-finite component")
-    largest = max(abs(value) for value in floats)
-    if largest == 0.0:
-        return [0.0] * len(floats)
-    scaled = [value / largest for value in floats]
-    norm = math.sqrt(math.fsum(value * value for value in scaled))
-    return [_HALF.unpack(_HALF.pack(value / norm))[0] for value in scaled]
 
 
 def half_literal(values: Sequence[float]) -> str:

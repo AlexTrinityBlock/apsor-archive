@@ -21,9 +21,6 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import cast
 
-from app.module.knowledge.domain.candidate_bm25_domain import (
-    candidate_bm25,
-)
 from app.module.knowledge.domain.contextual_retrieval_domain import compose_contextual_text
 from app.module.knowledge.exception.domain_error import (
     FileRecordNotFoundError,
@@ -48,6 +45,9 @@ from app.module.knowledge.schema.memory_schema import (
     RelatedReason,
 )
 from app.module.knowledge.service.cache_keys import user_cache_key, user_version_scope
+from app.shared.text.bm25 import (
+    candidate_bm25,
+)
 from app.shared.text.ngram import term_frequencies
 
 RRF_K = 60.0

@@ -431,6 +431,10 @@ export const chat = {
     badgeLooked: "Looked",
     badgeFailed: "Failed",
   },
+  toolSearch: {
+    searchLabel: "Searched tools",
+    getLabel: "Read tool definitions",
+  },
   urlDownload: {
     label: "Download",
     untitled: "Untitled download",

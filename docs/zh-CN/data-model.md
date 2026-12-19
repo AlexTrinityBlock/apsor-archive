@@ -500,6 +500,7 @@ mcp_server 1 --- * mcp_server_tool        mcp_lan_host（全局允许列表）
 - **列：** `server_id`、`name`、`title`、`description`、`input_schema`、`output_schema`、`annotations`、`position`、`definition_hash`（最近看到的规范化定义的 SHA-256）、`approved_hash`（账号所批准的那个）、`permission`（`allow`、`ask` 或 `off`）、`state`（`active` 或 `pending`）。
 - **不变式：** `(server_id, name)` 唯一。新出现或哈希改变的工具为 `pending`：模型看不到它，`mcp_call` 也会拒绝它，直到账号再次批准，所以服务器无法悄悄改变工具的行为。
 - **关联：** 复合 `(server_id, user_id)` 指向 `mcp_server`。
+- **工具搜索列：** `embedding`（halfvec 单位向量，可为空）、`embedding_model`（可为空）与 `embedding_hash`（可为空；计算该向量时所用的 `definition_hash`）。仅供实验性的工具搜索模式使用，并延后填充：当向量缺失，或其模型、维度、哈希与当前的嵌入模型及 `definition_hash` 不符时，视为过期并重新嵌入。若定义在期间改变，该次写入会被跳过。
 
 ### `mcp_lan_host`
 

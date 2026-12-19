@@ -712,6 +712,30 @@ A listing with non-empty `arguments`, or a call without both `server` and `tool`
 
 ---
 
+## Tool search mode (experimental)
+
+**Purpose.** A long tool list costs context on every turn. With `APSOR_AGENT_TOOL_SEARCH_ENABLED=true` (default `false`; see `configuration.md`) the model receives only three tools and finds the rest by searching. With the flag off, nothing changes: the request and everything stored are exactly as before.
+
+**Tool ids.** A built-in tool's id is its name, such as `read_file`. An MCP tool's id is `mcp.<server>.<tool>`. The `mcp` tool and the three meta tools below are never ids. A tool withheld from the run (for example web tools with no provider, or an MCP tool that is pending, off, or on a disabled server) is never searchable.
+
+| Tool | Parameters | Result |
+|---|---|---|
+| `search_tools` | `query` (1–500 characters); optional `limit` (1–30, default `APSOR_AGENT_TOOL_SEARCH_MAX_RESULTS`, 10) and `offset` (0 or more) | One page of hits, best first: `limit` tools after skipping `offset`, so the model can widen recall or page on; `more="true"` says ranked tools follow. Each hit is a tool id and a few-word purpose; MCP hits also say `source="mcp"` and `runs`. The cap of 30 bounds one result, never which tools rank. |
+| `get_tools` | `ids` (1–5 tool ids) | The full description and parameter schema of each tool. An unknown id is answered in place with `error="unknown_tool"`. |
+| `call_tool` | `id`, `arguments` (object) | Runs one tool by id. |
+
+**Ranking.** The query and every tool (id, purpose, description, and parameter names and descriptions) are embedded; the vector order is fused with a BM25 order over the same texts by reciprocal rank fusion (RRF), and the top N are returned. There is no score threshold. When no embedding model is configured or embedding fails, ranking is BM25 only and the result says `ranking="lexical"`.
+
+**Reading before calling.** A hit shows only the purpose. The model reads a tool with `get_tools` before its first call. For an MCP tool the result keeps the same untrusted framing and `runs` hint as `mcp` (see below), so an approval-gated tool is announced before it is called.
+
+**How a call runs.** `call_tool` is rewritten into the real call before the assistant entry is stored: `call_tool(id="read_file", arguments=A)` becomes `read_file(A)`, and `call_tool(id="mcp.weather.forecast", arguments=A)` becomes `mcp(server="weather", tool="forecast", arguments=A)`. Approvals, MCP permissions, rate limits, tool cards, and history therefore behave exactly as for a direct call. An invalid id, an id outside the run's searchable tools, or malformed arguments leaves the call as `call_tool` and returns an error that says to use `search_tools` or `get_tools`; a built-in tool that fails validation appends its parameter schema. A direct call of a searchable built-in tool by its own name is still accepted.
+
+**Embeddings.** Built-in tool vectors are computed on demand and cached in process memory, keyed by embedding model, dimension, and a hash of the tool's index text. MCP tool vectors are stored on the `mcp_server_tool` row and re-embedded lazily when the model, the dimension, or the tool's definition changes (see `data-model.md`).
+
+**Approval.** None of its own: the tool that `call_tool` runs applies its own rule.
+
+---
+
 ## Glossary
 
 - **Chunk:** one passage of a file's extracted text; the unit of search and reading.

@@ -164,10 +164,19 @@ from app.module.agent.domain.tool_catalog import (
     latest_tool_definitions,
     tool_status_explained,
 )
+from app.module.agent.domain.tool_search_domain import (
+    CALL_TOOL_NAME,
+    GET_TOOLS_NAME,
+    META_TOOL_NAMES,
+    SEARCH_TOOLS_NAME,
+    Unwrapped,
+    meta_tool_definitions,
+)
 from app.module.agent.domain.user_profile_domain import UserProfile
 from app.module.agent.domain.xml_domain import (
     attributes,
     clip,
+    clip_markup,
     clipped_text,
     xml_text,
 )
@@ -236,7 +245,11 @@ from app.module.agent.service.context_token_meter import ContextMeasure, Context
 from app.module.agent.service.file_approval import DECLINED_CODE as FILE_DECLINED_CODE
 from app.module.agent.service.file_approval import DECLINED_DETAIL as FILE_DECLINED_DETAIL
 from app.module.agent.service.system_prompt_service import SystemPromptService
-from app.module.agent.service.tool_registry import AgentToolRegistry
+from app.module.agent.service.tool_registry import (
+    TOOL_ARGUMENT_ERROR_CODES,
+    AgentToolRegistry,
+)
+from app.module.agent.service.tool_search_service import ToolSearchService
 from app.module.knowledge.exception.domain_error import (
     CATEGORY_AUTH_FAILED,
     CATEGORY_EMPTY_RESPONSE,
@@ -282,6 +295,8 @@ _PROVIDER_MAX_RETRIES = 3
 # step budget on the same invalid arguments. Any other tool outcome resets the
 # streak.
 _INVALID_ARGUMENT_ERROR_CODES = frozenset({"invalid_tool_arguments"})
+# Errors after which tool search mode appends the built-in tool's schema.
+_SCHEMA_HINT_ERROR_CODES = frozenset({"invalid_tool_arguments", *TOOL_ARGUMENT_ERROR_CODES})
 _INVALID_ARGUMENTS_NOTICE_THRESHOLD = 2
 _INVALID_ARGUMENTS_TEXT_ONLY_THRESHOLD = 3
 # ``context_used`` renders its own estimate, so the trailing status block needs
@@ -398,8 +413,15 @@ class AgentService:
         endpoint_label: str = "",
         endpoint_name: str = "",
         cpu_runner: CpuRunner = run_inline,
+        tool_search: ToolSearchService | None = None,
     ) -> None:
         self.repository = repository
+        # Tool search mode (experimental, APSOR_AGENT_TOOL_SEARCH_ENABLED):
+        # the provider gets only the meta tools and finds the rest by search.
+        # ``None`` keeps the normal tool list, byte for byte.
+        self.tool_search = tool_search
+        # The offered built-in definitions tool search ranks this request.
+        self._searchable_definitions: tuple[dict[str, Any], ...] = ()
         # The process's bounded CPU pool (``state.cpu_runner``): the stored
         # transcript's JSON is decoded there, off the event loop.
         self.cpu_runner = cpu_runner
@@ -912,9 +934,7 @@ class AgentService:
         if conversation is None:
             raise AgentConversationNotFoundError(conversation_id)
         if after_id is not None and before_id is not None:
-            raise AgentInvalidEntryError(
-                "Use after_id or before_id, not both."
-            )
+            raise AgentInvalidEntryError("Use after_id or before_id, not both.")
         total = await self.repository.count_entries(conversation_id)
         if before_id is not None:
             entries, has_previous = await self.repository.list_entries_before(
@@ -1491,9 +1511,7 @@ class AgentService:
         if latest_compaction is None:
             return True
         boundary = [
-            entry
-            for entry in transcript
-            if entry.id <= latest_compaction or is_carried_copy(entry)
+            entry for entry in transcript if entry.id <= latest_compaction or is_carried_copy(entry)
         ]
         # What joined since the boundary, counted as one slice with one source;
         # the difference of two measures only when that slice is not clean.
@@ -1584,9 +1602,7 @@ class AgentService:
             return {}
         available = getattr(registry, "mcp_available", None)
         usable = bool(available is not None and await available())
-        reasons = (
-            {} if usable else {name: REASON_NO_MCP_SERVER for name in sorted(MCP_TOOL_NAMES)}
-        )
+        reasons = {} if usable else {name: REASON_NO_MCP_SERVER for name in sorted(MCP_TOOL_NAMES)}
         cache[run_id] = reasons
         return reasons
 
@@ -1599,12 +1615,14 @@ class AgentService:
         preview = getattr(self.tool_registry, "file_change_preview", None)
         if preview is None:
             return None, None
-        result: tuple[dict[str, Any] | None, ToolOutcome | None] = await preview(
-            name, arguments
-        )
+        result: tuple[dict[str, Any] | None, ToolOutcome | None] = await preview(name, arguments)
         return result
 
     async def _call_needs_approval(self, call: ChatToolCall) -> bool:
+        if getattr(self, "tool_search", None) is not None and call.name in META_TOOL_NAMES:
+            # search_tools and get_tools only read; an unresolved call_tool
+            # runs nothing.
+            return False
         check = getattr(self.tool_registry, "call_needs_approval", None)
         if check is None:
             return bool(self.tool_registry.requires_confirmation(call.name, call.arguments))
@@ -1623,9 +1641,7 @@ class AgentService:
         replayed history stay verbatim. Tools withheld this run are reported,
         each with its reason, for the trailing status block.
         """
-        latest = latest_tool_definitions(
-            context.tools, companion=_has_companion_persona(context)
-        )
+        latest = latest_tool_definitions(context.tools, companion=_has_companion_persona(context))
         if latest != context.tools:
             context = replace(
                 context,
@@ -1652,17 +1668,136 @@ class AgentService:
         )
         self._withheld_tools = tuple(tool.name for tool in self._withheld)
         unavailable = set(reasons)
+        tool_search: ToolSearchService | None = getattr(self, "tool_search", None)
+        if tool_search is not None and context.tools:
+            return self._tool_search_context(context, unavailable, tool_search)
         if not self._withheld:
             return context
-        offered = [
-            tool for tool in context.tools if _tool_definition_name(tool) not in unavailable
-        ]
+        offered = [tool for tool in context.tools if _tool_definition_name(tool) not in unavailable]
         # The prefix hash describes what the provider actually receives.
         return replace(
             context,
             tools=offered,
             cache_prefix_hash=prefix_hash(context.system_message, offered),
         )
+
+    def _tool_search_context(
+        self,
+        context: ProviderContext,
+        unavailable: set[str],
+        tool_search: ToolSearchService,
+    ) -> ProviderContext:
+        """Send only the meta tools; the offered tools become the searchable set.
+
+        The withheld tools are reported exactly as without tool search; the
+        offered ones (with their companion-aware definitions) are what
+        search_tools ranks, get_tools reads, and call_tool may run.
+        """
+        self._searchable_definitions = tuple(
+            tool for tool in context.tools if _tool_definition_name(tool) not in unavailable
+        )
+        meta = meta_tool_definitions(tool_search.max_results)
+        return replace(
+            context,
+            tools=meta,
+            cache_prefix_hash=prefix_hash(context.system_message, meta),
+        )
+
+    async def _unwrap_tool_calls(self, result: ChatResult) -> ChatResult:
+        """Rewrite each valid ``call_tool`` into the real call (tool search mode).
+
+        Runs before the assistant entry is stored, so the transcript, the
+        approval cards, MCP permissions, and the tool cards all see the real
+        tool: a built-in id becomes that tool, an MCP id ``mcp(server, tool,
+        arguments)``. The call id and provider state are kept. A call that
+        cannot be resolved stays ``call_tool`` and its execution explains why.
+        """
+        tool_search: ToolSearchService | None = getattr(self, "tool_search", None)
+        if tool_search is None or not any(
+            call.name == CALL_TOOL_NAME for call in result.tool_calls
+        ):
+            return result
+        definitions = getattr(self, "_searchable_definitions", ())
+        calls: list[ChatToolCall] = []
+        for call in result.tool_calls:
+            if call.name != CALL_TOOL_NAME:
+                calls.append(call)
+                continue
+            unwrapped = await tool_search.unwrap(
+                call.arguments,
+                parse_error=call.parse_error,
+                definitions=definitions,
+            )
+            if unwrapped.name is None or unwrapped.arguments is None:
+                calls.append(call)
+                continue
+            calls.append(
+                replace(
+                    call,
+                    name=unwrapped.name,
+                    arguments=unwrapped.arguments,
+                    raw_arguments=json.dumps(
+                        unwrapped.arguments,
+                        ensure_ascii=False,
+                        sort_keys=True,
+                        separators=(",", ":"),
+                    ),
+                    parse_error=None,
+                )
+            )
+        return replace(result, tool_calls=calls)
+
+    async def _tool_search_outcome(self, call: ChatToolCall) -> ToolOutcome | None:
+        """Run a meta tool in the service; ``None`` for every other call.
+
+        search_tools and get_tools only read, so they never need approval. A
+        ``call_tool`` that reaches execution could not be resolved and
+        returns its error.
+        """
+        tool_search: ToolSearchService | None = getattr(self, "tool_search", None)
+        if tool_search is None or call.name not in META_TOOL_NAMES:
+            return None
+        definitions = getattr(self, "_searchable_definitions", ())
+        if call.parse_error is not None and call.name != CALL_TOOL_NAME:
+            return tool_search.invalid_call(
+                Unwrapped(error_code="invalid_tool_arguments", error=call.parse_error),
+                call.name,
+            )
+        if call.name == SEARCH_TOOLS_NAME:
+            return await tool_search.search(call.arguments, definitions)
+        if call.name == GET_TOOLS_NAME:
+            return await tool_search.get(call.arguments, definitions)
+        unwrapped = await tool_search.unwrap(
+            call.arguments,
+            parse_error=call.parse_error,
+            definitions=definitions,
+        )
+        if unwrapped.name is not None:
+            # Resolvable now (a tool became usable after the step was
+            # stored); the stored call still says call_tool, so ask again.
+            unwrapped = Unwrapped(
+                error_code="call_tool_retry",
+                error="This tool is available now; send the same call_tool again.",
+            )
+        return tool_search.invalid_call(unwrapped, call.name)
+
+    def _with_parameters_hint(self, call: ChatToolCall, outcome: ToolOutcome) -> ToolOutcome:
+        """Append the tool's schema to a built-in call that failed validation.
+
+        In tool search mode the model may call a tool it never read with
+        get_tools; the schema in the error lets it repair the call at once.
+        """
+        tool_search: ToolSearchService | None = getattr(self, "tool_search", None)
+        if (
+            tool_search is None
+            or outcome.status != "error"
+            or outcome.error_code not in _SCHEMA_HINT_ERROR_CODES
+        ):
+            return outcome
+        hint = tool_search.parameters_hint(call.name, getattr(self, "_searchable_definitions", ()))
+        if hint is None:
+            return outcome
+        return replace(outcome, content=outcome.content + hint)
 
     def _agent_compaction_draft(
         self,
@@ -1850,9 +1985,7 @@ class AgentService:
         }
         draft = EntryDraft(
             kind=KIND_NOTICE,
-            messages=[
-                {"role": "user", "content": render_failure_record(details, action=action)}
-            ],
+            messages=[{"role": "user", "content": render_failure_record(details, action=action)}],
             data=data,
         )
         try:
@@ -2347,9 +2480,7 @@ class AgentService:
                 step > SELF_COMPACTION_MAX_TOOL_STEPS
                 or measure.tokens >= self.config.compaction_threshold_tokens
             )
-            agent_status = self._agent_status_message(
-                context, retry_notice=None, measure=measure
-            )
+            agent_status = self._agent_status_message(context, retry_notice=None, measure=measure)
             yield _compaction_progress_event(
                 run_key,
                 phase=COMPACTION_PHASE_NOTE if text_only else COMPACTION_PHASE_WORKING,
@@ -2402,6 +2533,7 @@ class AgentService:
                     {"entry_id": state.last_entry_id, "usage": {}, "finish_reason": "error"},
                 )
                 return
+            result = await self._unwrap_tool_calls(result)
             raw_finish = (result.finish_reason or "").lower()
             runs_tools = _normalize_finish(result) == "tool_calls" and not text_only
             calls = list(result.tool_calls) if runs_tools else []
@@ -2878,9 +3010,7 @@ class AgentService:
                         # already emitted) keeps the actionable output_limit code.
                         completion_error = AgentOutputLimitError()
                     else:
-                        completion_error = RuntimeError(
-                            "truncated or malformed completion"
-                        )
+                        completion_error = RuntimeError("truncated or malformed completion")
                     if not isinstance(completion_error, AgentOutputLimitError):
                         escalated, last_entry_id = await self._maybe_escalate(
                             turn,
@@ -2938,6 +3068,7 @@ class AgentService:
 
                 completed_steps += 1
                 recovery_used = False
+                result = await self._unwrap_tool_calls(result)
                 logger.info(
                     "agent step completed run_id=%s conversation_id=%s step=%d "
                     "duration_ms=%d finish_reason=%s text_chars=%d "
@@ -3080,13 +3211,10 @@ class AgentService:
                         },
                     )
                     plot_title = (
-                        _plot_title_key(call.arguments)
-                        if call.name == "render_plot"
-                        else None
+                        _plot_title_key(call.arguments) if call.name == "render_plot" else None
                     )
                     if plot_title is not None and (
-                        plot_title in rendered_plot_titles
-                        or plot_title in batch_plot_titles
+                        plot_title in rendered_plot_titles or plot_title in batch_plot_titles
                     ):
                         # The same title already rendered in this run. Suppress
                         # the call so the UI cannot show a second identical chart.
@@ -3113,7 +3241,10 @@ class AgentService:
                                 parse_error=call.parse_error,
                             )
                             if validation_error is not None:
-                                planned[index] = (call, validation_error)
+                                planned[index] = (
+                                    call,
+                                    self._with_parameters_hint(call, validation_error),
+                                )
                                 continue
                             if call.name in FILE_CHANGE_TOOLS:
                                 # A dry run decides the card; a call that would
@@ -3122,7 +3253,10 @@ class AgentService:
                                     call.name, validated or {}
                                 )
                                 if doomed is not None:
-                                    planned[index] = (call, doomed)
+                                    planned[index] = (
+                                        call,
+                                        self._with_parameters_hint(call, doomed),
+                                    )
                                     continue
                                 if preview is not None:
                                     file_previews[index] = preview
@@ -3375,9 +3509,7 @@ class AgentService:
             )
         finally:
             if not terminal:
-                await self._best_effort_cancel(
-                    turn, _settled_entry_id(last_entry_id, compaction)
-                )
+                await self._best_effort_cancel(turn, _settled_entry_id(last_entry_id, compaction))
 
     async def collect_turn(self, turn: AgentTurnState) -> AgentTurnResultSchema:
         """Consume a turn and return its completed durable state as JSON."""
@@ -3609,19 +3741,22 @@ class AgentService:
             len(call.raw_arguments),
         )
         try:
-            outcome = await self.tool_registry.execute(
-                call.name,
-                call.arguments,
-                call_id=call.call_id,
-                max_chars=self.config.tool_result_max_chars(
-                    self._chars_per_token(), share=share
-                ),
-                parse_error=call.parse_error,
-                approved=approved,
-                plot_limits=self._plot_limits(),
-                companion=self._companion_turn,
-                vision_enabled=self._vision_enabled(),
-            )
+            searched = await self._tool_search_outcome(call)
+            max_chars = self.config.tool_result_max_chars(self._chars_per_token(), share=share)
+            if searched is not None:
+                outcome = _bounded_outcome(searched, max_chars)
+            else:
+                outcome = await self.tool_registry.execute(
+                    call.name,
+                    call.arguments,
+                    call_id=call.call_id,
+                    max_chars=max_chars,
+                    parse_error=call.parse_error,
+                    approved=approved,
+                    plot_limits=self._plot_limits(),
+                    companion=self._companion_turn,
+                    vision_enabled=self._vision_enabled(),
+                )
         except Exception:
             logger.exception(
                 "agent tool crashed tool=%s call_id=%s duration_ms=%d",
@@ -3630,6 +3765,7 @@ class AgentService:
                 int((time.monotonic() - started) * 1000),
             )
             raise
+        outcome = self._with_parameters_hint(call, outcome)
         logger.info(
             "agent tool completed tool=%s call_id=%s status=%s "
             "error_code=%s duration_ms=%d result_chars=%d",
@@ -3955,8 +4091,7 @@ class AgentService:
             "injected": injected,
             "agent_status": agent_status,
             "withheld": [
-                {"tool": tool.name, "group": tool.group, "reason": tool.reason}
-                for tool in withheld
+                {"tool": tool.name, "group": tool.group, "reason": tool.reason} for tool in withheld
             ],
         }
 
@@ -4009,13 +4144,10 @@ class AgentService:
         def render(used: int) -> str:
             return render_agent_status(
                 AgentStatus(
-                    tool_result_text_max_chars=self.config.tool_result_max_chars(
-                        chars_per_token
-                    ),
+                    tool_result_text_max_chars=self.config.tool_result_max_chars(chars_per_token),
                     parallel_tool_results_text_max_chars_total=(
                         self.config.tool_result_max_chars(chars_per_token)
-                        if self.config.parallel_tools_enabled
-                        and self.config.max_parallel_tools > 1
+                        if self.config.parallel_tools_enabled and self.config.max_parallel_tools > 1
                         else None
                     ),
                     user_viewed_app_page_text_max_chars=self.config.max_page_context_chars,
@@ -4407,10 +4539,7 @@ class AgentService:
         if isinstance(error, AiNotConfiguredError):
             if self._model_status == "inactive":
                 code = "provider_inactive"
-                detail = (
-                    "The assigned chat endpoint is not active or has no usable "
-                    "API key."
-                )
+                detail = "The assigned chat endpoint is not active or has no usable API key."
             elif self._model_status == "missing":
                 code = "model_not_assigned"
                 detail = "No chat model is assigned to this account."
@@ -4432,16 +4561,10 @@ class AgentService:
             type(error).__name__ if error is not None else "unknown",
             isinstance(error, AiProviderError) and error.retryable,
             error.status_code if isinstance(error, AiProviderError) else None,
-            (error.provider_request_id if isinstance(error, AiProviderError) else None)
-            or "-",
-            (error.provider_error_code if isinstance(error, AiProviderError) else None)
-            or "-",
+            (error.provider_request_id if isinstance(error, AiProviderError) else None) or "-",
+            (error.provider_error_code if isinstance(error, AiProviderError) else None) or "-",
             redact(str(error), None) if error is not None else "unknown",
-            exc_info=(
-                (type(error), error, error.__traceback__)
-                if error is not None
-                else None
-            ),
+            exc_info=((type(error), error, error.__traceback__) if error is not None else None),
         )
         if not isinstance(error, AiNotConfiguredError):
             provider = provider_error_details(
@@ -4467,9 +4590,7 @@ class AgentService:
         if record and provider:
             # The failed entry is left out of later requests; this record is
             # what keeps the failure in the agent's context.
-            entry_id = await self._append_failure_record(
-                turn, entry_id, provider, action="stopped"
-            )
+            entry_id = await self._append_failure_record(turn, entry_id, provider, action="stopped")
         return entry_id, code, detail, provider
 
     def _failure_headline(
@@ -5283,12 +5404,9 @@ _FAILURE_HEADLINES: dict[str, str] = {
         "will not help; the details show what it objected to."
     ),
     CATEGORY_RATE_LIMITED: (
-        "The provider of {endpoint} is rate-limiting requests. Wait a minute, "
-        "then try again."
+        "The provider of {endpoint} is rate-limiting requests. Wait a minute, then try again."
     ),
-    CATEGORY_OVERLOADED: (
-        "The provider of {endpoint} is overloaded. Try again in a moment."
-    ),
+    CATEGORY_OVERLOADED: ("The provider of {endpoint} is overloaded. Try again in a moment."),
     CATEGORY_SERVER_ERROR: (
         "The provider of {endpoint} had a server error. Try again in a moment."
     ),
@@ -5426,6 +5544,17 @@ def _duplicate_plot_outcome(title: object) -> ToolOutcome:
             "title": safe_title,
             "duplicate": True,
         },
+    )
+
+
+def _bounded_outcome(outcome: ToolOutcome, max_chars: int) -> ToolOutcome:
+    """Clip a meta tool result to the call's share of the tool-result budget."""
+    if len(outcome.content) <= max_chars:
+        return outcome
+    return replace(
+        outcome,
+        content=clip_markup(outcome.content, max_chars, reason="tool_result_text_max_chars"),
+        data={**outcome.data, "truncated": True},
     )
 
 

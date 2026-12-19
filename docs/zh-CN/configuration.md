@@ -828,6 +828,17 @@ Pydantic 和匹配的 PostgreSQL 检查约束会强制执行范围以及一条�
 的 SSE 运行会保留它启动时的快照；后续运行使用更改后的设置。后端契约描述于
 `backend/README.md`。
 
+### 工具搜索模式（实验性）
+
+这两个环境变量会让智能体改用工具搜索模式，说明见 `agent-tools.md`。它们在启动时读取，不存放于 PostgreSQL，也不会显示在“设置”中。
+
+| 变量 | 默认值 | 范围 | 作用 |
+|---|---|---|---|
+| `APSOR_AGENT_TOOL_SEARCH_ENABLED` | `false` | 布尔值；实验性 | `true` 时，模型只会拿到 `search_tools`、`get_tools` 与 `call_tool`，而不是完整的工具列表。`false` 时行为完全不变。 |
+| `APSOR_AGENT_TOOL_SEARCH_MAX_RESULTS` | `10` | 1–30 | 模型没有传 `limit` 时，`search_tools` 返回的工具 id 数量。 |
+
+工具搜索使用已配置的嵌入模型对工具排序；没有可用的嵌入模型时，退回按词汇排序。
+
 ### 事件循环与 CPU 线程池
 
 | 变量 | 默认值 | 用途 |

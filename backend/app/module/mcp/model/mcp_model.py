@@ -29,6 +29,7 @@ from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.infrastructure.database.base import Base
+from app.infrastructure.database.unit_half_vector import UnitHalfVector
 from app.shared.time import utcnow
 
 
@@ -186,6 +187,14 @@ class McpServerToolModel(Base):
         default=utcnow,
         server_default=text("now()"),
     )
+    # The agent's tool search (experimental, APSOR_AGENT_TOOL_SEARCH_ENABLED):
+    # the tool's index text as an fp16 unit vector, the embedding model that
+    # wrote it, and the ``definition_hash`` it was computed from. Filled lazily
+    # at search time; a vector of another model, dimension, or definition is
+    # stale and embedded again. A changed definition needs no reset here.
+    embedding: Mapped[list[float] | None] = mapped_column(UnitHalfVector(), nullable=True)
+    embedding_model: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    embedding_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
 
 class McpLanHostModel(Base):

@@ -16,6 +16,7 @@ import asyncio
 import logging
 import time
 from collections import deque
+from collections.abc import Sequence
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from typing import Any, Literal
@@ -63,6 +64,8 @@ from app.module.mcp.schema.mcp_agent_schema import (
     McpAgentContentPart,
     McpAgentServer,
     McpAgentTool,
+    McpSearchableTool,
+    McpToolEmbedding,
 )
 from app.module.mcp.service.connection import decrypt_headers, endpoint_for, lan_patterns
 from app.shared.time import utcnow
@@ -375,6 +378,59 @@ class McpAgentService:
         except Exception:
             logger.warning("mcp listing refresh failed for server %s", target.server_id)
             raise
+
+    async def searchable_tools(self) -> list[McpSearchableTool]:
+        """The usable tools (as ``catalog()`` shows them) with their stored vectors.
+
+        Read from the stored catalog in one short owner session; no server is
+        asked, so a search never waits on the network.
+        """
+        async with self.store() as repo:
+            servers = [server for server in await repo.list_servers() if server.enabled]
+            by_id = {server.id: server for server in servers}
+            tools = await repo.list_tools(list(by_id))
+            return [
+                McpSearchableTool(
+                    server_slug=by_id[tool.server_id].slug,
+                    name=tool.name,
+                    title=tool.title,
+                    description=tool.description,
+                    permission=(
+                        "allow" if _permission(tool, by_id[tool.server_id]) == "allow" else "ask"
+                    ),
+                    read_only=is_read_only(tool.annotations),
+                    destructive=is_destructive(tool.annotations),
+                    definition_hash=tool.definition_hash,
+                    input_schema=tool.input_schema,
+                    embedding=list(tool.embedding) if tool.embedding is not None else None,
+                    embedding_model=tool.embedding_model,
+                    embedding_hash=tool.embedding_hash,
+                )
+                for tool in tools
+                if _visible(tool, by_id[tool.server_id])
+            ]
+
+    async def store_tool_embeddings(self, items: Sequence[McpToolEmbedding]) -> None:
+        """Store tool search vectors in one owner session, each guarded by its hash.
+
+        A tool whose definition changed (or that vanished) since it was read
+        is skipped; its next search embeds the new definition.
+        """
+        if not items:
+            return
+        async with self.store() as repo:
+            servers = {server.slug: server.id for server in await repo.list_servers()}
+            for item in items:
+                server_id = servers.get(item.server_slug)
+                if server_id is None:
+                    continue
+                await repo.store_tool_embedding(
+                    server_id,
+                    item.name,
+                    definition_hash=item.definition_hash,
+                    embedding=item.embedding,
+                    model=item.model,
+                )
 
     async def has_usable_tools(self) -> bool:
         return any(server.tools for server in await self.catalog())

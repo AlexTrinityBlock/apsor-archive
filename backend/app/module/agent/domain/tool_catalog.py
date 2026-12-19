@@ -454,6 +454,8 @@ class ToolSpec:
     # A retired tool still validates and runs for conversations that froze it,
     # but is never offered to a new conversation nor listed in the catalog.
     retired: bool = False
+    # The few-word purpose shown in tool search hits; never part of the tool definition.
+    summary: str = ""
 
     def parameters(self, *, companion: bool = True) -> dict[str, Any]:
         """Return a compact, deterministic JSON schema for the arguments."""
@@ -518,6 +520,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
             "choice."
         ),
         args_model=SearchKnowledgeScopedArgs,
+        summary="Search archive files, memories, and past chats",
     ),
     ToolSpec(
         name="read_file",
@@ -532,6 +535,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
             "PPTX, XLSX, images) read as extracted text."
         ),
         args_model=ReadFileArgs,
+        summary="Read or grep one archive file",
     ),
     ToolSpec(
         name="read_timeline",
@@ -544,6 +548,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
             "time, then, while a librarian speaks, her past replies in the window."
         ),
         args_model=ReadTimelineScopedArgs,
+        summary="Browse memories and files by date",
     ),
     ToolSpec(
         name="read_path",
@@ -553,6 +558,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
             "fuzzy_search is only a fallback when the exact path is unknown."
         ),
         args_model=ReadPathArgs,
+        summary="List folders and files in File Library",
     ),
     ToolSpec(
         name="read_memory",
@@ -564,6 +570,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
             "result shows."
         ),
         args_model=ReadMemoryScopedArgs,
+        summary="Read one whole memory by id",
     ),
     ToolSpec(
         name="read_summary",
@@ -573,6 +580,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
             "wording, read the memories with read_memory or read_timeline."
         ),
         args_model=ReadSummaryArgs,
+        summary="Read one periodic summary",
     ),
     ToolSpec(
         name="history_message",
@@ -584,6 +592,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
             "replies."
         ),
         args_model=HistoryMessageScopedArgs,
+        summary="Read or grep past conversation messages",
     ),
     ToolSpec(
         name="save_memory",
@@ -598,6 +607,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
             "retiring your own memories. Story memories are read-only."
         ),
         args_model=SaveMemoryArgs,
+        summary="Save or retire a memory",
         requires_confirmation=True,
     ),
     ToolSpec(
@@ -618,6 +628,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
             "only what the user asked for or clearly wants. " + _APPROVAL_NOTE
         ),
         args_model=TextEditArgs,
+        summary="Create or edit a text file",
     ),
     ToolSpec(
         name=MOVE_TOOL_NAME,
@@ -631,6 +642,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
             "what the user asked for or clearly wants. " + _APPROVAL_NOTE
         ),
         args_model=MoveFileDirectoryArgs,
+        summary="Move or rename files and folders",
     ),
     ToolSpec(
         name="trash",
@@ -645,6 +657,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
             "when the owner's Librarian access settings ask for it."
         ),
         args_model=TrashArgs,
+        summary="Delete, list, or restore paper basket items",
         required_fields=("action",),
     ),
     ToolSpec(
@@ -659,6 +672,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
             "it is ready. " + _APPROVAL_NOTE
         ),
         args_model=DownloadUrlArgs,
+        summary="Download a web URL into File Library",
     ),
     ToolSpec(
         name="present_resource",
@@ -685,6 +699,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
             "write 15% as 15/100. No variables, strings, or symbolic algebra."
         ),
         args_model=CalculateArgs,
+        summary="Evaluate arithmetic precisely",
     ),
     ToolSpec(
         name="render_plot",
@@ -701,6 +716,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
             "succeeds, explain the chart in text."
         ),
         args_model=RenderPlotArgs,
+        summary="Draw a Plotly chart in chat",
     ),
     ToolSpec(
         name="web_search",
@@ -713,6 +729,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
             "[web:w3]; web results are never archive evidence."
         ),
         args_model=WebSearchArgs,
+        summary="Search the web",
         requires_confirmation=False,
         required_fields=("query", "objective"),
     ),
@@ -725,6 +742,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
             "[web:w3]."
         ),
         args_model=WebFetchArgs,
+        summary="Fetch a web page as Markdown",
         requires_confirmation=False,
     ),
     ToolSpec(
@@ -752,6 +770,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
             "instead of answering."
         ),
         args_model=CompanionActionArgs,
+        summary="Make the companion perform a gesture",
     ),
     ToolSpec(
         name="mcp_tools",
@@ -813,6 +832,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
             "and never archive evidence. Do not repeat an identical failing call."
         ),
         args_model=McpArgs,
+        summary="Use the owner's connected MCP tools",
     ),
 )
 

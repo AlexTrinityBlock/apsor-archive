@@ -417,6 +417,10 @@ export const chat = {
     badgeLooked: "已查看",
     badgeFailed: "失敗",
   },
+  toolSearch: {
+    searchLabel: "搜尋工具",
+    getLabel: "讀取工具定義",
+  },
   urlDownload: {
     label: "下載",
     untitled: "未命名的下載",

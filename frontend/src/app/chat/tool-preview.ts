@@ -428,6 +428,20 @@ function timelinePreview(data: JsonRecord): ToolPreview {
   };
 }
 
+/** `search_tools`: each hit's tool id with its purpose, both shown verbatim. */
+function toolSearchPreview(data: JsonRecord): ToolPreview {
+  const items: ToolPreviewExcerpt[] = recordList(data.hits).flatMap((hit) => {
+    const id = stringValue(hit.id);
+    return id
+      ? [{ label: id, title: null, excerpt: clean(stringValue(hit.purpose) ?? "") }]
+      : [];
+  });
+  if (items.length === 0) {
+    return { kind: "none" };
+  }
+  return { kind: "excerpts", items, total: items.length };
+}
+
 function calculationPreview(data: JsonRecord): ToolPreview {
   const calculation = readCalculationResult(data);
   if (calculation) {
@@ -516,6 +530,8 @@ export function buildToolPreview(
       return historyPreview(data);
     case "read_timeline":
       return timelinePreview(data);
+    case "search_tools":
+      return toolSearchPreview(data);
     case "calculate":
       return calculationPreview(data);
     default:

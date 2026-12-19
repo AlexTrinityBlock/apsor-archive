@@ -710,6 +710,30 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 
 ---
 
+## 工具搜尋模式（實驗性）
+
+**用途。** 過長的工具清單每一輪都會占用上下文。設定 `APSOR_AGENT_TOOL_SEARCH_ENABLED=true`（預設 `false`；見 `configuration.md`）後，模型只會拿到三個工具，其餘工具靠搜尋找到。旗標關閉時一切不變：送出的請求與所有儲存內容都與原來完全相同。
+
+**工具 id。** 內建工具的 id 就是其名稱，例如 `read_file`。MCP 工具的 id 是 `mcp.<server>.<tool>`。`mcp` 工具與下列三個元工具本身絕不會成為 id。該次執行中被隱藏的工具（例如沒有提供者時的網路工具，或處於待核准、Off，或所屬伺服器已停用的 MCP 工具）絕不會被搜尋到。
+
+| 工具 | 參數 | 結果 |
+|---|---|---|
+| `search_tools` | `query`（1–500 個字元）；選填 `limit`（1–30，預設為 `APSOR_AGENT_TOOL_SEARCH_MAX_RESULTS`，即 10）與 `offset`（0 以上） | 一頁結果，最佳者在前：跳過 `offset` 筆後取 `limit` 筆，讓模型擴大召回或翻到下一頁；`more="true"` 表示後面還有排序好的工具。每筆是一個工具 id 加上幾個字的用途；MCP 結果還會帶 `source="mcp"` 與 `runs`。上限 30 只限制單次結果的長度，不影響哪些工具參與排序。 |
+| `get_tools` | `ids`（1–5 個工具 id） | 每個工具的完整描述與參數 schema。未知的 id 會就地以 `error="unknown_tool"` 回應。 |
+| `call_tool` | `id`、`arguments`（物件） | 依 id 執行一個工具。 |
+
+**排序。** 查詢與每個工具（id、用途、描述，以及參數名稱與描述）都會被嵌入；向量排序會與同一批文字上的 BM25 排序以倒數排名融合（RRF）合併，回傳前 N 筆。沒有分數門檻。未設定嵌入模型或嵌入失敗時，只用 BM25 排序，結果會標示 `ranking="lexical"`。
+
+**先讀再呼叫。** 搜尋結果只顯示用途。模型在首次呼叫前會先用 `get_tools` 讀取該工具。對 MCP 工具，結果保留與 `mcp` 相同的不受信任標示與 `runs` 提示（見下文），所以需要核准的工具在呼叫前就會被告知。
+
+**呼叫如何執行。** `call_tool` 在助理條目儲存之前就被改寫成真正的呼叫：`call_tool(id="read_file", arguments=A)` 變成 `read_file(A)`，`call_tool(id="mcp.weather.forecast", arguments=A)` 變成 `mcp(server="weather", tool="forecast", arguments=A)`。因此核准、MCP 權限、速率限制、工具卡片與歷史紀錄的行為都與直接呼叫完全一致。無效的 id、不在該次執行可搜尋範圍內的 id，或格式錯誤的引數，會讓呼叫維持為 `call_tool` 並回傳錯誤，指示改用 `search_tools` 或 `get_tools`；內建工具驗證失敗時會附上其參數 schema。直接以名稱呼叫可搜尋的內建工具仍會被接受。
+
+**嵌入向量。** 內建工具的向量按需計算，並以嵌入模型、維度與工具索引文字的雜湊為鍵，快取在程序記憶體中。MCP 工具的向量儲存在 `mcp_server_tool` 資料列上，當模型、維度或工具定義改變時才延後重新嵌入（見 `data-model.md`）。
+
+**核准。** 本身沒有；`call_tool` 所執行的工具套用它自己的規則。
+
+---
+
 ## 詞彙表
 
 - **Chunk：** 檔案擷取文字中的一個段落；搜尋與讀取的單位。

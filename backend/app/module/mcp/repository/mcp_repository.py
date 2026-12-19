@@ -9,7 +9,7 @@ from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.module.mcp.domain.tool_domain import ToolDefinition, default_permission
@@ -179,6 +179,38 @@ class McpServerRepository:
                 )
             )
         await self.session.flush()
+
+    async def store_tool_embedding(
+        self,
+        server_id: int,
+        name: str,
+        *,
+        definition_hash: str,
+        embedding: Sequence[float],
+        model: str,
+    ) -> bool:
+        """Store one tool's search vector if its definition is still ``definition_hash``.
+
+        Returns whether a row was written. A refresh that changed the
+        definition meanwhile makes the vector stale, so the write is skipped.
+        ``updated_at`` (the definition's timestamp) is left alone.
+        """
+        result = await self.session.execute(
+            update(McpServerToolModel)
+            .where(
+                McpServerToolModel.user_id == self.user_id,
+                McpServerToolModel.server_id == server_id,
+                McpServerToolModel.name == name,
+                McpServerToolModel.definition_hash == definition_hash,
+            )
+            .values(
+                embedding=list(embedding),
+                embedding_model=model,
+                embedding_hash=definition_hash,
+            )
+            .execution_options(synchronize_session=False)
+        )
+        return bool(getattr(result, "rowcount", 0))
 
     async def touch(self, server: McpServerModel, **values: Any) -> None:
         for key, value in values.items():

@@ -59,4 +59,47 @@ class McpAgentCallResult:
     server_id: int = 0
 
 
-__all__ = ["McpAgentCallResult", "McpAgentContentPart", "McpAgentServer", "McpAgentTool"]
+@dataclass(frozen=True)
+class McpSearchableTool:
+    """One usable tool for the agent's tool search, with its stored vector.
+
+    Usable means what ``catalog()`` shows: an enabled server, a tool approved
+    at its current definition, and a permission that is not ``off``.
+    ``embedding_hash`` is the ``definition_hash`` the stored ``embedding`` was
+    computed from; the vector is stale when it is missing or its model,
+    dimension, or hash differs from the current ones.
+    """
+
+    server_slug: str
+    name: str
+    title: str | None
+    description: str
+    permission: Literal["allow", "ask"]
+    read_only: bool
+    destructive: bool
+    definition_hash: str
+    input_schema: dict[str, Any]
+    embedding: list[float] | None
+    embedding_model: str | None
+    embedding_hash: str | None
+
+
+@dataclass(frozen=True)
+class McpToolEmbedding:
+    """A vector to store on one tool, written only if its definition is unchanged."""
+
+    server_slug: str
+    name: str
+    definition_hash: str
+    embedding: list[float]
+    model: str
+
+
+__all__ = [
+    "McpAgentCallResult",
+    "McpAgentContentPart",
+    "McpAgentServer",
+    "McpAgentTool",
+    "McpSearchableTool",
+    "McpToolEmbedding",
+]

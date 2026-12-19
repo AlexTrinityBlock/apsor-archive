@@ -65,6 +65,7 @@ from app.module.agent.protocol.companion_protocol import (
     RelationshipFacts,
     SpeakerOverride,
 )
+from app.module.agent.protocol.mcp_protocol import McpAgentToolsProtocol
 from app.module.agent.protocol.run_event_bus_protocol import (
     NullRunEventBus,
     RunEventBusProtocol,
@@ -120,6 +121,7 @@ from app.module.agent.service.tool_image_service import (
     ToolImageService,
 )
 from app.module.agent.service.tool_registry import AgentToolRegistry
+from app.module.agent.service.tool_search_service import ToolSearchService
 from app.module.agent.service.wakeup_dispatcher import WakeupDispatcher
 from app.module.auth.dependencies import get_auth_service
 from app.module.auth.schema.auth_schema import UserSchema
@@ -1296,12 +1298,13 @@ def build_agent_service(
         svg_renderer=_SvgRenderer(),
         render_cache=cast(RenderCacheProtocol, state.cache),
     )
+    # The account's own MCP Library; it opens its own short owner-scoped
+    # sessions and never holds one across a remote call.
+    mcp = build_mcp_agent_service(state, user_id=user_id, role=role)
     tool_registry = AgentToolRegistry(
         _ToolServiceScope(state, user_id=user_id, role=role, conversation_id=conversation_id),
         tool_images=tool_images,
-        # The account's own MCP Library; it opens its own short owner-scoped
-        # sessions and never holds one across a remote call.
-        mcp=build_mcp_agent_service(state, user_id=user_id, role=role),
+        mcp=mcp,
         # The account's own "ask before" switches, read when a file change is
         # about to run, so a change in Settings applies to the next call.
         librarian_access=_LibrarianAccessReader(database, user_id=user_id, role=role),
@@ -1312,6 +1315,8 @@ def build_agent_service(
         user_id=user_id,
         role=role,
     )
+    settings = cast(Settings, state.settings)
+    quota = AccountQuotaService(database, user_id)
     return AgentService(
         repository=repository,
         chat_generator=chat_generator,
@@ -1325,7 +1330,7 @@ def build_agent_service(
             tool_images=tool_images,
             max_per_message=MAX_CHAT_FILES_PER_MESSAGE,
         ),
-        server_timezone=cast(Settings, state.settings).timezone,
+        server_timezone=settings.timezone,
         active_provider=active_provider,
         model_plan=model_plan,
         model_status=model_status,
@@ -1339,7 +1344,7 @@ def build_agent_service(
             runtime.web_fetch_config,
             runtime.web_fetch_client,
         ),
-        quota=AccountQuotaService(database, user_id),
+        quota=quota,
         companion_runs=companion_observer,
         companion_context=_MessageContextContributor(
             database,
@@ -1369,6 +1374,30 @@ def build_agent_service(
                 SELF_COMPACTION_TIMEOUT_SECONDS,
             )
         ),
+        tool_search=_tool_search_service(state, settings, runtime, mcp, quota),
+    )
+
+
+def _tool_search_service(
+    state: State,
+    settings: Settings,
+    runtime: AiRuntime,
+    mcp: McpAgentToolsProtocol,
+    quota: AccountQuotaService,
+) -> ToolSearchService | None:
+    """Tool search mode (experimental), only when the deployment turns it on.
+
+    It ranks with the runtime embedder archive search uses; ``None`` keeps
+    the normal tool list.
+    """
+    if not settings.agent_tool_search_enabled:
+        return None
+    return ToolSearchService(
+        embedder=runtime.embedder,
+        mcp=mcp,
+        max_results=settings.agent_tool_search_max_results,
+        quota=quota,
+        cpu_runner=state_cpu_runner(state),
     )
 
 

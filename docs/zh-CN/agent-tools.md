@@ -710,6 +710,30 @@
 
 ---
 
+## 工具搜索模式（实验性）
+
+**用途。** 过长的工具列表每一轮都会占用上下文。设置 `APSOR_AGENT_TOOL_SEARCH_ENABLED=true`（默认 `false`；见 `configuration.md`）后，模型只会拿到三个工具，其余工具靠搜索找到。开关关闭时一切不变：发出的请求与所有存储内容都与原来完全相同。
+
+**工具 id。** 内置工具的 id 就是其名称，例如 `read_file`。MCP 工具的 id 是 `mcp.<server>.<tool>`。`mcp` 工具与下列三个元工具本身绝不会成为 id。该次运行中被隐藏的工具（例如没有提供方时的网络工具，或处于待审批、Off，或所属服务器已停用的 MCP 工具）绝不会被搜索到。
+
+| 工具 | 参数 | 结果 |
+|---|---|---|
+| `search_tools` | `query`（1–500 个字符）；可选 `limit`（1–30，默认为 `APSOR_AGENT_TOOL_SEARCH_MAX_RESULTS`，即 10）与 `offset`（0 以上） | 一页结果，最佳者在前：跳过 `offset` 条后取 `limit` 条，让模型扩大召回或翻到下一页；`more="true"` 表示后面还有排好序的工具。每条是一个工具 id 加上几个字的用途；MCP 结果还会带 `source="mcp"` 与 `runs`。上限 30 只限制单次结果的长度，不影响哪些工具参与排序。 |
+| `get_tools` | `ids`（1–5 个工具 id） | 每个工具的完整描述与参数 schema。未知的 id 会就地以 `error="unknown_tool"` 响应。 |
+| `call_tool` | `id`、`arguments`（对象） | 按 id 运行一个工具。 |
+
+**排序。** 查询与每个工具（id、用途、描述，以及参数名称与描述）都会被嵌入；向量排序会与同一批文本上的 BM25 排序以倒数排名融合（RRF）合并，返回前 N 条。没有分数阈值。未配置嵌入模型或嵌入失败时，只用 BM25 排序，结果会标注 `ranking="lexical"`。
+
+**先读再调用。** 搜索结果只显示用途。模型在首次调用前会先用 `get_tools` 读取该工具。对 MCP 工具，结果保留与 `mcp` 相同的不受信任标注与 `runs` 提示（见下文），所以需要审批的工具在调用前就会被告知。
+
+**调用如何执行。** `call_tool` 在助理条目存储之前就被改写成真正的调用：`call_tool(id="read_file", arguments=A)` 变成 `read_file(A)`，`call_tool(id="mcp.weather.forecast", arguments=A)` 变成 `mcp(server="weather", tool="forecast", arguments=A)`。因此审批、MCP 权限、速率限制、工具卡片与历史记录的行为都与直接调用完全一致。无效的 id、不在该次运行可搜索范围内的 id，或格式错误的参数，会让调用保持为 `call_tool` 并返回错误，指示改用 `search_tools` 或 `get_tools`；内置工具校验失败时会附上其参数 schema。直接按名称调用可搜索的内置工具仍会被接受。
+
+**嵌入向量。** 内置工具的向量按需计算，并以嵌入模型、维度与工具索引文本的哈希为键，缓存在进程内存中。MCP 工具的向量存储在 `mcp_server_tool` 行上，当模型、维度或工具定义改变时才延后重新嵌入（见 `data-model.md`）。
+
+**审批。** 本身没有；`call_tool` 所运行的工具套用它自己的规则。
+
+---
+
 ## 词汇表
 
 - **Chunk：** 文件提取文本中的一个段落；搜索与读取的单位。
