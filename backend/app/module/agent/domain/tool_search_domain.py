@@ -1,9 +1,11 @@
-"""Tool search: three meta tools in place of the whole tool list.
+"""Tool search: find, read, and resolve the run's tools by id.
 
-The provider is always sent only ``search_tools``, ``get_tools``, and
-``call_tool``. Every offered built-in tool and every usable MCP tool of the
-account is a searchable entry with an id: a built-in tool's id is its name, an
-MCP tool's is ``mcp.<server>.<tool>``.
+The provider is sent only ``run_code``; its programs call ``search_tools``,
+``get_tools``, and ``call_tool`` (see ``run_code_domain``). Every offered
+built-in tool and every usable MCP tool of the account is a searchable entry
+with an id: a built-in tool's id is its name, an MCP tool's is
+``mcp.<server>.<tool>``. The same three names were once provider tools; a
+model that still emits them is served by the retired forms below.
 
 Ranking reuses the archive's rule unchanged: the vector order (dot product of
 fp16 unit vectors), BM25 over the pool's index texts with the CJK fallback,
@@ -11,9 +13,10 @@ reciprocal rank fusion (``app.shared.text.bm25.rerank_candidates``), then the
 top N with no threshold. Without vectors the order is BM25, then catalog
 order (``ranking="lexical"``).
 
-A valid ``call_tool`` is rewritten into the real call before the assistant
-entry is stored (``unwrap_call_tool``), so approvals, permissions, and tool
-cards work exactly as for a direct call. This module is pure.
+``unwrap_call_tool`` resolves an id and its arguments into the real call (a
+built-in tool, or ``mcp(server, tool, arguments)``): a program's call_tool
+uses it, and a retired provider-level ``call_tool`` is rewritten with it
+before the assistant entry is stored. This module is pure.
 """
 
 import json
@@ -53,92 +56,7 @@ _SENTENCE_END = re.compile(r"(?<=[.!?])\s|(?<=[。！？])")
 Source = Literal["builtin", "mcp"]
 Ranking = Literal["hybrid", "lexical"]
 
-SEARCH_TOOLS_DESCRIPTION = (
-    "Find tools by what you want to do. Returns {limit} tool ids by default, "
-    "best first, each with a few-word purpose. Read a tool with get_tools before "
-    "its first call. When nothing fits, search again with other words, raise "
-    "limit to see more, or pass offset for the next page."
-)
-GET_TOOLS_DESCRIPTION = (
-    "Read the full description and parameter schema of tools by the ids search_tools returned."
-)
-CALL_TOOL_DESCRIPTION = (
-    "Run one tool by id with arguments that match its parameter schema. The "
-    "tool's own approval rules still apply."
-)
 UNKNOWN_TOOL_TEXT = "Search with search_tools."
-
-
-def meta_tool_definitions(max_results: int) -> list[dict[str, Any]]:
-    """The three OpenAI-style definitions sent in place of the tool list."""
-    return [
-        _function(
-            SEARCH_TOOLS_NAME,
-            SEARCH_TOOLS_DESCRIPTION.format(limit=max_results),
-            {
-                "type": "object",
-                "properties": {
-                    "query": {
-                        "type": "string",
-                        "minLength": 1,
-                        "maxLength": QUERY_MAX_CHARS,
-                        "description": "What you want to do, in a few words.",
-                    },
-                    "limit": {
-                        "type": "integer",
-                        "minimum": 1,
-                        "maximum": SEARCH_TOOLS_LIMIT_MAX,
-                        "description": f"How many tools to return (default {max_results}).",
-                    },
-                    "offset": {
-                        "type": "integer",
-                        "minimum": 0,
-                        "description": "Ranked tools to skip, for the next page (default 0).",
-                    },
-                },
-                "required": ["query"],
-            },
-        ),
-        _function(
-            GET_TOOLS_NAME,
-            GET_TOOLS_DESCRIPTION,
-            {
-                "type": "object",
-                "properties": {
-                    "ids": {
-                        "type": "array",
-                        "items": {"type": "string"},
-                        "minItems": 1,
-                        "maxItems": GET_TOOLS_MAX_IDS,
-                        "description": "Tool ids exactly as search_tools returned them.",
-                    }
-                },
-                "required": ["ids"],
-            },
-        ),
-        _function(
-            CALL_TOOL_NAME,
-            CALL_TOOL_DESCRIPTION,
-            {
-                "type": "object",
-                "properties": {
-                    "id": {"type": "string", "description": "The tool id."},
-                    "arguments": {
-                        "type": "object",
-                        "description": "The tool's arguments, matching its parameter schema.",
-                    },
-                },
-                "required": ["id", "arguments"],
-            },
-        ),
-    ]
-
-
-def _function(name: str, description: str, parameters: dict[str, Any]) -> dict[str, Any]:
-    return {
-        "type": "function",
-        "function": {"name": name, "description": description, "parameters": parameters},
-    }
 
 
 @dataclass(frozen=True, slots=True)
@@ -536,7 +454,6 @@ __all__ = [
     "mcp_entry",
     "mcp_purpose",
     "mcp_tool_id",
-    "meta_tool_definitions",
     "parse_tool_id",
     "query_terms",
     "rank_entries",

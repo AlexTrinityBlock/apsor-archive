@@ -33,6 +33,7 @@ from app.infrastructure.config.settings import Settings
 from app.infrastructure.database.session import Database
 from app.infrastructure.files.storage_factory import build_file_storage
 from app.infrastructure.queue.rabbitmq import RabbitMQJobConsumer
+from app.infrastructure.sandbox.monty_sandbox import build_code_sandbox
 from app.infrastructure.security.login_throttle import build_login_throttle
 from app.infrastructure.security.password_hasher import Argon2PasswordHasher
 from app.infrastructure.security.secret_cipher import SecretCipher
@@ -136,6 +137,9 @@ async def open_process_state(state: State, settings: Settings) -> None:
     state.secret_cipher = cipher
     state.ai_runtime = runtime
     state.provider_notice_service = notice_service
+    # The run_code sandbox pool: no worker runs until a program does.
+    state.code_sandbox = build_code_sandbox(settings)
+    await state.code_sandbox.open()
     await _seed_companion_world(state)
 
 
@@ -209,6 +213,9 @@ async def close_process_state(state: State) -> None:
     The CPU pool is shut down even when closing a connection raises.
     """
     try:
+        code_sandbox = getattr(state, "code_sandbox", None)
+        if code_sandbox is not None:
+            await code_sandbox.close()
         progress_bus = getattr(state, "progress_bus", None)
         if progress_bus is not None:
             await progress_bus.close()

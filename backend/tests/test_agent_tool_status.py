@@ -275,11 +275,7 @@ def test_only_catalog_tools_are_reported() -> None:
     context = _context(prompt_version=PROMPT_VERSION, companion=False)
     offered = asyncio.run(service._offered_tools_only(context, run_id=1))
     assert service._withheld == ()
-    assert [tool["function"]["name"] for tool in offered.tools] == [
-        "search_tools",
-        "get_tools",
-        "call_tool",
-    ]
+    assert [tool["function"]["name"] for tool in offered.tools] == ["run_code"]
     assert service._tool_status_fields(context) == {"tool_status": None}
     assert service._tool_status_record(context, "<agent_status />") is None
 

@@ -126,6 +126,19 @@ from app.module.agent.domain.provider_failure_domain import (
     render_provider_error_notice,
     retry_delay,
 )
+from app.module.agent.domain.run_code_domain import (
+    CALL_TOOL_FUNCTION,
+    INVALID_CODE_ARGUMENT,
+    RUN_CODE_NAME,
+    STATE_KEY,
+    CodeLimits,
+    CodeRunState,
+    HostAnswer,
+    SandboxCall,
+    SandboxOutcome,
+    code_argument,
+    run_code_definition,
+)
 from app.module.agent.domain.self_compaction_domain import (
     CARRIED_FROM_KEY,
     COMPACTION_RUN_KEY,
@@ -171,7 +184,6 @@ from app.module.agent.domain.tool_search_domain import (
     META_TOOL_NAMES,
     SEARCH_TOOLS_NAME,
     Unwrapped,
-    meta_tool_definitions,
 )
 from app.module.agent.domain.user_profile_domain import UserProfile
 from app.module.agent.domain.xml_domain import (
@@ -210,6 +222,7 @@ from app.module.agent.protocol.chat_generator_protocol import (
     ChatToolCall,
     ContextTokenCounterProtocol,
 )
+from app.module.agent.protocol.code_sandbox_protocol import CodeSandboxProtocol
 from app.module.agent.protocol.companion_protocol import (
     CompanionContextContributorProtocol,
     CompanionHandoffProtocol,
@@ -241,6 +254,17 @@ from app.module.agent.schema.agent_schema import (
     AgentToolSchema,
     AgentTurnResultSchema,
     AgentWebSourceSchema,
+)
+from app.module.agent.service.code_mode import (
+    CallPlan,
+    CodeModeHost,
+    CodeModePort,
+    CodeRun,
+    NestedCall,
+    finish,
+    invalid_code_outcome,
+    nested_answer,
+    run_program,
 )
 from app.module.agent.service.context_token_meter import ContextMeasure, ContextTokenMeter
 from app.module.agent.service.file_approval import DECLINED_CODE as FILE_DECLINED_CODE
@@ -336,6 +360,20 @@ class AgentApprovalTurn:
     tool_entry: AgentEntrySchema
     remaining: list[AgentApprovalSchema]
     resume_state: dict[str, Any]
+    # A run_code call the approval belonged to: every step the resolution
+    # stored (the approved nested call first, then the program's later
+    # calls, then its own result when it ended), each with its parent id.
+    steps: tuple["_ResolvedStep", ...] = ()
+
+
+@dataclass(frozen=True)
+class _ResolvedStep:
+    """One stored tool result of an approval's resolution."""
+
+    call: ChatToolCall
+    outcome: ToolOutcome
+    entry: AgentEntrySchema
+    parent_call_id: str | None
 
 
 @dataclass
@@ -388,6 +426,10 @@ class AgentService:
     snapshot it started with.
     """
 
+    # Class defaults keep a bare test instance (built with ``__new__``) usable.
+    code_sandbox: CodeSandboxProtocol | None = None
+    code_limits: CodeLimits = CodeLimits()
+
     def __init__(
         self,
         *,
@@ -416,11 +458,18 @@ class AgentService:
         endpoint_label: str = "",
         endpoint_name: str = "",
         cpu_runner: CpuRunner = run_inline,
+        code_sandbox: CodeSandboxProtocol | None = None,
+        code_limits: CodeLimits | None = None,
     ) -> None:
         self.repository = repository
-        # The provider gets only the meta tools (search_tools, get_tools,
-        # call_tool) and reaches every other tool through them.
+        # The provider gets only run_code; the program reaches every other
+        # tool through search_tools, get_tools, and call_tool, which use this.
         self.tool_search = tool_search
+        # The process's Monty pool and the per-run limits of run_code.
+        self.code_sandbox = code_sandbox
+        self.code_limits = code_limits or CodeLimits()
+        # The run_code calls of the current step, by call id, once run.
+        self._code_runs: dict[str, CodeRun] = {}
         # The offered built-in definitions tool search ranks this request.
         self._searchable_definitions: tuple[dict[str, Any], ...] = ()
         # The process's bounded CPU pool (``state.cpu_runner``): the stored
@@ -1646,7 +1695,8 @@ class AgentService:
         return result
 
     async def _call_needs_approval(self, call: ChatToolCall) -> bool:
-        if call.name in META_TOOL_NAMES:
+        if call.name in META_TOOL_NAMES or call.name == RUN_CODE_NAME:
+            # run_code asks for each of its calls that needs it; the retired
             # search_tools and get_tools only read; an unresolved call_tool
             # runs nothing.
             return False
@@ -1655,12 +1705,51 @@ class AgentService:
             return bool(self.tool_registry.requires_confirmation(call.name, call.arguments))
         return bool(await check(call.name, call.arguments))
 
+    async def _plan_call(self, call: ChatToolCall) -> CallPlan:
+        """Decide how one call proceeds: run it, ask the person, or settle it now.
+
+        An MCP call, a library change, and a Google action that need approval
+        always wait for the person; another confirmation write waits only
+        while ``save_memory_requires_approval`` is on, else the backend
+        authorizes it itself (a model-supplied flag never takes part). A call
+        that waits is validated first, and a library change gets a dry run: a
+        call that would fail anyway fails now and never asks.
+        """
+        if not await self._call_needs_approval(call):
+            return CallPlan()
+        if not (
+            call.name in MCP_CALL_TOOLS
+            or call.name in FILE_CHANGE_TOOLS
+            or call.name in GOOGLE_APPROVAL_TOOL_NAMES
+            or self.config.save_memory_requires_approval
+        ):
+            return CallPlan(approved=True)
+        validated, validation_error = self.tool_registry.validate_arguments(
+            call.name,
+            call.arguments,
+            parse_error=call.parse_error,
+        )
+        if validation_error is not None:
+            return CallPlan(outcome=self._with_parameters_hint(call, validation_error))
+        arguments = validated or {}
+        preview: dict[str, Any] | None = None
+        if call.name in FILE_CHANGE_TOOLS:
+            preview, doomed = await self._file_change_preview(call.name, arguments)
+            if doomed is not None:
+                return CallPlan(outcome=self._with_parameters_hint(call, doomed))
+        elif call.name in GOOGLE_APPROVAL_TOOL_NAMES:
+            preview = await self._google_preview(call.name, arguments)
+        return CallPlan(
+            approval=arguments,
+            preview=preview or _approval_preview(call.name, arguments),
+        )
+
     async def _offered_tools_only(
         self,
         context: ProviderContext,
         run_id: int,
     ) -> ProviderContext:
-        """Send only the meta tools; the transcript is unchanged.
+        """Send only ``run_code``; the transcript is unchanged.
 
         Tools are always the latest (archive-tools-v38): every conversation,
         whatever version it froze, searches the current definitions
@@ -1668,7 +1757,8 @@ class AgentService:
         replayed history stay verbatim. Tools withheld this run are reported,
         each with its reason, for the trailing status block, and are never
         searchable; the offered ones (with their companion-aware definitions)
-        are what search_tools ranks, get_tools reads, and call_tool may run.
+        are what a program's search_tools ranks, get_tools reads, and
+        call_tool may run.
         A context without tools (no system entry) is sent none.
         """
         latest = latest_tool_definitions(context.tools, companion=_has_companion_persona(context))
@@ -1697,12 +1787,12 @@ class AgentService:
         )
         if not latest:
             return context
-        meta = meta_tool_definitions(self.tool_search.max_results)
+        offered = [run_code_definition(self.code_limits, self.tool_search.max_results)]
         # The prefix hash describes what the provider actually receives.
         return replace(
             context,
-            tools=meta,
-            cache_prefix_hash=prefix_hash(context.system_message, meta),
+            tools=offered,
+            cache_prefix_hash=prefix_hash(context.system_message, offered),
         )
 
     async def _unwrap_tool_calls(self, result: ChatResult) -> ChatResult:
@@ -1747,9 +1837,11 @@ class AgentService:
         return replace(result, tool_calls=calls)
 
     async def _tool_search_outcome(self, call: ChatToolCall) -> ToolOutcome | None:
-        """Run a meta tool in the service; ``None`` for every other call.
+        """Run a retired meta tool in the service; ``None`` for every other call.
 
-        search_tools and get_tools only read, so they never need approval. A
+        They are no longer offered (run_code calls the same functions), but a
+        model continuing an old transcript may still emit them. search_tools
+        and get_tools only read, so they never need approval. A
         ``call_tool`` that reaches execution could not be resolved and
         returns its error.
         """
@@ -2597,17 +2689,23 @@ class AgentService:
                         "parallel_index": index,
                     },
                 )
-            outcomes: list[ToolOutcome] = []
-            for call in calls:
+            planned: list[tuple[ChatToolCall, ToolOutcome] | None] = []
+            code_runs: dict[int, CodeRun] = {}
+            for index, call in enumerate(calls):
                 if await self._call_needs_approval(call):
-                    outcomes.append(_compaction_approval_outcome(call.name))
-                else:
-                    outcomes.append(await self._execute_tool(call))
+                    planned.append((call, _compaction_approval_outcome(call.name)))
+                    continue
+                # A program's calls that need approval fail here instead.
+                tool_outcome = await self._execute_tool(call, allow_approval=False)
+                code_run = self._code_run_store().pop(call.call_id, None)
+                if code_run is not None:
+                    code_runs[index] = code_run
+                planned.append((call, tool_outcome))
+            step_results = _step_results(planned, code_runs)
             drafts: list[EntryDraft] = []
-            for call, tool_outcome in zip(calls, outcomes, strict=True):
-                draft = _tool_result_draft(call, tool_outcome)
-                tool_data = draft.data if isinstance(draft.data, dict) else {}
-                drafts.append(replace(draft, data={**tool_data, COMPACTION_RUN_KEY: run_key}))
+            for item in step_results:
+                tool_data = item.draft.data if isinstance(item.draft.data, dict) else {}
+                drafts.append(replace(item.draft, data={**tool_data, COMPACTION_RUN_KEY: run_key}))
             results = await self.repository.append_tool_results(
                 conversation_id=conversation_id,
                 run_id=run_id,
@@ -2616,16 +2714,13 @@ class AgentService:
             )
             if results:
                 state.last_entry_id = results[-1].id
-            for index, (call, tool_outcome, result_entry) in enumerate(
-                zip(calls, outcomes, results, strict=True)
+            for event in _step_result_events(
+                step_results,
+                results,
+                parallel=False,
+                batch_size=len(calls),
             ):
-                yield _tool_end_event(
-                    call,
-                    tool_outcome,
-                    result_entry.id,
-                    batch_size=len(calls),
-                    parallel_index=index,
-                )
+                yield event
         outcome.failure = FALLBACK_EMPTY
 
     async def stream_turn(self, turn: AgentTurnState) -> AsyncIterator[AgentStreamEvent]:
@@ -3220,53 +3315,23 @@ class AgentService:
                         continue
                     if plot_title is not None:
                         batch_plot_titles.add(plot_title)
-                    if await self._call_needs_approval(call):
-                        # An MCP call that needs approval always waits for the
-                        # person; save_memory_requires_approval only governs
-                        # memory writes.
-                        if (
-                            call.name in MCP_CALL_TOOLS
-                            or call.name in FILE_CHANGE_TOOLS
-                            or call.name in GOOGLE_APPROVAL_TOOL_NAMES
-                            or self.config.save_memory_requires_approval
-                        ):
-                            validated, validation_error = self.tool_registry.validate_arguments(
-                                call.name,
-                                call.arguments,
-                                parse_error=call.parse_error,
-                            )
-                            if validation_error is not None:
-                                planned[index] = (
-                                    call,
-                                    self._with_parameters_hint(call, validation_error),
-                                )
-                                continue
-                            if call.name in FILE_CHANGE_TOOLS:
-                                # A dry run decides the card; a call that would
-                                # fail anyway fails now and never asks.
-                                preview, doomed = await self._file_change_preview(
-                                    call.name, validated or {}
-                                )
-                                if doomed is not None:
-                                    planned[index] = (
-                                        call,
-                                        self._with_parameters_hint(call, doomed),
-                                    )
-                                    continue
-                                if preview is not None:
-                                    file_previews[index] = preview
-                            elif call.name in GOOGLE_APPROVAL_TOOL_NAMES:
-                                file_previews[index] = await self._google_preview(
-                                    call.name, validated or {}
-                                )
-                            approval_specs.append((index, call, validated or {}))
-                            continue
+                    plan = await self._plan_call(call)
+                    if plan.outcome is not None:
+                        planned[index] = (call, plan.outcome)
+                        continue
+                    if plan.approval is not None:
+                        approval_specs.append((index, call, plan.approval))
+                        if plan.preview is not None:
+                            file_previews[index] = plan.preview
+                        continue
+                    if plan.approved:
                         # The human gate is disabled for this run snapshot. The
                         # backend authorizes the write itself; a model-supplied
                         # user_confirmed never participates in this decision.
                         backend_approved_indices.add(index)
                     eligible_indices.append(index)
 
+                code_runs: dict[int, CodeRun] = {}
                 if eligible_indices:
                     if self.config.parallel_tools_enabled:
                         executed = await self._gather_tools(
@@ -3288,6 +3353,12 @@ class AgentService:
                         executed,
                         strict=True,
                     ):
+                        code_run = self._code_run_store().pop(calls[index].call_id, None)
+                        if code_run is not None:
+                            code_runs[index] = code_run
+                            if code_run.outcome is None:
+                                # It waits for the person: no result yet.
+                                continue
                         planned[index] = (calls[index], outcome)
 
                 for planned_outcome in planned:
@@ -3300,46 +3371,56 @@ class AgentService:
                     if plot_title is not None and _is_rendered_plot(planned_result):
                         rendered_plot_titles.add(plot_title)
 
-                if approval_specs:
+                # Every stored result of this step in source order: a program's
+                # nested calls first, then each call's own result.
+                step_results = _step_results(planned, code_runs)
+                suspended_runs = [
+                    (index, code_run)
+                    for index, code_run in sorted(code_runs.items())
+                    if code_run.state is not None
+                ]
+
+                if approval_specs or suspended_runs:
                     # Batch rule: every non-confirmation call runs normally;
-                    # each valid confirmation call becomes a pending approval
-                    # in assistant call order. No result is invented for a
-                    # pending call. Resolutions must follow approval id order,
-                    # so tool results still append in source order.
-                    result_indices = [
-                        index for index, value in enumerate(planned) if value is not None
-                    ]
-                    result_drafts: list[EntryDraft] = []
-                    result_pairs: list[tuple[ChatToolCall, ToolOutcome]] = []
-                    for index in result_indices:
-                        planned_outcome = planned[index]
-                        assert planned_outcome is not None
-                        result_pairs.append(planned_outcome)
-                        result_drafts.append(_tool_result_draft(*planned_outcome))
-                    approval_drafts = [
-                        ApprovalDraft(
-                            tool_call_id=call.call_id,
-                            tool_name=call.name,
-                            arguments=arguments,
-                            preview=file_previews.get(index)
-                            or _approval_preview(call.name, arguments),
-                            resume_state={
-                                "step": step,
-                                "total_usage": dict(total_usage),
-                                "assistant_entry_id": assistant_entry.id,
-                                "batch_size": batch_size,
-                                "parallel": parallel,
-                                "parallel_index": index,
-                            },
-                        )
-                        for index, call, arguments in approval_specs
-                    ]
+                    # each valid confirmation call (or a program waiting on
+                    # one) becomes a pending approval in assistant call order.
+                    # No result is invented for a pending call. Resolutions
+                    # follow call order, and the context places every result
+                    # next to its call.
+                    common_state: dict[str, Any] = {
+                        "step": step,
+                        "total_usage": dict(total_usage),
+                        "assistant_entry_id": assistant_entry.id,
+                        "batch_size": batch_size,
+                        "parallel": parallel,
+                    }
+                    approval_drafts = sorted(
+                        [
+                            (
+                                index,
+                                ApprovalDraft(
+                                    tool_call_id=call.call_id,
+                                    tool_name=call.name,
+                                    arguments=arguments,
+                                    preview=file_previews.get(index)
+                                    or _approval_preview(call.name, arguments),
+                                    resume_state={**common_state, "parallel_index": index},
+                                ),
+                            )
+                            for index, call, arguments in approval_specs
+                        ]
+                        + [
+                            (index, _code_approval_draft(code_run, common_state, index))
+                            for index, code_run in suspended_runs
+                        ],
+                        key=lambda item: item[0],
+                    )
                     try:
                         result_entries, approvals = await self.repository.pause_run_with_approvals(
                             conversation_id=conversation_id,
                             run_id=run_id,
-                            result_drafts=result_drafts,
-                            approval_drafts=approval_drafts,
+                            result_drafts=[item.draft for item in step_results],
+                            approval_drafts=[draft for _index, draft in approval_drafts],
                             last_entry_id=last_entry_id,
                             now=utcnow(),
                         )
@@ -3353,20 +3434,13 @@ class AgentService:
                         return
                     if result_entries:
                         last_entry_id = result_entries[-1].id
-                    for index, (call, outcome), entry in zip(
-                        result_indices,
-                        result_pairs,
+                    for event in _step_result_events(
+                        step_results,
                         result_entries,
-                        strict=True,
+                        parallel=parallel,
+                        batch_size=batch_size,
                     ):
-                        yield _tool_end_event(
-                            call,
-                            outcome,
-                            entry.id,
-                            parallel=parallel,
-                            batch_size=batch_size,
-                            parallel_index=index,
-                        )
+                        yield event
                     for approval in approvals:
                         yield _approval_required_event(_approval_schema(approval))
                     logger.info(
@@ -3396,7 +3470,7 @@ class AgentService:
                     result_entries = await self.repository.append_tool_results(
                         conversation_id=conversation_id,
                         run_id=run_id,
-                        drafts=[_tool_result_draft(call, outcome) for call, outcome in outcomes],
+                        drafts=[item.draft for item in step_results],
                         now=utcnow(),
                     )
                 except AgentRunNotActiveError:
@@ -3408,17 +3482,13 @@ class AgentService:
                     )
                     return
                 last_entry_id = result_entries[-1].id if result_entries else last_entry_id
-                for index, ((call, outcome), entry) in enumerate(
-                    zip(outcomes, result_entries, strict=True)
+                for event in _step_result_events(
+                    step_results,
+                    result_entries,
+                    parallel=parallel,
+                    batch_size=batch_size,
                 ):
-                    yield _tool_end_event(
-                        call,
-                        outcome,
-                        entry.id,
-                        parallel=parallel,
-                        batch_size=batch_size,
-                        parallel_index=index,
-                    )
+                    yield event
 
                 for _call, outcome in outcomes:
                     if outcome.error_code in _INVALID_ARGUMENT_ERROR_CODES:
@@ -3592,6 +3662,11 @@ class AgentService:
                 separators=(",", ":"),
             ),
         )
+        # A paused run_code program: the row asks about one of its nested
+        # calls, whose own id the result and the card carry.
+        code_state = CodeRunState.from_data(claimed.resume_state.get(STATE_KEY))
+        if code_state is not None:
+            call = replace(call, call_id=code_state.waiting.call_id)
         if approved:
             # Tools are always the latest: the approved call runs the current
             # tool; only an approval stored before file ids existed (its card
@@ -3620,11 +3695,40 @@ class AgentService:
         else:
             outcome = _rejection_outcome(call.name, approval_id)
 
-        tool_entry, run, conversation, remaining = await self.repository.record_approval_result(
+        follow_up: ApprovalDraft | None = None
+        if code_state is None:
+            results = [
+                _StepResult(
+                    call=call, outcome=outcome, draft=_tool_result_draft(call, outcome), index=0
+                )
+            ]
+        else:
+            results, follow_up = await self._continue_program(
+                claimed,
+                code_state,
+                call,
+                outcome,
+                approved=approved,
+                run_id=run.id,
+                last_entry_id=run.last_entry_id,
+            )
+        entries, run, conversation, remaining = await self.repository.record_approval_results(
             approval_id=approval_id,
-            draft=_tool_result_draft(call, outcome),
+            drafts=[item.draft for item in results],
+            follow_up=follow_up,
             now=utcnow(),
         )
+        steps = tuple(
+            _ResolvedStep(
+                call=item.call,
+                outcome=item.outcome,
+                entry=_entry_schema(entry),
+                parent_call_id=item.parent_call_id,
+            )
+            for item, entry in zip(results, entries, strict=True)
+        )
+        tool_entry = entries[0]
+        call, outcome = steps[0].call, steps[0].outcome
         user_entry = await self.repository.get_entry(run.user_entry_id)
         if user_entry is None:
             raise AgentRunNotFoundError(run.id)
@@ -3647,7 +3751,117 @@ class AgentService:
             tool_entry=_entry_schema(tool_entry),
             remaining=[_approval_schema(item) for item in remaining],
             resume_state=resume_state,
+            steps=steps if code_state is not None else (),
         )
+
+    async def _continue_program(
+        self,
+        claimed: AgentApprovalModel,
+        state: CodeRunState,
+        call: ChatToolCall,
+        outcome: ToolOutcome,
+        *,
+        approved: bool,
+        run_id: int,
+        last_entry_id: int | None,
+    ) -> tuple[list["_StepResult"], ApprovalDraft | None]:
+        """Continue a paused program with the person's decision.
+
+        The dump is restored in a fresh sandbox and the waiting call resumed
+        with the tool's result (approved) or a ``PermissionError`` (rejected).
+        The program runs on like any run: its later calls are planned and run
+        with the run's current tools, and it either ends (its ``run_code``
+        result is stored after the nested steps) or waits on another call,
+        which becomes the follow-up approval in the same place.
+        """
+        conversation_id = claimed.conversation_id
+        # The state a run sets up at its start, for the program's later calls.
+        self._companion_turn = CompanionTurnContext(conversation_id=conversation_id, run_id=run_id)
+        self._companion_active = await self._current_companion_active(conversation_id)
+        if last_entry_id is not None:
+            await self._offered_tools_only(
+                await self._context(conversation_id, last_entry_id, keep_plot_run_id=run_id),
+                run_id,
+            )
+        parent = ChatToolCall(
+            call_id=state.call_id,
+            name=RUN_CODE_NAME,
+            arguments={"code": state.code},
+            raw_arguments=json.dumps({"code": state.code}, ensure_ascii=False),
+        )
+        host = CodeModeHost(
+            self._code_port(state.share),
+            parent=parent,
+            limits=self.code_limits,
+            share=state.share,
+            allow_approval=True,
+            host_calls=state.host_calls,
+            ordinal=state.ordinal,
+            deferred=state.deferred,
+            image_ref=state.image_ref,
+            images_omitted=state.images_omitted,
+        )
+        decided = host.take_image(outcome)
+        answer: HostAnswer = nested_answer(state.waiting.tool_id, outcome, rejected=not approved)
+        started = time.perf_counter()
+        snapshot = claimed.sandbox_snapshot
+        if snapshot is None or self.code_sandbox is None:
+            sandboxed = SandboxOutcome(
+                status="error",
+                output=state.output,
+                output_truncated=state.output_truncated,
+                error_kind="crashed",
+                error="The paused program could not be restored; run it again.",
+            )
+        else:
+            sandboxed = await self.code_sandbox.resume(
+                snapshot,
+                {state.waiting.sandbox_call_id: answer},
+                [
+                    SandboxCall(call_id=item.sandbox_call_id, function=CALL_TOOL_FUNCTION)
+                    for item in state.deferred
+                ],
+                output=state.output,
+                output_truncated=state.output_truncated,
+                host=host,
+                limits=self.code_limits,
+            )
+        code_run = finish(
+            host,
+            sandboxed,
+            code=state.code,
+            started=started,
+            elapsed_ms=state.elapsed_ms,
+            max_chars=self.config.tool_result_max_chars(self._chars_per_token(), share=state.share),
+        )
+        index = _resume_index(claimed.resume_state)
+        results = [
+            _StepResult(
+                call=call,
+                outcome=decided,
+                draft=_nested_draft(parent, NestedCall(call=call, outcome=decided, ordinal=0)),
+                index=index,
+                parent_call_id=parent.call_id,
+            ),
+            *_step_results(
+                [(parent, code_run.outcome)] if code_run.outcome is not None else [None],
+                {0: code_run},
+            ),
+        ]
+        results = [replace(item, index=index) for item in results]
+        follow_up = None
+        if code_run.state is not None:
+            common = {key: value for key, value in claimed.resume_state.items() if key != STATE_KEY}
+            follow_up = _code_approval_draft(code_run, common, index)
+        logger.info(
+            "agent run_code resumed call_id=%s approved=%s status=%s nested=%d waiting=%s",
+            parent.call_id,
+            approved,
+            code_run.outcome.status if code_run.outcome is not None else "waiting",
+            len(code_run.nested),
+            follow_up is not None,
+        )
+        return results, follow_up
 
     async def stream_approval(
         self,
@@ -3665,11 +3879,24 @@ class AgentService:
                 "resumed": True,
             },
         )
-        yield _tool_end_event(
-            approval_turn.call,
-            approval_turn.outcome,
-            approval_turn.tool_entry.id,
-        )
+        if approval_turn.steps:
+            for resolved in approval_turn.steps:
+                if resolved.parent_call_id is not None:
+                    yield _tool_start_event(
+                        resolved.call, resolved.entry.id, resolved.parent_call_id
+                    )
+                yield _tool_end_event(
+                    resolved.call,
+                    resolved.outcome,
+                    resolved.entry.id,
+                    parent_call_id=resolved.parent_call_id,
+                )
+        else:
+            yield _tool_end_event(
+                approval_turn.call,
+                approval_turn.outcome,
+                approval_turn.tool_entry.id,
+            )
         if approval_turn.remaining:
             for approval in approval_turn.remaining:
                 yield _approval_required_event(approval)
@@ -3719,6 +3946,7 @@ class AgentService:
         *,
         approved: bool = False,
         share: int = 1,
+        allow_approval: bool = True,
     ) -> ToolOutcome:
         """Execute one call with its share of the step's tool-result budget.
 
@@ -3726,7 +3954,17 @@ class AgentService:
         confirmation-required write for this snapshot; it never comes from the
         model's tool arguments. ``share`` is the number of calls of the step's
         batch: together they may use one step's budget.
+
+        A ``run_code`` call runs its program; the whole run (its nested steps,
+        or the pause while it waits for the person) is kept in
+        ``_code_runs`` for the caller, and a paused one returns a placeholder.
+        ``allow_approval`` is false where nobody can be asked (the compaction
+        turn): a nested call that needs approval fails instead.
         """
+        if call.name == RUN_CODE_NAME:
+            code_run = await self._run_code(call, share=share, allow_approval=allow_approval)
+            self._code_run_store()[call.call_id] = code_run
+            return code_run.outcome or ToolOutcome(content="", data={}, status="waiting")
         started = time.monotonic()
         argument_keys = ",".join(sorted(call.arguments)) or "-"
         logger.info(
@@ -3776,6 +4014,87 @@ class AgentService:
             len(outcome.content),
         )
         return outcome
+
+    def _code_run_store(self) -> dict[str, CodeRun]:
+        store: dict[str, CodeRun] = self.__dict__.setdefault("_code_runs", {})
+        return store
+
+    def _code_port(self, share: int) -> CodeModePort:
+        """The service paths a program's host functions take.
+
+        Nested calls run at most ``max_parallel_tools`` at a time (one when
+        parallel tools are off), however many the program gathers.
+        """
+        width = self.config.max_parallel_tools if self.config.parallel_tools_enabled else 1
+        semaphore = asyncio.Semaphore(max(1, width))
+
+        async def search(query: str, limit: int) -> Any:
+            return await self.tool_search.ranked(query, self._searchable_definitions, limit=limit)
+
+        async def describe(ids: Sequence[str]) -> list[dict[str, Any]]:
+            return await self.tool_search.describe(ids, self._searchable_definitions)
+
+        async def resolve(tool_id: str, arguments: Any) -> Unwrapped:
+            return await self.tool_search.unwrap(
+                {"id": tool_id, "arguments": arguments},
+                parse_error=None,
+                definitions=self._searchable_definitions,
+            )
+
+        async def execute(call: ChatToolCall, approved: bool, call_share: int) -> ToolOutcome:
+            async with semaphore:
+                return await self._execute_tool(call, approved=approved, share=call_share)
+
+        return CodeModePort(
+            search=search,
+            describe=describe,
+            resolve=resolve,
+            plan=self._plan_call,
+            execute=execute,
+            unapprovable=_compaction_approval_outcome,
+            search_limit=self.tool_search.max_results,
+        )
+
+    async def _run_code(
+        self,
+        call: ChatToolCall,
+        *,
+        share: int,
+        allow_approval: bool,
+    ) -> CodeRun:
+        """Run one ``run_code`` program until it ends or waits for the person."""
+        code = code_argument(call.arguments, call.parse_error)
+        if code is None:
+            return CodeRun(call=call, outcome=invalid_code_outcome(INVALID_CODE_ARGUMENT))
+        started = time.perf_counter()
+        host = CodeModeHost(
+            self._code_port(share),
+            parent=call,
+            limits=self.code_limits,
+            share=share,
+            allow_approval=allow_approval,
+        )
+        sandboxed = await run_program(self.code_sandbox, host, code)
+        code_run = finish(
+            host,
+            sandboxed,
+            code=code,
+            started=started,
+            elapsed_ms=0,
+            max_chars=self.config.tool_result_max_chars(self._chars_per_token(), share=share),
+        )
+        logger.info(
+            "agent run_code finished call_id=%s status=%s error_code=%s tool_calls=%d "
+            "nested=%d waiting=%s duration_ms=%d",
+            call.call_id,
+            code_run.outcome.status if code_run.outcome is not None else "waiting",
+            (code_run.outcome.error_code if code_run.outcome is not None else None) or "-",
+            host.host_calls,
+            len(code_run.nested),
+            code_run.state is not None,
+            int((time.perf_counter() - started) * 1000),
+        )
+        return code_run
 
     async def _gather_tools(
         self,
@@ -5776,6 +6095,141 @@ def _tool_result_draft(call: ChatToolCall, outcome: ToolOutcome) -> EntryDraft:
     )
 
 
+def _nested_draft(parent: ChatToolCall, nested: NestedCall) -> EntryDraft:
+    """The stored step of one call a program made.
+
+    It has no provider message: the provider sees only ``run_code`` and its
+    result. Its data is a direct call's, plus its own id and its parent's, so
+    the chat shows the usual card under the ``run_code`` card.
+    """
+    draft = _tool_result_draft(nested.call, nested.outcome)
+    data = draft.data if isinstance(draft.data, dict) else {}
+    return EntryDraft(
+        kind=KIND_TOOL_RESULT,
+        messages=[],
+        data={**data, "call_id": nested.call.call_id, "parent_call_id": parent.call_id},
+    )
+
+
+@dataclass(frozen=True)
+class _StepResult:
+    """One tool result a step stores, in source order."""
+
+    call: ChatToolCall
+    outcome: ToolOutcome
+    draft: EntryDraft
+    index: int
+    parent_call_id: str | None = None
+
+
+def _step_results(
+    planned: Sequence[tuple[ChatToolCall, ToolOutcome] | None],
+    code_runs: Mapping[int, CodeRun],
+) -> list[_StepResult]:
+    """Each call's nested steps (for a program), then its result when it has one."""
+    results: list[_StepResult] = []
+    for index, planned_outcome in enumerate(planned):
+        code_run = code_runs.get(index)
+        if code_run is not None:
+            results.extend(
+                _StepResult(
+                    call=nested.call,
+                    outcome=nested.outcome,
+                    draft=_nested_draft(code_run.call, nested),
+                    index=index,
+                    parent_call_id=code_run.call.call_id,
+                )
+                for nested in code_run.nested
+            )
+        if planned_outcome is not None:
+            call, outcome = planned_outcome
+            results.append(
+                _StepResult(
+                    call=call,
+                    outcome=outcome,
+                    draft=_tool_result_draft(call, outcome),
+                    index=index,
+                )
+            )
+    return results
+
+
+def _step_result_events(
+    results: Sequence[_StepResult],
+    entries: Sequence[AgentEntryModel],
+    *,
+    parallel: bool,
+    batch_size: int,
+) -> list[AgentStreamEvent]:
+    """``tool_end`` per stored result; a nested step also gets its ``tool_start``."""
+    events: list[AgentStreamEvent] = []
+    for result, entry in zip(results, entries, strict=True):
+        if result.parent_call_id is not None:
+            events.append(_tool_start_event(result.call, entry.id, result.parent_call_id))
+        events.append(
+            _tool_end_event(
+                result.call,
+                result.outcome,
+                entry.id,
+                parallel=parallel,
+                batch_size=batch_size,
+                parallel_index=result.index,
+                parent_call_id=result.parent_call_id,
+            )
+        )
+    return events
+
+
+def _resume_index(resume_state: Mapping[str, Any]) -> int:
+    value = resume_state.get("parallel_index")
+    return value if isinstance(value, int) and not isinstance(value, bool) else 0
+
+
+def _code_approval_draft(
+    code_run: CodeRun,
+    common_state: Mapping[str, Any],
+    index: int,
+) -> ApprovalDraft:
+    """The approval a paused program asks: its first waiting call's card.
+
+    The row keeps the run_code call id (one pending approval per program),
+    the nested tool's name, validated arguments, and preview, so the card and
+    the approved execution are a direct call's; ``resume_state`` carries the
+    program's state and ``sandbox_snapshot`` its interpreter dump.
+    """
+    state = code_run.state
+    assert state is not None and code_run.snapshot is not None
+    waiting = state.waiting
+    return ApprovalDraft(
+        tool_call_id=code_run.call.call_id,
+        tool_name=waiting.name,
+        arguments=waiting.arguments,
+        preview=waiting.preview,
+        resume_state={**common_state, "parallel_index": index, STATE_KEY: state.to_data()},
+        sandbox_snapshot=code_run.snapshot,
+    )
+
+
+def _tool_start_event(
+    call: ChatToolCall,
+    entry_id: int | None,
+    parent_call_id: str | None,
+) -> AgentStreamEvent:
+    return AgentStreamEvent(
+        "tool_start",
+        {
+            "entry_id": entry_id,
+            "tool_call_id": call.call_id,
+            "name": call.name,
+            "arguments": display_arguments(call.name, call.arguments),
+            "parallel": False,
+            "batch_size": 1,
+            "parallel_index": 0,
+            "parent_tool_call_id": parent_call_id,
+        },
+    )
+
+
 def _tool_end_event(
     call: ChatToolCall,
     outcome: ToolOutcome,
@@ -5784,6 +6238,7 @@ def _tool_end_event(
     parallel: bool = False,
     batch_size: int = 1,
     parallel_index: int = 0,
+    parent_call_id: str | None = None,
 ) -> AgentStreamEvent:
     data: dict[str, Any] = {
         "entry_id": entry_id,
@@ -5797,6 +6252,8 @@ def _tool_end_event(
         "batch_size": batch_size,
         "parallel_index": parallel_index,
     }
+    if parent_call_id is not None:
+        data["parent_tool_call_id"] = parent_call_id
     if outcome.resource is not None:
         data["resource"] = outcome.resource
     return AgentStreamEvent("tool_end", data)

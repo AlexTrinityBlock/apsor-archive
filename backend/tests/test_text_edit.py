@@ -1100,11 +1100,7 @@ def test_an_old_conversation_gets_the_current_tools_and_refuses_path_edits(
         ],
     )
     # The current definitions are searchable, not the frozen ones.
-    assert {item["function"]["name"] for item in generator.requests[0].tools} == {
-        "search_tools",
-        "get_tools",
-        "call_tool",
-    }
+    assert {item["function"]["name"] for item in generator.requests[0].tools} == {"run_code"}
     read = next(
         entry["model"][0]["content"]
         for entry in body["entries"]

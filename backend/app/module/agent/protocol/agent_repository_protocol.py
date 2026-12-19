@@ -187,6 +187,20 @@ class AgentRepositoryProtocol(Protocol):
         list[AgentApprovalModel],
     ]: ...
 
+    async def record_approval_results(
+        self,
+        *,
+        approval_id: int,
+        drafts: list[EntryDraft],
+        follow_up: ApprovalDraft | None,
+        now: datetime,
+    ) -> tuple[
+        list[AgentEntryModel],
+        AgentRunModel,
+        AgentConversationModel,
+        list[AgentApprovalModel],
+    ]: ...
+
     async def complete_run(
         self,
         *,

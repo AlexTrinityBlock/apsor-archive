@@ -6,8 +6,8 @@ from fastapi.testclient import TestClient
 
 from app.module.agent.domain.agent_domain import ProviderContext
 from app.module.agent.domain.agent_status_domain import AgentStatus, render_agent_status
+from app.module.agent.domain.run_code_domain import RUN_CODE_NAME
 from app.module.agent.domain.tool_catalog import tool_definitions
-from app.module.agent.domain.tool_search_domain import META_TOOL_NAMES
 from app.module.agent.service.agent_service import AgentService
 from app.module.agent.service.tool_search_service import ToolSearchService
 from app.module.agent.test.fake_chat_generator import (
@@ -60,9 +60,9 @@ def _context() -> ProviderContext:
 
 
 def _offered(service: AgentService) -> set[str]:
-    """The run's searchable tools; the provider itself gets only the meta tools."""
+    """The run's searchable tools; the provider itself gets only run_code."""
     context = asyncio.run(service._offered_tools_only(_context(), run_id=1))
-    assert {tool["function"]["name"] for tool in context.tools} == META_TOOL_NAMES
+    assert {tool["function"]["name"] for tool in context.tools} == {RUN_CODE_NAME}
     return {tool["function"]["name"] for tool in service._searchable_definitions}
 
 
@@ -128,7 +128,7 @@ def test_run_without_web_providers_offers_no_web_tools(client: TestClient) -> No
         headers={"Accept": "application/json"},
     )
     assert turn.status_code == 200, turn.text
-    assert {tool["function"]["name"] for tool in chat.requests[0].tools} == META_TOOL_NAMES
+    assert {tool["function"]["name"] for tool in chat.requests[0].tools} == {RUN_CODE_NAME}
     result = next(entry for entry in turn.json()["entries"] if entry["kind"] == "pi.tool-result")
     content = result["model"][0]["content"]
     assert '<tool id="search_knowledge" source="builtin">' in content

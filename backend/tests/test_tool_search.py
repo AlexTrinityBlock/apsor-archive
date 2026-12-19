@@ -1,6 +1,8 @@
 """Tool search: search_tools, get_tools, and call_tool.
 
-The provider always gets only the three meta tools. These tests cover the
+The provider always gets only ``run_code``, whose programs reach the tools
+through these three functions; the retired meta tools still run when a model
+emits them. These tests cover the
 pure ranking and id rules, the service with a fake embedder and a fake MCP
 library (lazy vectors, the stale rules), the agent integration (offered
 tools, call_tool unwrap, schema hints), full turns through the API, and the
@@ -19,13 +21,13 @@ from sqlalchemy import Engine, text
 
 from app.module.agent.domain.agent_domain import ProviderContext, ToolOutcome
 from app.module.agent.domain.context_domain import prefix_hash
+from app.module.agent.domain.run_code_domain import CodeLimits, run_code_definition
 from app.module.agent.domain.tool_catalog import tool_definitions
 from app.module.agent.domain.tool_search_domain import (
     CALL_TOOL_NAME,
     META_TOOL_NAMES,
     index_text,
     mcp_purpose,
-    meta_tool_definitions,
     parse_tool_id,
     rank_entries,
     unwrap_call_tool,
@@ -436,12 +438,12 @@ def _names(tools: Sequence[dict[str, Any]]) -> list[str]:
     return [tool["function"]["name"] for tool in tools]
 
 
-def test_only_the_meta_tools_are_sent() -> None:
+def test_only_run_code_is_sent() -> None:
     agent = _agent(_service(max_results=7))
     context = asyncio.run(agent._offered_tools_only(_context(), run_id=1))
-    assert context.tools == meta_tool_definitions(7)
-    assert _names(context.tools) == ["search_tools", "get_tools", "call_tool"]
-    assert "Returns 7 tool ids by default" in context.tools[0]["function"]["description"]
+    assert context.tools == [run_code_definition(CodeLimits(), 7)]
+    assert _names(context.tools) == ["run_code"]
+    assert "limit: int = 7" in context.tools[0]["function"]["description"]
     assert context.cache_prefix_hash == prefix_hash(context.system_message, context.tools)
     # Withheld tools are reported as before and are not searchable.
     assert set(agent._withheld_tools) >= {"web_search", "web_fetch"}
@@ -539,7 +541,7 @@ def _assistant_calls(body: dict[str, Any]) -> list[dict[str, Any]]:
     return calls
 
 
-def test_search_get_and_call_a_builtin_tool(client: TestClient) -> None:
+def test_retired_search_get_and_call_tool_calls_still_run(client: TestClient) -> None:
     body, generator = _turn(
         client,
         [
@@ -556,10 +558,9 @@ def test_search_get_and_call_a_builtin_tool(client: TestClient) -> None:
         ],
     )
     assert body["run"]["status"] == "completed", body
-    assert all(
-        _names(request.tools) == ["search_tools", "get_tools", "call_tool"]
-        for request in generator.requests
-    )
+    # The retired meta tools are never offered, but a model that still emits
+    # them (an old conversation's habit) is served exactly as before.
+    assert all(_names(request.tools) == ["run_code"] for request in generator.requests)
     names = [call["function"]["name"] for call in _assistant_calls(body)]
     assert names == ["search_tools", "get_tools", "read_path", "read_path", "call_tool"]
     search, get, listed, invalid, unknown = _results(body)
@@ -735,5 +736,3 @@ def test_search_limit_and_offset_widen_recall_and_page_on() -> None:
         outcome = asyncio.run(service.search({"query": "file", **bad}, definitions))
         assert outcome.status == "error"
         assert outcome.error_code == "invalid_tool_arguments"
-    schema = meta_tool_definitions(10)[0]["function"]["parameters"]["properties"]
-    assert schema["limit"]["maximum"] == 30 and "offset" in schema

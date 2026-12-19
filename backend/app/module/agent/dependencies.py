@@ -43,10 +43,12 @@ from app.infrastructure.ai.user_models import (
 )
 from app.infrastructure.config.settings import Settings
 from app.infrastructure.database.session import Database, get_db_session
+from app.infrastructure.sandbox.monty_sandbox import MontyCodeSandbox, build_code_sandbox
 from app.module.agent.domain.agent_config_domain import AgentRuntimeConfig
 from app.module.agent.domain.chat_file_domain import MAX_CHAT_FILES_PER_MESSAGE
 from app.module.agent.domain.companion_persona_domain import CompanionPersona
 from app.module.agent.domain.librarian_access_domain import LibrarianAccess
+from app.module.agent.domain.run_code_domain import CodeLimits
 from app.module.agent.domain.self_compaction_domain import SELF_COMPACTION_TIMEOUT_SECONDS
 from app.module.agent.domain.user_profile_domain import UserProfile, UserProfileCard
 from app.module.agent.protocol.chat_file_protocol import ChatFileInfo
@@ -1379,7 +1381,30 @@ def build_agent_service(
             )
         ),
         tool_search=_tool_search_service(state, settings, runtime, mcp, quota),
+        code_sandbox=state_code_sandbox(state, settings),
+        code_limits=code_limits(settings),
     )
+
+
+def code_limits(settings: Settings) -> CodeLimits:
+    """Each run_code program's limits (``APSOR_AGENT_CODE_*``)."""
+    return CodeLimits(
+        max_duration_seconds=settings.agent_code_max_duration_seconds,
+        max_memory_bytes=settings.agent_code_max_memory_mb * 1024 * 1024,
+        max_tool_calls=settings.agent_code_max_tool_calls,
+    )
+
+
+def state_code_sandbox(state: State, settings: Settings) -> MontyCodeSandbox:
+    """The process's sandbox pool; a state the bootstrap did not open gets one.
+
+    The pool starts its workers lazily, so building it costs nothing.
+    """
+    sandbox = getattr(state, "code_sandbox", None)
+    if not isinstance(sandbox, MontyCodeSandbox):
+        sandbox = build_code_sandbox(settings)
+        state.code_sandbox = sandbox
+    return sandbox
 
 
 def _tool_search_service(
