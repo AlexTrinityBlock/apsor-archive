@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
-import { TreeMark } from "../../component/TreeMark";
+import { BrandMark } from "../../component/BrandMark";
 import { useI18n } from "../../i18n";
 import "../auth.css";
 
@@ -54,8 +54,8 @@ export function AuthFrame({ title, description, children, footer }: AuthFramePro
 
       <section className="auth-card">
         <header className="auth-card__brand">
-          <span className="auth-card__seal">
-            <TreeMark size={26} />
+          <span className="brand-seal brand-seal--image auth-card__seal" aria-hidden="true">
+            <BrandMark size={42} />
           </span>
           <h1>{t("core.app.name")}</h1>
         </header>
