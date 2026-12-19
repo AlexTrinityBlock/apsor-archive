@@ -233,6 +233,7 @@ are back.
 | [Agent tools](docs/agent-tools.md) | Every agent tool, its parameters, results, and errors |
 | [Background work](docs/background-work.md) | Ingestion jobs, the worker, and every background loop |
 | [Security and privacy](docs/security.md) | Account isolation, keys, the companion-story exception |
+| [Art direction](docs/art-direction.md) | The librarians' visual language, where each piece of art lives, and every image prompt |
 | [Development](docs/development.md) | Local setup, checks, project layout |
 | [The librarians' world](backend/app/module/companion/lore/BIBLE.md) | The story bible behind the companions |
 
