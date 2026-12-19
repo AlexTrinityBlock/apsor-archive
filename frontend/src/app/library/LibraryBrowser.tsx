@@ -22,6 +22,7 @@ import type {
 import { getDownloadFolderUrl } from "../generated-apis-types/folders/folders";
 import { useAuth } from "../auth/AuthProvider";
 import { useReadPath } from "../generated-apis-types/tree/tree";
+import { useGetChatUploadFolder } from "../generated-apis-types/files/files";
 import { basename, parentPath, pathSegments } from "../../lib/format";
 import {
   libraryFileUrl,
@@ -864,10 +865,12 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
     [navigateLibrary, path, previewFileId],
   );
 
+  const chatUploadFolderQuery = useGetChatUploadFolder();
+  const chatUploadFolderId = chatUploadFolderQuery.data?.folder?.id ?? null;
   const listing = browseQuery.data;
   const sortedListing = useMemo(
-    () => (listing ? sortListing(listing, sort) : undefined),
-    [listing, sort],
+    () => (listing ? sortListing(listing, sort, chatUploadFolderId) : undefined),
+    [chatUploadFolderId, listing, sort],
   );
   const visibleFiles = useMemo(() => sortedListing?.files ?? [], [sortedListing]);
   const visibleFolders = useMemo(
