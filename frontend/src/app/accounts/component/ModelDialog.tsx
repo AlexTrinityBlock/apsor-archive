@@ -250,19 +250,12 @@ function EndpointPicker({
 }: EndpointPickerProps) {
   const { t } = useI18n();
   const copy = CONNECTION_COPY[connection];
-  const backup = connection === "primaryBackup" || connection === "auxiliaryBackup";
   const fieldId = `${idPrefix}-${connection}-endpoint`;
   const usable = endpoints.find((item) => String(item.id) === value);
   const known = allEndpoints.find((item) => String(item.id) === value);
   const unavailable = value.length > 0 && usable === undefined;
   return (
-    <fieldset
-      className={
-        backup
-          ? "accounts-model__slot accounts-model__slot--backup"
-          : "accounts-model__slot"
-      }
-    >
+    <fieldset className="accounts-model__slot">
       <legend className="accounts-model__slot-title">{t(copy.title)}</legend>
       <p className="accounts-model__slot-description">{t(copy.description)}</p>
       <label className="field" htmlFor={fieldId}>
