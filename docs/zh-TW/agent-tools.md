@@ -26,15 +26,15 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 
 ### 工具永遠是最新版
 
-每個對話收到的都是目前的工具定義，無論它是以哪個工具版本開始的（目前標籤為 `archive-tools-v42`，即 `backend/app/module/agent/domain/tool_catalog.py` 中的 `TOOLS_VERSION`）。沒有逐對話的工具限制：舊的對話紀錄依原樣重播，但新的呼叫使用今天的工具。模型此刻無法使用的工具（例如沒有設定提供者時的網路工具，或沒有可用伺服器時的 `mcp`）會在該次執行中被隱藏，並以 `<tool_status>` 元素告知模型。
+每個對話搜尋的都是目前的工具定義，無論它是以哪個工具版本開始的（目前標籤為 `archive-tools-v42`，即 `backend/app/module/agent/domain/tool_catalog.py` 中的 `TOOLS_VERSION`）。沒有逐對話的工具限制：舊的對話紀錄依原樣重播，但新的呼叫使用今天的工具。模型此刻無法使用的工具（例如沒有設定提供者時的網路工具，或沒有可用伺服器時的 MCP 工具）會在該次執行中被隱藏、絕不會被搜尋到，並以 `<tool_status>` 元素告知模型。
 
 ### 工具說明寫什麼，結果寫什麼
 
-每個請求都帶著所有提供的工具定義，所以它們保持精簡（全部約 25,000 個 JSON 字元，並有測試讓它們維持在 30,000 以下）。工具的說明只寫何時使用與主要行為；每個參數自己的說明寫它的意義、有效範圍，以及不能與哪些參數併用。多個工具共用的規則只寫一次：引用標籤寫在 `search_knowledge`，grep 的詞語規則寫在 `read_file` 的 `grep`，`scope: "self"` 的記憶池寫在 `search_knowledge`。說明從不列出錯誤代碼、修正提示，或結果回傳的欄位：這些在發生時由結果本身帶回。每個錯誤都附有不言自明的說明，需要解釋的結果則附有簡短註記（`<read_note>`、`<version_note>`、`<grep_note>`、`<search_note>`、`<timeline_note>`、`<self_scope_note>`、`<shared_note>`、`<fetch_hint>`、`<search_hint>` 等）。本參考文件為你記錄這些代碼與欄位；模型則從結果中得知它們。
+模型透過 `get_tools` 讀取這些定義（見下方〈工具搜尋〉），所以它們保持精簡（全部約 25,000 個 JSON 字元，並有測試讓它們維持在 30,000 以下）。工具的說明只寫何時使用與主要行為；每個參數自己的說明寫它的意義、有效範圍，以及不能與哪些參數併用。多個工具共用的規則只寫一次：引用標籤寫在 `search_knowledge`，grep 的詞語規則寫在 `read_file` 的 `grep`，`scope: "self"` 的記憶池寫在 `search_knowledge`。說明從不列出錯誤代碼、修正提示，或結果回傳的欄位：這些在發生時由結果本身帶回。每個錯誤都附有不言自明的說明，需要解釋的結果則附有簡短註記（`<read_note>`、`<version_note>`、`<grep_note>`、`<search_note>`、`<timeline_note>`、`<self_scope_note>`、`<shared_note>`、`<fetch_hint>`、`<search_hint>` 等）。本參考文件為你記錄這些代碼與欄位；模型則從結果中得知它們。
 
 ## 總覽
 
-共提供十八個工具。
+模型拿到三個工具：`search_tools`、`get_tools` 與 `call_tool`，並透過它們取得下列每個工具（見下方〈工具搜尋〉）。可搜尋的工具共有十八個。
 
 | 工具 | 分組 | 更動檔案庫？ | 可能詢問使用者？ |
 |---|---|---|---|
@@ -57,7 +57,7 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 | `companion_action` | 夥伴 | 否 | 否 |
 | `mcp` | MCP 伺服器工具 | 視遠端工具而定 | 依工具：Allow 立即執行；Ask 與 Off 依你的 MCP Library 設定 |
 
-舊對話仍可執行、但已不再提供給新對話的已淘汰名稱：`present_resource`、`recall_my_memories`、`mcp_tools`、`mcp_call`（後兩者是 `mcp` 的別名）。
+舊對話仍可執行的已淘汰名稱：`present_resource`、`recall_my_memories`、`mcp_tools`、`mcp_call`（後兩者是 `mcp` 的別名）。它們絕不會被搜尋到。
 
 ### `scope` 引數
 
@@ -680,7 +680,7 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 
 **用途。** 使用你在 **MCP Library** 中連接的遠端工具（你自己選擇、透過 Streamable HTTP 連線的 Model Context Protocol 伺服器；絕不會執行本機指令或套件）。一個工具就能列出並執行它們全部，因此連接或移除伺服器從不會改變工具目錄。
 
-**何時使用。** 先列出有哪些可用；在第一次呼叫某個工具前，先讀它完整的描述與 `input_schema`；然後執行。
+**模型如何使用它。** `mcp` 本身無法被搜尋到。每個可用的 MCP 工具各自以 `mcp.<server>.<tool>` 的 id 被搜尋（見下方〈工具搜尋〉），以該 id 呼叫 `call_tool` 會以 `mcp(server, tool, arguments)` 執行，因此下列的核准、權限與結果都不變。列出（`list_tools`）仍可為曾呼叫它的舊對話執行。
 
 | 參數 | 型別 | 必填 | 預設／範圍 |
 |---|---|---|---|
@@ -710,9 +710,9 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 
 ---
 
-## 工具搜尋模式（實驗性）
+## 工具搜尋
 
-**用途。** 過長的工具清單每一輪都會占用上下文。設定 `APSOR_AGENT_TOOL_SEARCH_ENABLED=true`（預設 `false`；見 `configuration.md`）後，模型只會拿到三個工具，其餘工具靠搜尋找到。旗標關閉時一切不變：送出的請求與所有儲存內容都與原來完全相同。
+**用途。** 過長的工具清單每一輪都會占用上下文。模型一律只拿到三個工具，其他每個工具（內建或 MCP）都靠搜尋找到。歷史中直接呼叫工具的舊對話會依儲存的原樣重播。
 
 **工具 id。** 內建工具的 id 就是其名稱，例如 `read_file`。MCP 工具的 id 是 `mcp.<server>.<tool>`。`mcp` 工具與下列三個元工具本身絕不會成為 id。該次執行中被隱藏的工具（例如沒有提供者時的網路工具，或處於待核准、Off，或所屬伺服器已停用的 MCP 工具）絕不會被搜尋到。
 

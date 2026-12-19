@@ -831,13 +831,12 @@ Pydantic 與對應的 PostgreSQL 檢查條件約束會強制執行範圍與一�
 的 SSE 執行會保留它啟動時的快照；之後的執行則使用已變更的設定。後端契約
 描述於 `backend/README.md`。
 
-### 工具搜尋模式（實驗性）
+### 工具搜尋
 
-這兩個環境變數會讓代理人改用工具搜尋模式，說明見 `agent-tools.md`。它們在啟動時讀取，不存放於 PostgreSQL，也不會顯示在「設定」中。
+代理人一律透過工具搜尋取得工具：模型只會拿到 `search_tools`、`get_tools` 與 `call_tool`（見 `agent-tools.md`）。這個環境變數在啟動時讀取，不存放於 PostgreSQL，也不會顯示在「設定」中。
 
 | 變數 | 預設值 | 範圍 | 作用 |
 |---|---|---|---|
-| `APSOR_AGENT_TOOL_SEARCH_ENABLED` | `false` | 布林值；實驗性 | `true` 時，模型只會拿到 `search_tools`、`get_tools` 與 `call_tool`，而不是完整的工具清單。`false` 時行為完全不變。 |
 | `APSOR_AGENT_TOOL_SEARCH_MAX_RESULTS` | `10` | 1–30 | 模型沒有傳 `limit` 時，`search_tools` 回傳的工具 id 數量。 |
 
 工具搜尋使用已設定的嵌入模型排序工具；沒有可用的嵌入模型時，退回以詞彙排序。

@@ -571,8 +571,9 @@ a mutable chat log:
 
 Conversation creation appends one frozen `pi.system` entry with ordered prompt
 sections, the complete tool snapshot, and prompt/tools versions. The snapshot
-replays verbatim, but each request is sent the current tool definitions
-(`archive-tools-v38`: tools are always the latest). The context
+replays verbatim, but each request searches the current tool definitions
+(`archive-tools-v38`: tools are always the latest) and is sent only the tool
+search tools `search_tools`, `get_tools`, and `call_tool`. The context
 builder replays entries in ascending id order, applies the newest `edits`
 (`omit`/`replace`), honors `head_entry_id`, moves tool results directly after
 their assistant call in call order, synthesizes missing results, drops orphan

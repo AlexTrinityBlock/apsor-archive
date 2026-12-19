@@ -1,10 +1,10 @@
-"""Tool search mode (experimental): search_tools, get_tools, and call_tool.
+"""Tool search: search_tools, get_tools, and call_tool.
 
-With ``APSOR_AGENT_TOOL_SEARCH_ENABLED`` the provider gets only the three meta
-tools. These tests cover the pure ranking and id rules, the service with a
-fake embedder and a fake MCP library (lazy vectors, the stale rules), the
-agent integration (offered tools, call_tool unwrap, schema hints), full turns
-through the API, and the migration's columns. Everything is offline.
+The provider always gets only the three meta tools. These tests cover the
+pure ranking and id rules, the service with a fake embedder and a fake MCP
+library (lazy vectors, the stale rules), the agent integration (offered
+tools, call_tool unwrap, schema hints), full turns through the API, and the
+migration's columns. Everything is offline.
 """
 
 import asyncio
@@ -408,7 +408,7 @@ def test_get_tools_renders_builtin_mcp_and_unknown_ids() -> None:
 # -- agent integration (no database) -------------------------------------------
 
 
-def _agent(tool_search: ToolSearchService | None) -> AgentService:
+def _agent(tool_search: ToolSearchService) -> AgentService:
     service = object.__new__(AgentService)
     service.web_search_provider = "none"
     service.web_fetch_provider = "none"
@@ -436,21 +436,7 @@ def _names(tools: Sequence[dict[str, Any]]) -> list[str]:
     return [tool["function"]["name"] for tool in tools]
 
 
-def test_flag_off_sends_the_normal_tool_list() -> None:
-    baseline = object.__new__(AgentService)
-    baseline.web_search_provider = "none"
-    baseline.web_fetch_provider = "none"
-    baseline.quota = None
-    baseline._unavailable_tools = {}
-    baseline._withheld_tools = ()
-    before = asyncio.run(baseline._offered_tools_only(_context(), run_id=1))
-    after = asyncio.run(_agent(None)._offered_tools_only(_context(), run_id=1))
-    assert after == before
-    assert "search_tools" not in _names(after.tools)
-    assert after.cache_prefix_hash == prefix_hash(after.system_message, after.tools)
-
-
-def test_flag_on_sends_only_the_meta_tools() -> None:
+def test_only_the_meta_tools_are_sent() -> None:
     agent = _agent(_service(max_results=7))
     context = asyncio.run(agent._offered_tools_only(_context(), run_id=1))
     assert context.tools == meta_tool_definitions(7)
@@ -507,7 +493,7 @@ def test_call_tool_is_unwrapped_and_invalid_ids_stay() -> None:
     assert "search_tools" in error.content
 
 
-def test_validation_errors_append_the_schema_only_in_search_mode() -> None:
+def test_validation_errors_append_the_schema() -> None:
     agent = _agent(_service())
     asyncio.run(agent._offered_tools_only(_context(), run_id=1))
     call = ChatToolCall(call_id="c", name="read_file", arguments={"nope": 1})
@@ -522,15 +508,9 @@ def test_validation_errors_append_the_schema_only_in_search_mode() -> None:
     assert '<parameters tool="read_file">' in hinted.content
     other = replace(failed, error_code="file_not_found")
     assert agent._with_parameters_hint(call, other) == other
-    assert _agent(None)._with_parameters_hint(call, failed) == failed
 
 
 # -- full turns through the API ------------------------------------------------
-
-
-def _enable(client: TestClient) -> None:
-    state = client.app.state  # type: ignore[attr-defined]
-    state.settings = state.settings.model_copy(update={"agent_tool_search_enabled": True})
 
 
 def _turn(client: TestClient, scripted: list[Any]) -> tuple[dict[str, Any], FakeChatGenerator]:
@@ -560,7 +540,6 @@ def _assistant_calls(body: dict[str, Any]) -> list[dict[str, Any]]:
 
 
 def test_search_get_and_call_a_builtin_tool(client: TestClient) -> None:
-    _enable(client)
     body, generator = _turn(
         client,
         [
@@ -594,13 +573,6 @@ def test_search_get_and_call_a_builtin_tool(client: TestClient) -> None:
     assert unknown["data"]["error_code"] == "unknown_tool"
 
 
-def test_flag_off_turn_offers_the_normal_tools(client: TestClient) -> None:
-    body, generator = _turn(client, [text_result("Hi.")])
-    assert body["run"]["status"] == "completed"
-    names = _names(generator.requests[0].tools)
-    assert "read_file" in names and not META_TOOL_NAMES & set(names)
-
-
 def _connect(client: TestClient, server: FakeMcpServer) -> dict[str, Any]:
     client.app.state.mcp_client = server.client()  # type: ignore[attr-defined]
     response = client.post(
@@ -628,7 +600,6 @@ def test_mcp_tools_are_searched_embedded_and_called_with_approval(
     root_account: UserClient,
     owner_engine: Engine,
 ) -> None:
-    _enable(client)
     server = FakeMcpServer(token=TOKEN)
     slug = _connect(client, server)["slug"]
     assert all(

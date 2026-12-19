@@ -235,18 +235,14 @@ def _inner(result: dict[str, Any]) -> Any:
 
 
 def test_new_librarian_conversations_offer_scope_and_no_recall_tool(client: TestClient) -> None:
-    generator = FakeChatGenerator([text_result("ok."), text_result("ok.")])
-    client.app.state.agent_chat_generator = generator
-    _turn(client, _new_conversation(client), "hello")
-    tools = {tool["function"]["name"]: tool for tool in generator.requests[0].tools}
-    assert "recall_my_memories" not in tools
-    assert "scope" in tools["search_knowledge"]["function"]["parameters"]["properties"]
+    ids = {"ids": ["search_knowledge", "recall_my_memories"]}
+    content = _content(_tool(client, "get_tools", ids))
+    assert '<tool id="recall_my_memories" error="unknown_tool">' in content
+    assert '"scope":' in content
 
     # From archive-tools-v29 the plain assistant has its own memory too.
     client.patch(PREFERENCE, json={"enabled": False})
-    _turn(client, _new_conversation(client), "hello")
-    plain = {tool["function"]["name"]: tool for tool in generator.requests[1].tools}
-    assert "scope" in plain["search_knowledge"]["function"]["parameters"]["properties"]
+    assert '"scope":' in _content(_tool(client, "get_tools", ids))
 
 
 # --- scope "self" -------------------------------------------------------------------

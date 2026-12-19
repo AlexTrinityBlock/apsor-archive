@@ -173,9 +173,8 @@ class Settings(BaseSettings):
     # ``apsor-archive recontextualize``. Files with more chunks than the limit
     # are indexed without context. Concurrency is shared by every job in the
     # worker process.
-    # Experimental: the agent discovers tools through search_tools, get_tools,
-    # and call_tool instead of receiving every tool definition up front.
-    agent_tool_search_enabled: bool = False
+    # The agent reaches every tool through search_tools, get_tools, and
+    # call_tool; this is search_tools' default ``limit``.
     agent_tool_search_max_results: int = Field(default=10, ge=1, le=30)
     # URL downloads (the agent's download_url tool). The dedicated worker holds
     # the HTTP connection, streams the body into storage, and hands it to an

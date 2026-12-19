@@ -1004,15 +1004,15 @@ A request loads one immutable runtime snapshot in a short-lived database session
 An active SSE run keeps the snapshot it started with; later runs use changed
 settings. The backend contract is described in `backend/README.md`.
 
-### Tool search mode (experimental)
+### Tool search
 
-These two environment variables switch the agent to tool search mode, described
-in `agent-tools.md`. They are read at start-up, are not stored in PostgreSQL,
-and are not shown in Settings.
+The agent always reaches its tools through tool search: the model is given only
+`search_tools`, `get_tools`, and `call_tool` (see `agent-tools.md`). This
+environment variable is read at start-up, is not stored in PostgreSQL, and is
+not shown in Settings.
 
 | Variable | Default | Range | Effect |
 |---|---|---|---|
-| `APSOR_AGENT_TOOL_SEARCH_ENABLED` | `false` | boolean; experimental | `true` gives the model only `search_tools`, `get_tools`, and `call_tool` instead of the full tool list. `false` changes nothing. |
 | `APSOR_AGENT_TOOL_SEARCH_MAX_RESULTS` | `10` | 1–30 | How many tool ids `search_tools` returns when the model does not pass `limit`. |
 
 Tool search ranks tools with the configured embedding model and falls back to

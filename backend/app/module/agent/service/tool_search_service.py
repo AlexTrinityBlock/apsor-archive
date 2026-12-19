@@ -1,4 +1,4 @@
-"""The agent's tool search (experimental): pool, vectors, ranking, and results.
+"""The agent's tool search: pool, vectors, ranking, and results.
 
 The pool is the run's offered built-in tools (the ``mcp`` tool and the meta
 tools excluded) plus the account's usable MCP tools. Built-in vectors live in

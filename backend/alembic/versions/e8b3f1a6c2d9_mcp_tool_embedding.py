@@ -1,4 +1,4 @@
-"""mcp tool embeddings: vectors for the agent's experimental tool search
+"""mcp tool embeddings: vectors for the agent's tool search
 
 Revision ID: e8b3f1a6c2d9
 Revises: d4f8b2a6e9c1
@@ -8,8 +8,7 @@ Adds three nullable columns to the private ``mcp_server_tool`` table:
 ``embedding`` (pgvector ``halfvec``, the fp16 unit vector of the tool's index
 text), ``embedding_model`` (the embedding model that wrote it), and
 ``embedding_hash`` (the ``definition_hash`` it was computed from). They are
-filled lazily by the agent's tool search (``APSOR_AGENT_TOOL_SEARCH_ENABLED``)
-in the owner's session. The table's forced owner-only RLS policy, its
+filled lazily by the agent's tool search in the owner's session. The table's forced owner-only RLS policy, its
 ``apsor_app`` grants, and the ``app_user`` cascade already cover new columns.
 No index: an account's tools are ranked in memory.
 
