@@ -48,8 +48,11 @@ interface ToolStepCardProps {
   readonly selected?: boolean;
   readonly onSelect?: (callId: string) => void;
   readonly onOpenResource?: (resource: ResourceMeta) => void;
-  /** A `run_code` step's own tool steps, nested under its card. */
-  readonly children?: ReactNode;
+  /**
+   * A `run_code` step's recorded program steps, for its summary; the caller
+   * renders the real tool calls among them as rows after the card.
+   */
+  readonly programSteps?: readonly ToolResultMeta[];
 }
 
 function clipText(value: string, limit: number): string {
@@ -551,14 +554,13 @@ export function ToolStepCard(props: ToolStepCardProps) {
     return (
       <RunCodeStepCard
         meta={props.meta}
+        programSteps={props.programSteps}
         step={props.step}
         entryId={props.entryId}
         callId={props.callId}
         selected={props.selected}
         onSelect={props.onSelect}
-      >
-        {props.children}
-      </RunCodeStepCard>
+      />
     );
   }
   // A memory write reads as its own short block: what is remembered and

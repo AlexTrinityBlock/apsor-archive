@@ -15,6 +15,7 @@
  * which entries belong together.
  */
 import type { AgentEntrySchema } from "../generated-apis-types/schemas";
+import { isProgramLookup } from "./run-code-step";
 import {
   assistantText,
   compactionRunId,
@@ -280,7 +281,8 @@ function compactionItem(
 /**
  * Put each `run_code` program's steps under its result. A program's steps are
  * stored before its own result; while it waits for an approval there is no
- * result yet, so its steps stay in the list as ordinary steps.
+ * result yet, so its tool calls stay in the list as ordinary steps and its
+ * tool lookups (`search_tools`, `get_tools`) wait unseen for the result.
  */
 export function nestProgramSteps(
   results: readonly TimelineToolResult[],
@@ -291,9 +293,6 @@ export function nestProgramSteps(
       parents.add(result.info.callId);
     }
   }
-  if (parents.size === 0) {
-    return [...results];
-  }
   const nested = new Map<string, TimelineToolResult[]>();
   const top: TimelineToolResult[] = [];
   for (const result of results) {
@@ -302,7 +301,7 @@ export function nestProgramSteps(
       const list = nested.get(parentId) ?? [];
       list.push(result);
       nested.set(parentId, list);
-    } else {
+    } else if (parentId === null || !isProgramLookup(result.info.meta.tool)) {
       top.push(result);
     }
   }
@@ -311,6 +310,20 @@ export function nestProgramSteps(
       ? { ...result, nested: nested.get(result.info.callId) }
       : result,
   );
+}
+
+/**
+ * The rows a step's results render as: each `run_code` card followed by the
+ * real tool calls its program made, at the same level and in run order. The
+ * program's tool lookups stay on the card's summary, never as rows.
+ */
+export function toolResultRows(
+  results: readonly TimelineToolResult[],
+): TimelineToolResult[] {
+  return results.flatMap((result) => [
+    result,
+    ...(result.nested ?? []).filter((child) => !isProgramLookup(child.info.meta.tool)),
+  ]);
 }
 
 function groupSteps(entries: readonly AgentEntrySchema[]): TimelineItem[] {
