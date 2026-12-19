@@ -1,7 +1,7 @@
 """ingest jobs: durable contextual-retrieval progress
 
 Revision ID: d6f2b9e4a1c8
-Revises: c5e1a8f3d7b4
+Revises: a4d8f2c6e1b3
 Create Date: 2026-12-19 15:00:00.000000
 
 ``file_ingest_job.chunks_contextualized`` keeps how many chunks contextual
@@ -21,7 +21,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "d6f2b9e4a1c8"
-down_revision: str | None = "c5e1a8f3d7b4"
+down_revision: str | None = "a4d8f2c6e1b3"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 
