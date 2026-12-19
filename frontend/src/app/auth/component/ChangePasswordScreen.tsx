@@ -17,7 +17,6 @@ export function ChangePasswordScreen() {
 
   return (
     <AuthFrame
-      eyebrow={t("core.auth.changePassword.eyebrow")}
       title={t("core.auth.changePassword.forcedTitle")}
       description={t("core.auth.changePassword.forcedDescription")}
       footer={

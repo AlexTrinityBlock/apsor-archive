@@ -23,9 +23,7 @@ export function LoginScreen() {
 
   return (
     <AuthFrame
-      eyebrow={t("core.auth.login.eyebrow")}
       title={t("core.auth.login.title")}
-      description={t("core.auth.login.description")}
       footer={<p>{t("core.auth.login.footer")}</p>}
     >
       <form className="auth-form" onSubmit={handleSubmit}>
