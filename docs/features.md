@@ -102,7 +102,8 @@ result carries its source, chunk number, and time.
   the account's **chat-upload folder** ("Chat uploads", named in the reader's
   language when it is first created) and ingested like any other upload:
   stored original, durable ingest job, versions, search. The folder is marked
-  by a flag, not by its name, so it can be renamed; if it is deleted, the next
+  by a flag, not by its name, so it can be renamed; the File Library always
+  lists it before the other folders. If it is deleted, the next
   chat upload creates a fresh one. A taken file name gets a numbered suffix.
   The message names each file by its archive id; the agent sees one line per
   file (`[file:123 name="screenshot.png" type="image/png" size=...]`) and reads

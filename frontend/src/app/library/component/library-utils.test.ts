@@ -4,6 +4,7 @@ import { describe, expect, test } from "bun:test";
 import {
   isAcceptedFileName,
   planUploadTargets,
+  sortListing,
   uniqueArchivePath,
 } from "./library-utils";
 
@@ -125,5 +126,25 @@ describe("planUploadTargets", () => {
       { file, fileName: "notes.txt", targetPath: "/docs/notes.txt" },
     ]);
     expect(taken).toEqual(new Set(["/docs/other.txt"]));
+  });
+});
+
+describe("sortListing", () => {
+  const folder = (id: number, name: string) => ({ id, name, path: `/${name}`, depth: 1 });
+  const listing = (names: [number, string][]) =>
+    ({ path: "/", directories: names.map(([id, name]) => folder(id, name)), files: [] }) as never;
+
+  test("orders folders by name", () => {
+    const sorted = sortListing(listing([[1, "Zeta"], [2, "alpha"], [3, "Beta"]]), "name");
+    expect(sorted.directories.map((item) => item.name)).toEqual(["alpha", "Beta", "Zeta"]);
+  });
+
+  test("lists the chat-upload folder first", () => {
+    const sorted = sortListing(
+      listing([[1, "Alpha"], [7, "聊天上傳"], [3, "Beta"]]),
+      "modified",
+      7,
+    );
+    expect(sorted.directories.map((item) => item.id)).toEqual([7, 1, 3]);
   });
 });
