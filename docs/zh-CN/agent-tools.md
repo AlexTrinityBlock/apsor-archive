@@ -440,7 +440,7 @@
 | 参数 | 类型 | 必填 | 默认／范围 |
 |---|---|---|---|
 | `url` | 字符串 | 是 | 1 到 2,048 个字符。公开的 `http` 或 `https` 网址。 |
-| `folder` | 字符串 | 否 | 1 到 1,024 个字符；默认 `/Downloads`。任何深度缺少的文件夹都会被创建。 |
+| `folder` | 字符串 | 否 | 1 到 1,024 个字符；默认为**下载系统文件夹**（`/Downloads`，缺少时会创建）。任何深度缺少的文件夹都会被创建。 |
 | `file_name` | 字符串 | 否 | 1 到 240 个字符，需带有支持的扩展名（例如 `report.pdf`）。默认：服务器给的名称（`Content-Disposition`），否则用网址的最后一段，再否则用 `download`；这类名称若没有支持的扩展名，会补上其内容类型所对应的扩展名（以 HTML 提供的页面会变成 `name.html`）。 |
 
 工作方式：
@@ -508,7 +508,7 @@
 
 **结果。** `<move kind from_path to_path moved_files moved_folders merged_into created_folders access_gained access_lost>`，含一个 `<files>`（`file:<id> <新路径>` 行的列表，附计数，列表上限 50 行）、`<created_folders>`，以及一个 `<note>`，告诉代理继续使用相同的文件 id。
 
-**错误。** 拒绝在任何数据行改变前就发生，并带有稳定代码：`move_root`、`move_same_path`、`move_into_itself`、`move_onto_ancestor`、`move_destination_is_file`、`move_destination_is_folder`、`move_extension_change`、`move_name_taken`（附被占用的路径）、`move_source_missing`、`move_shared_folder_merge`（合并掉共享文件夹会终止其共享）、`move_too_large`，以及 `move_busy`（摄取任务仍在写入这些路径，或树锁未能及时获取；等文件就绪后再试）。写入时的唯一名称竞态会变成 `move_name_taken`。过期的文件 id 会得到 `file_version_replaced_error`。
+**错误。** 拒绝在任何数据行改变前就发生，并带有稳定代码：`move_root`、`move_same_path`、`move_into_itself`、`move_onto_ancestor`、`move_destination_is_file`、`move_destination_is_folder`、`move_extension_change`、`move_name_taken`（附被占用的路径）、`move_source_missing`、`move_shared_folder_merge`（合并掉共享文件夹会终止其共享）、`move_too_large`，以及 `system_folder_locked`（该项目是系统文件夹）、`move_busy`（摄取任务仍在写入这些路径，或树锁未能及时获取；等文件就绪后再试）。写入时的唯一名称竞态会变成 `move_name_taken`。过期的文件 id 会得到 `file_version_replaced_error`。
 
 **批准。** 会，若开启“移动前询问”。若某次移动的计划会通过文件夹共享给予或取消其他账号的访问权（`access_gained`／`access_lost`，以显示名称列出），则**一律**询问，未经批准时会以 `approval_required` 拒绝。
 
@@ -534,7 +534,7 @@
 
 **结果。** `<trash action="delete" deleted_files deleted_folders>`，含 `<item>` 项目与一条说明；`list` 一次显示一层**原始位置**（`<location path items>`、`<item ...>`、已删除文件夹内容的 `<inside>`）或 `<empty reason="basket_empty|nothing_here">`；`search` 返回 `<item>`、`<file ref=.. inside=..>` 或 `<folder path=.. inside=..>` 命中，或 `<empty reason="no_match">`；`restore` 返回 `<trash action="restore" kind original_path restored_path renamed renamed_files folders_recreated restored_files ref>`。已删除的文件命名为 `ref="file:<id> <path>"`；已删除的文件夹是一个 id 形如 `F7` 的项目。还原的文件夹会合并进该路径上已有的文件夹；只有路径被占用的文件会以 `name (restored).ext` 回到旁边；缺少的文件夹会重建。
 
-**错误。** `trash_path_is_file_error`（路径指向文件；消息给出应使用的 id）、`file_version_replaced_error`（旧版本 id；指出当前的 id）、`trash_entry_not_found_error`、`trash_file_not_found_error`、`trash_entry_busy_error`（有文件仍在建立索引）、`trash_restore_conflict_error`、`trash_changed_error`、`invalid_trash_request_error`。
+**错误。** `system_folder_locked`（该文件夹是系统文件夹）、`trash_path_is_file_error`（路径指向文件；消息给出应使用的 id）、`file_version_replaced_error`（旧版本 id；指出当前的 id）、`trash_entry_not_found_error`、`trash_file_not_found_error`、`trash_entry_busy_error`（有文件仍在建立索引）、`trash_restore_conflict_error`、`trash_changed_error`、`invalid_trash_request_error`。
 
 **批准。** `delete` 与 `restore` 在开启“放入纸篓前询问”时会等待用户。`list` 与 `search` 永不询问。
 

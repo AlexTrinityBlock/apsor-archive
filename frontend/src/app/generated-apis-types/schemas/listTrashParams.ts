@@ -4,6 +4,8 @@
  * Apsor Archive
  * OpenAPI spec version: 0.1.0
  */
+import type { ListTrashOrder } from './listTrashOrder';
+import type { ListTrashSort } from './listTrashSort';
 import type { ListTrashView } from './listTrashView';
 
 export type ListTrashParams = {
@@ -12,10 +14,25 @@ view?: ListTrashView;
  * @maxLength 1024
  */
 location?: string;
+/**
+ * The location and recent views' next page (their next_cursor).
+ */
 cursor?: number | null;
 /**
  * @minimum 1
  * @maximum 200
  */
 limit?: number;
+/**
+ * The table view's sort.
+ */
+sort?: ListTrashSort;
+/**
+ * The table view's order.
+ */
+order?: ListTrashOrder;
+/**
+ * The table view's next page: its next_table_cursor, with the same sort and order.
+ */
+table_cursor?: string | null;
 };

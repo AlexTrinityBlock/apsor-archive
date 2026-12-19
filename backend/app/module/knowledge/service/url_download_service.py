@@ -13,7 +13,8 @@ dedicated worker (``UrlDownloadWorker``) holds the connection:
    short owner transaction at most about once a second (each write renews the
    lease and reads ``cancel_requested``) and publishing it on the progress bus;
 4. it hands the stored bytes to an ordinary upload ingest job at a free path
-   (``ChatUploadService.free_path``: a taken name gets `` (2)``), and the row
+   (``ChatUploadService.free_path``: a taken name gets `` (2)``; the default
+   folder is the ``downloads`` system folder, created if needed), and the row
    becomes ``ingesting``; when that job is ready the row is ``ready`` with the
    file id, and when it fails the row fails with the ingest error code.
 
@@ -35,7 +36,9 @@ from typing import cast
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.infrastructure.files.storage_errors import StorageError
+from app.module.knowledge.domain.system_folder_domain import FOLDER_ROLE_DOWNLOADS
 from app.module.knowledge.domain.url_download_domain import (
+    DEFAULT_DOWNLOAD_FOLDER,
     choose_file_name,
     clean_file_name,
     ingest_view,
@@ -95,6 +98,7 @@ from app.module.knowledge.schema.url_download_schema import (
 from app.module.knowledge.service.chat_upload_service import ChatUploadService
 from app.module.knowledge.service.file_service import ALLOWED_EXTENSIONS, FileService
 from app.module.knowledge.service.ingest_job_service import IngestJobService, StagedUpload
+from app.module.knowledge.service.system_folder_service import SystemFolderService
 from app.shared.time import utcnow
 
 logger = logging.getLogger(__name__)
@@ -979,6 +983,12 @@ class UrlDownloadWorker:
             if row.cancel_requested:
                 raise UrlDownloadCanceledError()
             jobs = await self.ingest_jobs(session, claimed.user_id)
+            if attempt.folder_path == DEFAULT_DOWNLOAD_FOLDER:
+                # The default folder is the ``downloads`` system folder,
+                # found by its role and created at its canonical path.
+                await SystemFolderService(file_service=jobs.file_service, ingest_jobs=jobs).ensure(
+                    FOLDER_ROLE_DOWNLOADS
+                )
             uploads = ChatUploadService(file_service=jobs.file_service, ingest_jobs=jobs)
             path = await uploads.free_path(attempt.folder_path, name)
             job = await jobs.enqueue_staged(

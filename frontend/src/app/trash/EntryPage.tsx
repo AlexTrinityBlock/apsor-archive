@@ -57,9 +57,9 @@ export function TrashEntryPage() {
   const detail = query.data;
   const gone = !valid || isEntryGone(query.error);
   const levelGone = valid && isLevelGone(query.error, path);
-  const back = detail
-    ? trashUrl({ view: "location", location: detail.entry.original_parent })
-    : trashUrl();
+  // The back link shows where the entry sits; once it is gone there is nothing to show.
+  const back = detail ? trashUrl({ focus: detail.entry.id }) : trashUrl();
+  const basket = trashUrl();
 
   // A sub-path that does not exist in this entry: open the entry at its root.
   useEffect(() => {
@@ -98,12 +98,12 @@ export function TrashEntryPage() {
           <EntryLevel
             detail={detail}
             path={path}
-            back={back}
+            back={basket}
             restore={restore}
-            onEntryRestored={() => navigate(back, { replace: true })}
+            onEntryRestored={() => navigate(basket, { replace: true })}
             onAllRestored={() => {
               toast.info(t("trash.entry.allRestored", { name: detail.entry.name }));
-              navigate(back, { replace: true });
+              navigate(basket, { replace: true });
             }}
             onLevelEmptied={() =>
               navigate(trashEntryUrl(detail.entry.id, parentPath(path)), { replace: true })
@@ -141,7 +141,6 @@ function EntryLevel({
       <ul className="trash-list trash-list--hero">
         <TrashEntryRow
           entry={detail.entry}
-          hero
           pending={restore.pendingKeys.has(entryKey)}
           error={restore.errors[entryKey]}
           onRestore={() =>

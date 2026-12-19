@@ -714,7 +714,6 @@ class _ChatUploadImporter:
             file_name=file_name,
             chunks=iterate_bytes(data),
             content_type=mime_type,
-            folder_name=None,
         )
         return uploaded.file_id
 

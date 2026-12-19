@@ -38,6 +38,17 @@
   flex-wrap: wrap;
 }
 
+/* The selection bar replaces the lead and tools row; it keeps the row's
+   padding and a minimum height so the header does not jump. */
+.library-topbar__row--selection {
+  flex-wrap: nowrap;
+  min-height: 62px;
+}
+
+.library-topbar__row--selection > .library-selection-bar {
+  flex: 1 1 auto;
+}
+
 .library-topbar__lead {
   min-width: 0;
   flex: 1 1 300px;
@@ -799,17 +810,6 @@ button.library-crumb:hover {
   .library-selection-bar__more.btn {
     display: inline-flex;
   }
-}
-
-/* A click-made selection floats its bar at the canvas bottom. It is the last
-   child of the canvas, so appearing never pushes the cards down between the
-   two clicks of a double-click. */
-.library-selection-bar--floating {
-  position: sticky;
-  bottom: 8px;
-  z-index: 20;
-  margin-top: auto;
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.12);
 }
 
 /* Interaction states shared by cards, rows, and crumbs ---------------------- */

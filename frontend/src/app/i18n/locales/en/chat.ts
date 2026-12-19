@@ -142,7 +142,6 @@ export const chat = {
   attachments: {
     add: "Add files",
     openFolder: "Open the chat uploads folder",
-    folderName: "Chat uploads",
     noFolder: "Nothing has been uploaded from chat yet.",
     remove: "Remove from this message (the file stays in Chat uploads)",
     progress: "{percent}%",

@@ -82,6 +82,7 @@ const ERROR_CODE_KEYS = {
   storage_cleanup_notice_not_found: "trash.admin.errors.notice",
   file_content_unavailable: "core.errors.file_content_unavailable",
   folder_copy_too_large: "library.errors.folderCopyTooLarge",
+  system_folder_locked: "library.errors.systemFolderLocked",
   spreadsheet_archive_too_large: "library.errors.spreadsheetArchiveTooLarge",
   share_not_found: "library.errors.shareNotFound",
   share_recipient_invalid: "library.errors.shareRecipientInvalid",

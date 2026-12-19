@@ -136,7 +136,6 @@ export const chat = {
   attachments: {
     add: "添加文件",
     openFolder: "打开聊天上传文件夹",
-    folderName: "聊天上传",
     noFolder: "尚未从聊天上传任何文件。",
     remove: "从这条消息移除（文件仍保留在聊天上传）",
     progress: "{percent}%",

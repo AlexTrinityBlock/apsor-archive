@@ -333,6 +333,47 @@ def test_a_download_with_a_known_size_reports_a_percentage_and_becomes_a_file(
     assert stored.json()["raw_file_path"] == "/Downloads/notes.txt"
 
 
+def test_the_default_folder_is_the_downloads_system_folder(
+    client: TestClient, root_account: UserClient
+) -> None:
+    # An ordinary root folder at the canonical path becomes the system folder.
+    created = client.post("/api/v1/folders", json={"path": "/Downloads"})
+    assert created.status_code == 201, created.text
+    assert created.json()["system_role"] is None
+    worker = _worker(client, lambda request: _text_body(b"First."))
+    first = _queue(client, root_account.user_id, "https://example.com/first.txt")
+    assert first.folder_path == "/Downloads"
+    _run(client, worker)
+    _ingest(client, worker)
+    assert _get(client, first.id)["target_path"] == "/Downloads/first.txt"
+    listing = client.get("/api/v1/paths", params={"path": "/", "path_depth": 1}).json()
+    [downloads] = [item for item in listing["directories"] if item["path"] == "/Downloads"]
+    assert downloads == {**created.json(), "system_role": "downloads"}
+    locked = client.post("/api/v1/folders/rename", json={"path": "/Downloads", "new_name": "Old"})
+    assert locked.status_code == 409 and locked.json()["error"] == "system_folder_locked"
+
+    # An explicit folder still works and never touches the role.
+    other = _queue(client, root_account.user_id, "https://example.com/second.txt", folder="/Papers")
+    _run(client, worker)
+    _ingest(client, worker)
+    assert _get(client, other.id)["target_path"] == "/Papers/second.txt"
+
+
+def test_a_missing_downloads_folder_is_created_by_role(
+    client: TestClient, root_account: UserClient, owner_engine: Engine
+) -> None:
+    worker = _worker(client, lambda request: _text_body(b"Fresh."))
+    queued = _queue(client, root_account.user_id, "https://example.com/fresh.txt")
+    _run(client, worker)
+    _ingest(client, worker)
+    assert _get(client, queued.id)["status"] == "ready"
+    with owner_engine.connect() as connection:
+        rows = connection.execute(
+            text("SELECT path, depth, system_role FROM folder WHERE system_role IS NOT NULL")
+        ).all()
+    assert rows == [("/Downloads", 1, "downloads")]
+
+
 def test_a_taken_name_gets_a_number(client: TestClient, root_account: UserClient) -> None:
     create_text(client, "/Papers/notes.txt", "Already here.")
     worker = _worker(client, lambda request: _text_body(b"New notes."))

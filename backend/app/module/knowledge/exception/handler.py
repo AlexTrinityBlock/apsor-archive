@@ -67,6 +67,7 @@ from app.module.knowledge.exception.domain_error import (
     StoryMemoryTitleTakenError,
     SummaryNotEnoughMemoriesError,
     SummaryNotFoundError,
+    SystemFolderLockedError,
     TextEditAmbiguousMatchError,
     TextEditBusyError,
     TextEditEmptyResultError,
@@ -151,6 +152,7 @@ def register_exceptions() -> None:
         "embedding_usage_limit_exceeded",
     )
     ExceptionRegistry.register(TreePathConflictError, 409, "tree_path_conflict")
+    ExceptionRegistry.register(SystemFolderLockedError, 409, "system_folder_locked")
     ExceptionRegistry.register(TrashEntryNotFoundError, 404, "trash_entry_not_found")
     ExceptionRegistry.register(TrashFileNotFoundError, 404, "trash_file_not_found")
     ExceptionRegistry.register(TrashEntryBusyError, 409, "trash_entry_busy")

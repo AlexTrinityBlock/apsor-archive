@@ -343,16 +343,13 @@ export const useDeleteLibrarySelection = <TError = HTTPValidationError,
  *
  * The same types and size limit as a Library upload apply. The returned
  * ``file_id`` is reserved at once, so a message can name the file before the
- * worker has indexed it. ``folder_name`` (the composer's localized name) is
- * used only when the folder does not exist yet.
+ * worker has indexed it. The folder is the ``chat_upload`` system folder
+ * (``/Chat uploads``), created on the first upload.
  * @summary Upload Chat File
  */
 export const uploadChatFile = async (bodyUploadChatFile: BodyUploadChatFile, options?: Parameters<typeof apiFetch>[1]): Promise<ChatUploadSchema> => {
     const formData = new FormData();
 formData.append(`file`, bodyUploadChatFile.file);
-if(bodyUploadChatFile.folder_name !== undefined && bodyUploadChatFile.folder_name !== null) {
- formData.append(`folder_name`, bodyUploadChatFile.folder_name);
- }
 
   return apiFetch<ChatUploadSchema>(getUploadChatFileUrl(),
   {

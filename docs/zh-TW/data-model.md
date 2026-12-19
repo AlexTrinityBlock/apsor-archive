@@ -217,8 +217,8 @@ folder（樹狀，parent_id）         file（每個版本一列）
 
 - **用途：** 明確的資料夾紀錄，讓空資料夾、資料夾身分與資料夾移動不必依賴檔案存在。檔案葉節點不存在這裡；它們的位置是 `file.raw_file_path`。
 - **存取：** 僅擁有者，另有給資料夾分享收件者的 `folder_share_read`。
-- **欄位：** `parent_id`、`path`、`name`、`depth`（至少 1）、`system_role`（NULL，或代表帳號聊天上傳資料夾的 `chat_upload`）。
-- **不變式：** `(user_id, path)` 唯一。父連結是複合的 `(parent_id, user_id)`，刪除時連鎖刪除。每個帳號具有特定 `system_role` 的資料夾至多一個（部分唯一索引）；聊天上傳資料夾依此旗標尋找，絕不依其名稱。
+- **欄位：** `parent_id`、`path`、`name`、`depth`（至少 1）、`system_role`（NULL、代表帳號聊天上傳資料夾的 `chat_upload`，或代表其下載資料夾的 `downloads`）。
+- **不變式：** `(user_id, path)` 唯一。父連結是複合的 `(parent_id, user_id)`，刪除時連鎖刪除。每個帳號具有特定 `system_role` 的資料夾至多一個（部分唯一索引）；系統資料夾依其角色尋找，絕不依名稱。兩者都位於根目錄，具有固定的標準 `path`（`/Chat uploads`、`/Downloads`），無法重新命名、移動或刪除（`409 system_folder_locked`）；介面以讀者的語言顯示其名稱。
 
 ### `file_thumbnail`
 
@@ -361,7 +361,8 @@ storage_cleanup_run（僅 root）--run_id--> storage_cleanup_notice, storage_cle
 
 - **用途：** 紙簍中的一個項目：被刪除的檔案，或被刪除的資料夾連同其中所有內容。同一路徑刪除兩次會產生兩個項目。
 - **存取：** 僅擁有者。
-- **欄位：** `kind`（`file` 或 `folder`）、`name`、`original_path`、`parent_path`、`folder_paths`（僅資料夾項目：根目錄之下的每個子資料夾，包括空的，讓還原時能重建）、`file_count`、`folder_count`、`size_bytes`（項目目前仍包含的量；從資料夾項目還原單一檔案會使這些值減少）、`deleted_by`（`user` 或 `agent`）、`conversation_id`（由其代理人搬移的對話，僅限代理人刪除）、`deleted_at`。
+- **欄位：** `kind`（`file` 或 `folder`）、`name`、`original_path`、`parent_path`、`folder_paths`（僅資料夾項目：根目錄之下的每個子資料夾，包括空的，讓還原時能重建）、`file_count`、`folder_count`、`size_bytes`（項目目前仍包含的量；從資料夾項目還原單一檔案會使這些值減少）、`deleted_by`（`user` 或 `agent`）、`conversation_id`（由其代理人搬移的對話，僅限代理人刪除）、`deleted_at`、`modified_at`（必填：刪除前檔案庫顯示的「修改日期」，即檔案的 `updated_at`，資料夾則為其檔案中最新的 `updated_at`；此欄出現之前就存在的資料列帶有回填的近似值，絕不晚於 `deleted_at`）。
+- **索引：** `(user_id, deleted_at, id)` 與 `(user_id, lower(name), id)` 配合鍵集游標，支援紙簍表格的預設排序與名稱排序。
 - **連結：** 項目內的檔案透過 `file.trash_entry_id` 指回；`(conversation_id, user_id)` 指向 `agent_conversation`（`SET NULL`，由遷移新增，讓知識模型不必依賴代理人切片）。
 
 ### `file_share`

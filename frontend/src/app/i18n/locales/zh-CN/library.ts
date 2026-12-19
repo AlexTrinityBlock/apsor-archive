@@ -129,16 +129,16 @@ export const library = {
     actions: "操作",
     folder: "文件夹",
   },
+  systemFolder: {
+    chatUpload: "聊天上传",
+    downloads: "下载",
+    lockedHint: "系统文件夹：无法重命名、移动或删除",
+  },
   selection: {
     aria: "批量选择文件",
     actionsAria: "所选项目操作",
-    selected: "已选择 {count} 个",
-    breakdown: "（{parts}）",
-    partSeparator: "、",
-    filesOne: "{count} 个文件",
-    filesOther: "{count} 个文件",
-    foldersOne: "{count} 个文件夹",
-    foldersOther: "{count} 个文件夹",
+    selectedOne: "已选择 {count} 个项目",
+    selectedOther: "已选择 {count} 个项目",
     visible: "此文件夹可见 {count} 个",
     clearSelection: "清除选择",
     exitSelect: "完成选择",
@@ -867,6 +867,7 @@ export const library = {
     generic: "档案馆无法完成该请求。",
     folderCopyTooLarge:
       "此文件夹太大，无法一次复制。请拆分为较小的文件夹后重试。",
+    systemFolderLocked: "系统文件夹无法重命名、移动或删除。",
     spreadsheetArchiveTooLarge:
       "此工作簿展开后的行、列或单元格过多，无法安全索引。请拆分成较小的工作簿，或移除重复的行与列。",
   },

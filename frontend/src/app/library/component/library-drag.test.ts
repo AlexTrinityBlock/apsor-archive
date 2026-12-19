@@ -53,6 +53,18 @@ describe("planDrop", () => {
 });
 
 describe("dragItemsFrom", () => {
+  test("never drags a system folder, alone or in a selection", () => {
+    const locked: LibraryItemRef = {
+      source: "own",
+      kind: "folder",
+      name: "Downloads",
+      path: "/Downloads",
+      locked: true,
+    };
+    expect(dragItemsFrom(locked, [locked, note])).toEqual([note]);
+    expect(dragItemsFrom(locked, [])).toEqual([]);
+  });
+
   test("dragging a selected item carries the whole selection", () => {
     expect(dragItemsFrom(note, [trip, note])).toEqual([trip, note]);
   });
