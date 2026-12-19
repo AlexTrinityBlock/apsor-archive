@@ -18,6 +18,8 @@ import type {
 import { Badge } from "../../component/Badge";
 import { Button } from "../../component/Button";
 import { Icon } from "../../component/Icon";
+import { SystemFolderLock } from "../../component/SystemFolderLock";
+import { folderDisplayName, isSystemFolder } from "../../component/system-folder";
 import { useI18n, type Translate } from "../../i18n";
 import {
   handleItemClick,
@@ -424,6 +426,9 @@ function FolderCard({
   const closeMenu = useCallback(() => onToggleMenu(null), [onToggleMenu]);
   const { triggerRef, menuRef } = useCardMenu(menuOpen, closeMenu);
   const key = folderKey(folder.path);
+  const locked = isSystemFolder(folder);
+  const lockHint = locked ? t("library.systemFolder.lockedHint") : undefined;
+  const displayName = folderDisplayName(folder, t);
   const openThisFolder = () => onOpenFolder(folder.path);
   const selection: ItemSelectionHandlers = {
     selecting,
@@ -452,7 +457,7 @@ function FolderCard({
   return (
     <article
       className={classes}
-      draggable
+      draggable={!locked}
       onDragStart={(event) => onDragStart(event, folderItemRef(folder))}
       onDragEnd={onDragEnd}
       onDragOver={(event) => onDragOver(event, folder.path)}
@@ -468,7 +473,7 @@ function FolderCard({
             type="checkbox"
             checked={selected}
             onChange={() => onToggleItem(key)}
-            aria-label={t("library.a11y.selectFolder", { name: folder.name })}
+            aria-label={t("library.a11y.selectFolder", { name: displayName })}
           />
           <span className="library-checkbox__box" aria-hidden="true">
             <Icon name="check" size={12} />
@@ -481,7 +486,7 @@ function FolderCard({
         role="option"
         data-selection-focus
         aria-selected={selected}
-        aria-label={cut ? t("library.a11y.cutItem", { name: folder.name }) : folder.name}
+        aria-label={cut ? t("library.a11y.cutItem", { name: displayName }) : displayName}
         className="library-folder-card__open"
         onClick={(event) => handleItemClick(event, key, selection)}
         onDoubleClick={(event) => handleItemDoubleClick(event, openThisFolder)}
@@ -503,7 +508,10 @@ function FolderCard({
           <Icon name="folder" size={20} />
         </span>
         <span className="library-folder-card__copy">
-          <span className="library-folder-card__name">{folder.name}</span>
+          <span className="library-folder-card__name">
+            {displayName}
+            {locked ? <SystemFolderLock /> : null}
+          </span>
           <code className="library-folder-card__path">{folder.path}</code>
         </span>
         <Icon name="chevron-right" size={15} className="library-folder-card__chevron" />
@@ -514,7 +522,7 @@ function FolderCard({
         type="button"
         className="library-file-card__menu-trigger library-folder-card__menu-trigger"
         data-library-folder-menu-trigger={folder.path}
-        aria-label={t("library.a11y.actionsForFolder", { name: folder.name })}
+        aria-label={t("library.a11y.actionsForFolder", { name: displayName })}
         aria-haspopup="menu"
         aria-expanded={menuOpen}
         aria-controls={menuOpen ? menuId : undefined}
@@ -529,7 +537,7 @@ function FolderCard({
           id={menuId}
           className="library-file-menu library-folder-menu"
           role="menu"
-          aria-label={t("library.a11y.actionsForFolder", { name: folder.name })}
+          aria-label={t("library.a11y.actionsForFolder", { name: displayName })}
           data-library-folder-menu
         >
           <button
@@ -563,6 +571,8 @@ function FolderCard({
             type="button"
             role="menuitem"
             className="library-file-menu__item"
+            disabled={locked}
+            title={lockHint}
             onClick={() => runMenuAction(() => onRequestRename(folder))}
           >
             <Icon name="pencil" size={15} />
@@ -572,6 +582,8 @@ function FolderCard({
             type="button"
             role="menuitem"
             className="library-file-menu__item"
+            disabled={locked}
+            title={lockHint}
             onClick={() => runMenuAction(() => onRequestMoveCopy(folder, "move"))}
           >
             <Icon name="branch" size={15} />
@@ -590,6 +602,8 @@ function FolderCard({
             type="button"
             role="menuitem"
             className="library-file-menu__item library-file-menu__item--danger"
+            disabled={locked}
+            title={lockHint}
             onClick={() => runMenuAction(() => onRequestDelete(folder))}
           >
             <Icon name="paperBasket" size={15} />

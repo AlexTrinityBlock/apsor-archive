@@ -186,3 +186,13 @@
   font-size: 10px;
   line-height: 1.5;
 }
+
+/* The lock beside a system folder's name (Chat uploads, Downloads). */
+.system-folder-lock {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  margin-inline-start: 5px;
+  color: var(--mono-muted);
+  vertical-align: middle;
+}

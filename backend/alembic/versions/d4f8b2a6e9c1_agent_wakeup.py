@@ -1,7 +1,7 @@
 """agent wake-ups: headless runs, the wake-up ledger, and its producer trigger
 
 Revision ID: d4f8b2a6e9c1
-Revises: c5e1a8f3d7b4
+Revises: d6f2b9e4a1c8
 Create Date: 2026-12-19 18:00:00.000000
 
 - ``agent_run`` gains ``origin`` (``user`` | ``wakeup``), ``headless``, and the
@@ -34,7 +34,7 @@ from sqlalchemy.dialects import postgresql
 from alembic import op
 
 revision: str = "d4f8b2a6e9c1"
-down_revision: str | None = "c5e1a8f3d7b4"
+down_revision: str | None = "d6f2b9e4a1c8"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

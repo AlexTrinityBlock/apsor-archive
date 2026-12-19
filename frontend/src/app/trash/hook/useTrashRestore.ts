@@ -4,13 +4,18 @@ import { useNavigate } from "react-router-dom";
 
 import { useToast } from "../../component/Toast";
 import {
+  restoreTrashEntries,
   restoreTrashEntry,
   restoreTrashFile,
 } from "../../generated-apis-types/trash/trash";
 import type { TrashRestoreResultSchema } from "../../generated-apis-types/schemas";
-import { useApiErrorMessage, useI18n } from "../../i18n";
+import { errorCodeKey, useApiErrorMessage, useI18n } from "../../i18n";
 import { libraryFileUrl, libraryFolderUrl } from "../../../lib/library-url";
+import { chunk } from "../selection";
 import { isArchiveViewQueryKey, isTrashQueryKey, restoreMessage } from "../trash-rules";
+
+/** The most entries one batch request may carry. */
+export const TRASH_BATCH_SIZE = 200;
 
 /** Refresh every basket list, entry, search, and the totals. */
 export function invalidateTrash(queryClient: QueryClient): void {
@@ -38,6 +43,41 @@ export interface TrashRestoreState {
   readonly pendingKeys: ReadonlySet<string>;
   readonly errors: Readonly<Record<string, string>>;
   readonly restore: (target: RestoreTarget) => Promise<TrashRestoreResultSchema | null>;
+  /** Restore several entries at once, in batches; the failed ones keep a row error. */
+  readonly restoreMany: (
+    targets: readonly { readonly id: number; readonly name: string }[],
+  ) => Promise<BatchRestoreOutcome>;
+}
+
+export interface BatchRestoreOutcome {
+  readonly restored: readonly number[];
+  readonly failed: readonly number[];
+}
+
+interface BatchItem {
+  readonly id: number;
+  readonly status: "restored" | "renamed" | "missing" | "failed";
+  readonly renamed_count?: number | null;
+  readonly error?: string | null;
+}
+
+/** Split one batch response: what is no longer in the basket, how many came back renamed, what failed. */
+function sortBatchResults(results: readonly BatchItem[]) {
+  const restored: number[] = [];
+  const failed: BatchItem[] = [];
+  let renamed = 0;
+  for (const item of results) {
+    if (item.status === "failed") {
+      failed.push(item);
+      continue;
+    }
+    // A missing entry is already gone from the basket: nothing left to retry.
+    restored.push(item.id);
+    if (item.status === "renamed" || (item.renamed_count ?? 0) > 0) {
+      renamed += 1;
+    }
+  }
+  return { restored, failed, renamed };
 }
 
 export function restoreKey(target: Pick<RestoreTarget, "kind" | "id">): string {
@@ -110,5 +150,76 @@ export function useTrashRestore(): TrashRestoreState {
     [errorMessage, formatNumber, navigate, queryClient, t, toast],
   );
 
-  return { pendingKeys, errors, restore };
+  const restoreMany = useCallback(
+    async (targets: readonly { readonly id: number; readonly name: string }[]) => {
+      const keys = targets.map((target) => restoreKey({ kind: "entry", id: target.id }));
+      const names = new Map(targets.map((target) => [target.id, target.name] as const));
+      setPendingKeys((current) => new Set([...current, ...keys]));
+      setErrors((current) => {
+        const next = { ...current };
+        for (const key of keys) {
+          delete next[key];
+        }
+        return next;
+      });
+      const restored: number[] = [];
+      const failed: number[] = [];
+      let renamed = 0;
+      const problems: Record<string, string> = {};
+      const describe = (id: number, detail: string) => {
+        problems[restoreKey({ kind: "entry", id })] = t("trash.row.restoreError", {
+          name: names.get(id) ?? "",
+          detail,
+        });
+      };
+      for (const ids of chunk(
+        targets.map((target) => target.id),
+        TRASH_BATCH_SIZE,
+      )) {
+        try {
+          const response = await restoreTrashEntries({ entry_ids: ids });
+          const outcome = sortBatchResults(response.results);
+          restored.push(...outcome.restored);
+          renamed += outcome.renamed;
+          for (const item of outcome.failed) {
+            failed.push(item.id);
+            const key = errorCodeKey(item.error);
+            describe(item.id, key ? t(key) : errorMessage(null, "library.errors.generic"));
+          }
+        } catch (error) {
+          for (const id of ids) {
+            failed.push(id);
+            describe(id, errorMessage(error, "library.errors.generic"));
+          }
+        }
+      }
+      if (restored.length > 0) {
+        toast.success(
+          renamed > 0
+            ? t("trash.toast.restoredManyRenamed", {
+                count: formatNumber(restored.length),
+                renamed: formatNumber(renamed),
+              })
+            : t("trash.toast.restoredMany", { count: formatNumber(restored.length) }),
+        );
+      }
+      if (failed.length > 0) {
+        toast.error(t("trash.toast.restoreSomeFailed", { failed: formatNumber(failed.length) }));
+      }
+      setErrors((current) => ({ ...current, ...problems }));
+      setPendingKeys((current) => {
+        const next = new Set(current);
+        for (const key of keys) {
+          next.delete(key);
+        }
+        return next;
+      });
+      invalidateTrash(queryClient);
+      invalidateArchiveViews(queryClient);
+      return { restored, failed };
+    },
+    [errorMessage, formatNumber, queryClient, t, toast],
+  );
+
+  return { pendingKeys, errors, restore, restoreMany };
 }

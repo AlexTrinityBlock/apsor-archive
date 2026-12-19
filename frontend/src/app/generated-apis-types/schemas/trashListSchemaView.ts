@@ -11,4 +11,5 @@ export type TrashListSchemaView = typeof TrashListSchemaView[keyof typeof TrashL
 export const TrashListSchemaView = {
   location: 'location',
   recent: 'recent',
+  table: 'table',
 } as const;

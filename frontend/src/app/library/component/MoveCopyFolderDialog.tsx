@@ -12,6 +12,7 @@ import {
 import { Button } from "../../component/Button";
 import { Icon } from "../../component/Icon";
 import { useToast } from "../../component/Toast";
+import { folderDisplayName } from "../../component/system-folder";
 import { useI18n } from "../../i18n";
 import { LibraryDialog } from "./LibraryDialog";
 import {
@@ -151,8 +152,8 @@ export function MoveCopyFolderDialog({
       }
       title={
         mode === "move"
-          ? t("library.folderMoveCopy.titleMove", { name: folder.name })
-          : t("library.folderMoveCopy.titleCopy", { name: folder.name })
+          ? t("library.folderMoveCopy.titleMove", { name: folderDisplayName(folder, t) })
+          : t("library.folderMoveCopy.titleCopy", { name: folderDisplayName(folder, t) })
       }
       description={
         mode === "move"

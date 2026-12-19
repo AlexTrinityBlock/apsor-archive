@@ -594,13 +594,11 @@ export function ChatPage() {
         error: null,
       }));
       setComposerAttachments((current) => [...current, ...pending]);
-      const folderName = t("chat.attachments.folderName");
       for (const item of accepted) {
         const controller = new AbortController();
         uploadControllers.current.set(item.key, controller);
         void uploadChatFile({
           file: item.file,
-          folderName,
           signal: controller.signal,
           onProgress: (percent) => {
             setComposerAttachments((current) =>

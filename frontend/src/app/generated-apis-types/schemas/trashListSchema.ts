@@ -5,18 +5,27 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { TrashEntrySchema } from './trashEntrySchema';
+import type { TrashListSchemaOrder } from './trashListSchemaOrder';
+import type { TrashListSchemaSort } from './trashListSchemaSort';
 import type { TrashListSchemaView } from './trashListSchemaView';
 import type { TrashLocationSchema } from './trashLocationSchema';
 import type { TrashTotalsSchema } from './trashTotalsSchema';
 
 /**
- * One page of the basket, by original location or newest first.
+ * One page of the basket: by original location, newest first, or a sorted table.
  */
 export interface TrashListSchema {
   entries: TrashEntrySchema[];
   location: string;
   locations: TrashLocationSchema[];
+  /** The next page of the location and recent views (pass it as cursor). */
   next_cursor?: number | null;
+  /** The next page of the table view: pass it back unchanged as table_cursor with the same sort and order. */
+  next_table_cursor?: string | null;
+  /** The table view's order. */
+  order?: TrashListSchemaOrder;
+  /** The table view's sort. */
+  sort?: TrashListSchemaSort;
   totals: TrashTotalsSchema;
   view: TrashListSchemaView;
 }

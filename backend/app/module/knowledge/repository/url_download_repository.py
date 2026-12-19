@@ -8,6 +8,7 @@ URL, name, or path. Every write of a running attempt is fenced by the attempt
 token, so a worker whose lease was recovered can no longer change the row.
 """
 
+from collections.abc import Sequence
 from datetime import datetime, timedelta
 from uuid import uuid4
 
@@ -24,7 +25,11 @@ from app.module.knowledge.model.url_download_model import (
     URL_DOWNLOAD_TERMINAL_STATUSES,
     UrlDownloadModel,
 )
-from app.module.knowledge.protocol.url_download_protocol import ClaimedDownload, IngestOutcome
+from app.module.knowledge.protocol.url_download_protocol import (
+    ClaimedDownload,
+    IngestOutcome,
+    IngestProgress,
+)
 
 # The stable code of a download whose worker vanished too often.
 INTERRUPTED_CODE = "url_download_failed"
@@ -157,6 +162,31 @@ class UrlDownloadRepository:
             error_code=row.error_code,
             error_detail=row.error_detail,
         )
+
+    async def ingest_progress(self, job_ids: Sequence[int]) -> dict[int, IngestProgress]:
+        """Durable progress counters of the owner's ingest jobs, by job id."""
+        if not job_ids:
+            return {}
+        statement = select(
+            FileIngestJobModel.id,
+            FileIngestJobModel.status,
+            FileIngestJobModel.chunks_total,
+            FileIngestJobModel.chunks_contextualized,
+            FileIngestJobModel.chunks_embedded,
+        ).where(
+            FileIngestJobModel.id.in_(job_ids),
+            FileIngestJobModel.user_id == self.user_id,
+        )
+        return {
+            row.id: IngestProgress(
+                job_id=row.id,
+                status=row.status,
+                chunks_total=row.chunks_total,
+                chunks_contextualized=row.chunks_contextualized,
+                chunks_embedded=row.chunks_embedded,
+            )
+            for row in (await self.session.execute(statement)).all()
+        }
 
 
 class UrlDownloadQueueRepository:

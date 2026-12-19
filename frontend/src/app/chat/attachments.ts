@@ -33,8 +33,6 @@ export interface ComposerAttachment {
 
 export interface ChatFileUploadOptions {
   readonly file: File;
-  /** The chat-upload folder's name in the reader's language. */
-  readonly folderName: string;
   readonly signal?: AbortSignal;
   readonly onProgress?: (percent: number) => void;
 }
@@ -104,7 +102,6 @@ function xhrFailure(xhr: XMLHttpRequest): ApiError {
  *
  * @param options - Upload inputs.
  * @param options.file - The file selected, dropped, or pasted by the user.
- * @param options.folderName - The chat-upload folder name if it must be created.
  * @param options.signal - Optional signal whose abort calls `xhr.abort()`.
  * @param options.onProgress - Optional integer-percent progress callback.
  * @returns The queued upload, with its reserved file id, after `202`.
@@ -113,7 +110,6 @@ function xhrFailure(xhr: XMLHttpRequest): ApiError {
  */
 export function uploadChatFile({
   file,
-  folderName,
   signal,
   onProgress,
 }: ChatFileUploadOptions): Promise<ChatUploadSchema> {
@@ -207,7 +203,6 @@ export function uploadChatFile({
 
     const form = new FormData();
     form.append("file", file);
-    form.append("folder_name", folderName);
     xhr.send(form);
   });
 }

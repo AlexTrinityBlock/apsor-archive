@@ -99,12 +99,9 @@ result carries its source, chunk number, and time.
 - **Chat uploads are archive files.** A file added in the chat composer
   (picked, dropped, or a pasted screenshot; any type the Library accepts, up
   to 8 per message) is uploaded at once, with byte progress and cancel, into
-  the account's **chat-upload folder** ("Chat uploads", named in the reader's
-  language when it is first created) and ingested like any other upload:
-  stored original, durable ingest job, versions, search. The folder is marked
-  by a flag, not by its name, so it can be renamed; the File Library always
-  lists it before the other folders. If it is deleted, the next
-  chat upload creates a fresh one. A taken file name gets a numbered suffix.
+  the account's **chat-upload folder** and ingested like any other upload:
+  stored original, durable ingest job, versions, search. The folder is a
+  **system folder** (see below). A taken file name gets a numbered suffix.
   The message names each file by its archive id; the agent sees one line per
   file (`[file:123 name="screenshot.png" type="image/png" size=...]`) and reads
   the contents itself with `read_file`, in segments. A vision-capable model
@@ -514,6 +511,25 @@ browsing, selected explicitly with `view=list`.
   free ` (n)` suffix (`image (1).png`) instead of silently becoming a new
   version; pasting several files with one name numbers each in order. Dragging
   or using the upload dialog keeps the explicit same-name version behavior.
+- **System folders.** Each account has two fixed folders, `/Chat uploads`
+  (the chat-upload folder) and `/Downloads` (where the agent's `download_url`
+  saves files by default). Each is created on demand at the library root and
+  is identified by the folder's `system_role` (`chat_upload` or `downloads`),
+  never by its name. The stored path is always `/Chat uploads` or
+  `/Downloads`, but the Library, breadcrumb, pickers, and chat cards show the
+  name in the reader's language (English, Traditional Chinese, or Simplified
+  Chinese). At the root they are always listed first
+  (Chat uploads, then Downloads) whatever the sort, with a small lock icon.
+  A system folder cannot be renamed, moved, or deleted, by any route (menu,
+  drag, cut and paste, batch actions, or the agent's tools): the request
+  returns `409 system_folder_locked`, naming the folder, and those actions
+  are disabled in the UI. What is inside stays fully manageable, and items
+  can be moved into them. A one-time migration gave existing accounts these
+  folders: a chat-upload folder that carried a localized name or had been
+  moved is renamed and moved to `/Chat uploads` (its files follow), an
+  existing root `/Downloads` folder becomes the `downloads` folder, and an
+  ordinary folder that already held either canonical path is renamed
+  `<name> (1)` (then `(2)`, and so on) to make room.
 - **Images are ordinary files.** They appear on the Files board with their
   thumbnails and open in the same preview; there is no separate Media gallery.
   Old `/library/media/...` links redirect to the same Files folder or file.
@@ -527,8 +543,11 @@ browsing, selected explicitly with `view=list`.
   it started, Ctrl/Cmd+arrow moves without changing the selection).
   A double-click or Enter opens the item. On a phone or tablet a tap still
   opens, and **Select** mode turns a tap into a check. While items are
-  selected, a bar offers **Copy**, **Cut**, **Move selected** (files), and
-  **Delete selected**.
+  selected, a selection bar replaces the toolbar row at the top of the
+  Library (as in Google Drive), at the same height, and reads "N items
+  selected". It offers **Copy**, **Cut**, **Move selected** (files), and
+  **Delete selected**; with a system folder in the selection, Cut, Move, and
+  Delete are disabled.
 - **Move versus copy** is explicit. A normal drag onto a folder card, a folder
   row, or a folder in the breadcrumb trail moves the item; holding Alt/Option
   while dropping copies it. Dragging a selected item carries the whole
@@ -549,7 +568,8 @@ browsing, selected explicitly with `view=list`.
   current and searchable.
 - Moves and copies must keep the original extension. A target occupied by
   another folder or current file returns `409 tree_path_conflict`; an invalid
-  path or a changed extension returns `422 invalid_path`.
+  path or a changed extension returns `422 invalid_path`. Renaming, moving, or
+  deleting a system folder returns `409 system_folder_locked`.
 
 | Method | Path | Body | Purpose |
 |---|---|---|---|
@@ -654,10 +674,27 @@ subtree, and the same path deleted twice is two entries. An entry records who
 moved it (you, or your librarian and the conversation) and is never purged
 automatically. Items in the basket still count toward storage.
 
-- **Browse.** By original location (the default: locations first, then entries,
-  newest first) or newest first, 50 per page, with totals for the whole basket.
-  A folder entry opens to show its subfolders and files. The name search matches
-  file and folder names (case-insensitive substring), inside deleted folders too.
+- **Browse.** One table, like the Windows Recycle Bin, with the columns Name,
+  Original location, Date deleted, Size, Item type, and Date modified. Click a
+  header to sort by it (click again to reverse); the default is Date deleted,
+  newest first. Rows load 50 at a time with a keyset cursor, and the totals
+  cover the whole basket. **Date modified** is what the Library showed just
+  before the deletion (a folder shows the newest of its files); entries deleted
+  before this column existed carry an approximation (the deleted version's
+  creation time). The name search at the top right matches file and folder
+  names (case-insensitive substring), inside deleted folders too, and shows its
+  results in the same table, sorted within the loaded matches. On a narrow
+  screen (720 px and below) the rows become cards.
+- **Select.** Click selects one row; Ctrl or Cmd plus click toggles one; Shift
+  plus click selects a range; Ctrl/Cmd+A selects all loaded rows; Esc clears the
+  selection; the arrow keys move the focus. The toolbar shows "N items selected"
+  and **Restore selected items** (it appears with a selection; there is no
+  "restore all") beside **Empty paper basket**.
+- **Context menu.** Right-click a row (or the selection), the "⋯" button,
+  Shift+F10, or a long press on touch opens **Restore**, **Delete forever**, and
+  **Properties**. Double-click or Enter on a folder entry opens that entry's
+  page, where one file can still be restored on its own; on a file it opens
+  Properties. The basket never opens a file's content.
 - **Restore.** Restoring clears the delete flags, makes the version current
   again, marks its chunks current, recreates missing parent folders, and bumps
   the search index version. A folder is never a conflict: a restored folder
@@ -670,8 +707,8 @@ automatically. Items in the basket still count toward storage.
   `name (restored)`. A restore that races an upload to the same path moves on to
   the next free name. One file can be restored out of a folder entry; the rest
   of the folder stays in the basket.
-- **Delete forever.** Only the person can do it, per entry or with **Empty paper
-  basket**. It hard-deletes every version of the entry's files with their
+- **Delete forever.** Only the person can do it, for the selected entries (up to
+  200 per call) or with **Empty paper basket**. It hard-deletes every version of the entry's files with their
   chunks, embeddings, summaries, thumbnails, and ingestion jobs, then
   deletes the stored bytes of every version after the transaction commits (a
   storage failure is logged, not shown). A permanent delete never removes an
@@ -687,20 +724,24 @@ automatically. Items in the basket still count toward storage.
 |---|---|---|
 | `POST` | `/api/v1/files/batch-delete` | Move files and folders to the paper basket; returns `trash_entry_ids` |
 | `DELETE` | `/api/v1/files/{file_id}` | Move one file to the paper basket (`204`) |
-| `GET` | `/api/v1/trash` | One page by original location (`view=location&location=`) or newest first (`view=recent`), cursor-paginated |
+| `GET` | `/api/v1/trash` | One page. The app uses `view=table` with `sort` (`deleted_at` default, `name`, `original_location`, `size`, `type`, `modified_at`), `order` (`desc` default, `asc`), `limit` (1-200, default 50), and the opaque `table_cursor` / `next_table_cursor` keyset cursor (it is tied to its `sort` and `order`; a stale or foreign one is `422 invalid_trash_request`). `view=location&location=` and `view=recent` (integer `cursor`) remain for the librarian's `trash` tool and API clients |
 | `GET` | `/api/v1/trash/totals` | Entries, files, bytes, entries moved by the librarian, newest deletion time |
 | `GET` | `/api/v1/trash/search?q=` | Name search, inside deleted folders too |
 | `GET` | `/api/v1/trash/entries/{entry_id}?path=` | One entry and one level inside it |
 | `POST` | `/api/v1/trash/entries/{entry_id}/restore` | Restore an entry |
+| `POST` | `/api/v1/trash/entries/restore` | Restore 1-200 entries (`entry_ids`); one result per unique id: `restored`, `renamed`, `missing`, or `failed` (the others still go through) |
+| `POST` | `/api/v1/trash/entries/delete-forever` | Delete 1-200 entries forever (`entry_ids`); one result per id: `deleted`, `missing`, or `failed` (for example `trash_entry_busy`), plus the entries left in the basket |
 | `POST` | `/api/v1/trash/files/{file_id}/restore` | Restore one file out of a folder entry |
 | `DELETE` | `/api/v1/trash/entries/{entry_id}` | Delete one entry forever |
 | `POST` | `/api/v1/trash/empty` | Delete forever every entry deleted up to `deleted_through`, when no more than `expected_entries` match |
 
-Errors: `404 trash_entry_not_found`, `404 trash_file_not_found`,
+The two batch endpoints answer `400 invalid_request` for zero or more than 200
+ids and ignore duplicate ids. Errors: `404 trash_entry_not_found`, `404 trash_file_not_found`,
 `409 trash_entry_busy` (an ingestion job is still running for it),
 `409 trash_restore_conflict`, `409 trash_changed` (the basket changed while
 the empty confirmation was open), and `422 invalid_trash_request`; moving the
-archive root returns `422 invalid_path`.
+archive root returns `422 invalid_path`, and deleting a system folder returns
+`409 system_folder_locked`.
 
 ### Storage cleanup (root)
 

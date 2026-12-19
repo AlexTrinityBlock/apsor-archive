@@ -48,6 +48,7 @@ function row(patch: Partial<UrlDownloadSchema> = {}): UrlDownloadSchema {
     mime_type: "application/pdf",
     file_id: null,
     ingest_job_id: null,
+    ingest: null,
     error_code: null,
     error_detail: null,
     cancel_requested: false,

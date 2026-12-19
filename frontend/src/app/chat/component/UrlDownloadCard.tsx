@@ -28,6 +28,7 @@ import {
   type DownloadState,
   type MetaPart,
 } from "../url-download";
+import { UrlDownloadStages } from "./UrlDownloadStages";
 import { PathText } from "./FilePathText";
 import { ToolErrorDetail, ToolFullRecord } from "./ToolFullRecord";
 
@@ -343,6 +344,24 @@ function DownloadMeterBlock({
       })
     : undefined;
   const width = meter.fill !== null && !meter.indeterminate ? { width: `${meter.fill}%` } : undefined;
+  if (state === "ingesting" && row.ingest) {
+    return (
+      <div className="url-download__meter-group">
+        <UrlDownloadStages
+          ingest={row.ingest}
+          bytesDone={row.bytes_done}
+          name={name}
+          stale={live.stale}
+        />
+        <div className="url-download__foot">
+          <p className="url-download__meta">
+            {live.stale ? <span>{t("chat.urlDownload.reconnecting")}</span> : null}
+          </p>
+          {action}
+        </div>
+      </div>
+    );
+  }
   return (
     <div className={meterClass(meter, live, state)}>
       <div className="url-download__meter-head">

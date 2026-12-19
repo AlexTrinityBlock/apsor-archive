@@ -5,6 +5,7 @@ from contextlib import AbstractAsyncContextManager
 from datetime import datetime
 from typing import Any, Protocol
 
+from app.module.knowledge.domain.trash_domain import TrashKeyValue, TrashTableCursor
 from app.module.knowledge.model.file_model import FileModel
 from app.module.knowledge.model.trash_entry_model import TrashEntryModel
 
@@ -29,6 +30,15 @@ class TrashRepositoryProtocol(Protocol):
         before_id: int | None,
         limit: int,
     ) -> list[TrashEntryModel]: ...
+
+    async def table_page(
+        self,
+        *,
+        sort: str,
+        order: str,
+        after: TrashTableCursor | None,
+        limit: int,
+    ) -> list[tuple[TrashEntryModel, tuple[TrashKeyValue, ...]]]: ...
 
     async def child_locations(self, directory: str) -> list[tuple[str, int]]: ...
 

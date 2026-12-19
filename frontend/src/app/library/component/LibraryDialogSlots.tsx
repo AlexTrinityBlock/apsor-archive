@@ -139,11 +139,10 @@ export function DeleteSelectionDialogRequest({
 }
 
 interface LibrarySelectionBarSlotProps {
-  /** `top` serves Select mode; `bottom` floats for a click-made selection. */
-  readonly placement: "top" | "bottom";
   readonly selecting: boolean;
   readonly selectedFileCount: number;
   readonly selectedFolderCount: number;
+  readonly selectedSystemFolderCount: number;
   readonly visibleCount: number;
   readonly onSelectAll: () => void;
   readonly onClear: () => void;
@@ -154,19 +153,22 @@ interface LibrarySelectionBarSlotProps {
   readonly onExit: () => void;
 }
 
+/** The bar is shown in Select mode, or while any click-made selection exists. */
+export function selectionBarVisible(
+  selecting: boolean,
+  selectedFileCount: number,
+  selectedFolderCount: number,
+): boolean {
+  return selecting || selectedFileCount + selectedFolderCount > 0;
+}
+
 /**
- * Renders the selection bar without branching in the page body: at the top in
- * Select mode, or floating at the bottom while a click-made selection exists.
+ * Renders the selection bar, or nothing. The bar has one placement: the
+ * workspace toolbar row at the top, which it replaces while it is shown.
  */
-export function LibrarySelectionBarSlot({
-  placement,
-  selecting,
-  ...barProps
-}: LibrarySelectionBarSlotProps) {
-  const hasSelection = barProps.selectedFileCount + barProps.selectedFolderCount > 0;
-  const show = placement === "top" ? selecting : !selecting && hasSelection;
-  if (!show) {
+export function LibrarySelectionBarSlot(props: LibrarySelectionBarSlotProps) {
+  if (!selectionBarVisible(props.selecting, props.selectedFileCount, props.selectedFolderCount)) {
     return null;
   }
-  return <LibrarySelectionBar floating={placement === "bottom"} {...barProps} />;
+  return <LibrarySelectionBar {...props} />;
 }

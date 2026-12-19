@@ -48,6 +48,30 @@ function isDownloadStatus(value: unknown): value is UrlDownloadSchema["status"] 
   );
 }
 
+const INGEST_STAGES: readonly string[] = [
+  "queued",
+  "chunking",
+  "contextualizing",
+  "embedding",
+  "finishing",
+  "done",
+  "failed",
+];
+
+/** The linked ingest job's progress, or `null` when absent or malformed. */
+function readIngest(value: unknown): UrlDownloadSchema["ingest"] {
+  if (!isRecord(value) || typeof value.stage !== "string" || !INGEST_STAGES.includes(value.stage)) {
+    return null;
+  }
+  return {
+    stage: value.stage as NonNullable<UrlDownloadSchema["ingest"]>["stage"],
+    chunks_total: count(value.chunks_total),
+    contextualized: count(value.contextualized),
+    embedded: count(value.embedded),
+    context_skipped: value.context_skipped === true,
+  };
+}
+
 /**
  * Read one download row from untrusted JSON (an SSE frame or the queued
  * snapshot saved with the tool result). Returns `null` when the identity,
@@ -81,6 +105,7 @@ export function readUrlDownloadRow(value: unknown): UrlDownloadSchema | null {
     mime_type: text(value.mime_type),
     file_id: count(value.file_id),
     ingest_job_id: count(value.ingest_job_id),
+    ingest: readIngest(value.ingest),
     error_code: text(value.error_code),
     error_detail: text(value.error_detail),
     cancel_requested: value.cancel_requested === true,
