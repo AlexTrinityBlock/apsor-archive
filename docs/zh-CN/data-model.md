@@ -36,7 +36,7 @@
 
 这一切都标有你的 `user_id`，因此其他账号完全看不到。
 
-**数据表如何分组。** 57 张应用程序数据表分成十组，即下方的编号章节。第 58 张数据表 `alembic_version` 属于迁移工具。
+**数据表如何分组。** 61 张应用程序数据表分成十组，即下方的编号章节。第 62 张数据表 `alembic_version` 属于迁移工具。
 
 | # | 分组 | 数据表 |
 |---|------|--------|
@@ -47,7 +47,7 @@
 | 5 | 摄取与维护任务 | `file_ingest_job`、`file_index_rebuild_job`、`url_download` |
 | 6 | 纸篓、共享与清理 | `trash_entry`、`file_share`、`storage_cleanup_run`、`storage_cleanup_notice`、`storage_cleanup_tombstone` |
 | 7 | 代理对话 | `agent_conversation`、`agent_entry`、`agent_run`、`agent_approval`、`chat_upload_backfill`、`agent_web_source`、`saved_question` |
-| 8 | 代理工具与集成 | `mcp_server`、`mcp_server_tool`、`mcp_lan_host` |
+| 8 | 代理工具与集成 | `mcp_server`、`mcp_server_tool`、`mcp_lan_host`、`connector_oauth_client`、`connector_connection`、`auth_identity`、`connector_oauth_state` |
 | 9 | 伙伴与图书馆员 | 19 张 `companion*` 数据表 |
 | 10 | 供应商与全局设置 | `chat_provider_config`、`embedding_provider_config`、`web_search_provider_config`、`web_fetch_provider_config`、`provider_error_notice`、`agent_config`、`ingest_config`、`file_index_config`、`vector_search_config`、`system_prompt_section` |
 
@@ -75,9 +75,9 @@
 
 | 类别 | 数据表 | 谁能读 | 谁能写 |
 |------|--------|--------|--------|
-| **私有，仅所有者** | 大多数档案馆、记忆、任务、代理、MCP 与伙伴数据表 | 所属账号 | 所属账号 |
-| **身份认证** | `app_user`、`user_session` | 不受 RLS 管辖（见下文） | 认证服务与 root 的账号管理 |
-| **全局设置** | 供应商数据表、`agent_config`、`ingest_config`、`file_index_config`、`vector_search_config`、`system_prompt_section`、`provider_error_notice`、`mcp_lan_host`，以及伙伴世界数据表 | 每个已登录的请求 | 仅 root |
+| **私有，仅所有者** | 大多数档案馆、记忆、任务、代理、MCP、Google 连接（`connector_connection`）与伙伴数据表 | 所属账号 | 所属账号 |
+| **身份认证** | `app_user`、`user_session`、`auth_identity`、`connector_oauth_state` | 不受 RLS 管辖（见下文） | 认证服务与 root 的账号管理 |
+| **全局设置** | 供应商数据表、`agent_config`、`ingest_config`、`file_index_config`、`vector_search_config`、`system_prompt_section`、`provider_error_notice`、`mcp_lan_host`、`connector_oauth_client`，以及伙伴世界数据表 | 每个已登录的请求 | 仅 root |
 | **仅限 root** | `storage_cleanup_run` | 仅 root | 仅 root |
 | **管理员代管的私有数据** | `companion_account_policy`、`companion_user_config`、`companion_admin_story_override` | 所属账号（只读） | root，须在伙伴管理范围内 |
 | **审计** | `companion_admin_access_log` | root，须在伙伴管理范围内 | 仅限由 root 在伙伴管理范围内追加写入 |
@@ -92,7 +92,7 @@
 
 ### 不受 RLS 管辖的身份认证数据表
 
-`app_user` 与 `user_session` 刻意不使用 RLS。登录时必须先查询用户名，再查询 session cookie，此时还没有任何用户上下文，数据库无从知道“是谁在问”。这些数据表保存的是身份而非档案馆内容。session 只存储 cookie 令牌的 SHA-256 哈希。接触这些数据表的代码路径很小，位于 auth 模块中。
+`app_user`、`user_session`、`auth_identity` 与 `connector_oauth_state` 刻意不使用 RLS。登录时必须先查询用户名，再查询 session cookie，此时还没有任何用户上下文，数据库无从知道“是谁在问”。这些数据表保存的是身份而非档案馆内容。session 只存储 cookie 令牌的 SHA-256 哈希，待处理的 Google 登录也只存储其 `state` 的哈希。接触这些数据表的代码路径很小，位于 auth 模块中。
 
 ### 全局设置数据表
 
@@ -507,6 +507,44 @@ mcp_server 1 --- * mcp_server_tool        mcp_lan_host（全局允许列表）
 - **用途：** 家庭网络允许列表：即使解析为私有地址或使用纯 `http`，MCP 服务器仍可使用的主机。
 - **访问：** 全局；所有人可读，root 可写。回环（loopback）、链路本地（link-local）与元数据地址无论如何都保持封锁。
 - **列：** `pattern`（主机名、IP 地址或 CIDR 网络，唯一，最多 253 字符）、`note`（最多 200）。
+
+### Google 连接器数据表
+
+四张数据表支撑 [Google 连接器](./google.md)：root 的 OAuth 客户端、各账号已关联的 Google 账号、登录身份，以及待处理的授权请求。
+
+```text
+connector_oauth_client（全局，一条）
+app_user 1 --- 0..1 connector_connection   （仅限所有者，刷新令牌已加密）
+app_user 1 --- 0..1 auth_identity          （不受 RLS 管辖，Google 登录查询用）
+app_user 1 --- * connector_oauth_state     （不受 RLS 管辖，十分钟的待处理请求）
+```
+
+### `connector_oauth_client`
+
+- **用途：** 部署的 Google OAuth 客户端，由 root 在向导中设置。
+- **访问：** 全局；所有人可读（登录页需要知道是否提供 Google），仅 root 可写（`connector_oauth_client_read`、`connector_oauth_client_root_write`）。
+- **列：** `provider`（`google`，唯一）、`client_id`、`client_secret_encrypted`（提供商密钥加密方式；绝不返回）、`redirect_uri`（最多 2048 字符）、`enabled`、`verified_at`（凭据测试上次通过的时间）。
+
+### `connector_connection`
+
+- **用途：** 一个账号已关联的 Google 账号。
+- **访问：** 仅限所有者，强制 RLS（`connector_connection_owner`）。
+- **列：** `provider`（`google`）、`external_account_id`（Google subject）、`account_label`（地址）、`scopes`（文本数组）、`refresh_token_encrypted`（绝不返回或记录）、`status`（`active`、`revoked` 或 `error`）、`last_error_code`、`connected_at`。
+- **不变式：** `(user_id, provider)` 唯一。`user_id` 以 `ON DELETE CASCADE` 引用 `app_user`，所以删除账号就会删除令牌。
+
+### `auth_identity`
+
+- **用途：** 把 Google subject 绑定到一个账号，让登录能在还没有用户上下文时找到账号。
+- **访问：** 不受 RLS 管辖，与 `app_user` 和 `user_session` 相同；只有连接器与 auth 的代码路径会接触。
+- **列：** `user_id`（`ON DELETE CASCADE`）、`provider`、`subject`。
+- **不变式：** `(provider, subject)` 唯一，且 `(user_id, provider)` 唯一：一个 Google 账号最多属于一个档案馆账号，一个账号最多一个。
+
+### `connector_oauth_state`
+
+- **用途：** 关联或登录时待处理的授权请求。
+- **访问：** 不受 RLS 管辖，与 `user_session` 相同，因为登录在任何用户上下文存在之前就已开始。
+- **列：** `state_hash`（state 的 SHA-256，唯一；state 本身绝不存储）、`provider`、`purpose`（`link` 或 `login`）、`user_id`（`link` 必填，`ON DELETE CASCADE`）、`code_verifier_encrypted`（PKCE verifier）、`nonce`、`expires_at`（创建后十分钟）、`consumed_at`。
+- **不变式：** 每条只能使用一次。已消耗或已过期超过一小时的数据行会被顺手清除。
 
 ---
 

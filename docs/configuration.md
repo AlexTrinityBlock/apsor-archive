@@ -842,6 +842,30 @@ address, and a 6to4 address is never treated as public, even when the IPv4
 address inside it is public. Every account
 reads the same list; only root can change it.
 
+### Google connector
+
+The Google connector has **no environment variables and no `.env` entry**. Root
+sets it up in the app, on the **Connectors** page, with a setup wizard:
+
+1. Root creates an OAuth client of type **Web application** in the Google Cloud
+   Console and registers the redirect URI
+   `https://<your-host>/api/v1/connectors/google/callback` (the wizard shows
+   the exact value, built from the address in the browser). Google accepts a
+   plain `http` address only for `localhost`.
+2. Root pastes the client ID and client secret into the wizard. Saving first
+   runs a **credential test against Google's token endpoint**; nothing is
+   stored unless Google accepts the pair (`422 google_client_test_failed`).
+3. The client is stored in the database (`connector_oauth_client`), with the
+   secret encrypted by the provider-key cipher. The secret is never returned or
+   shown again: a blank secret box keeps the stored one. The wizard also has an
+   **Enabled** switch and a way to remove the client.
+
+The endpoints are `GET`, `PUT`, and `DELETE /api/v1/connectors/google/client`
+(root only). Each account then links its own Google account on the Connectors
+page. The scopes requested are `openid`, `email`, `gmail.modify`, and
+`calendar.events`. The full step-by-step guide, including the Google Cloud
+Console side, is [Google connector](./google.md).
+
 ### Frequently used prompts
 
 The **Frequent prompts** panel on `/settings` edits the shortcuts shown on the
