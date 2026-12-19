@@ -195,7 +195,7 @@ What to know about how it is kept:
 - The secret is **never shown again**. When you reopen the wizard it shows only
   that a secret is stored. Leave the secret box empty to keep the stored one, or
   type a new one to replace it.
-- The wizard has an **Enabled** switch. Turning it off stops Google sign-in and
+- The wizard has an **Allow Google** switch. Turning it off stops Google sign-in and
   the Google tools without deleting the client.
 - Removing the client from the wizard stops Google sign-in and the Google tools
   for everyone until a client is set up again. Accounts' own links stay in place
@@ -205,7 +205,7 @@ What to know about how it is kept:
 
 Every account (root included) can link one Google account of its own:
 
-1. Open the **Connectors** page and choose **Connect Google** on the Google
+1. Open the **Connectors** page and choose **Connect Google account** on the Google
    card. If the card says Google is not set up, ask root to finish Step 5.
 2. Google opens. Choose the Google account to link and, when you see the
    unverified-app screen, continue as described above.
