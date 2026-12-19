@@ -668,9 +668,16 @@ export function operationTargetFromPathFile(file: PathFileSchema): FileOperation
 
 const COLLATOR = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
 
-function sortFolders(folders: readonly DirectorySchema[]): DirectorySchema[] {
+function sortFolders(
+  folders: readonly DirectorySchema[],
+  pinnedFolderId: number | null,
+): DirectorySchema[] {
   // Path listings do not expose folder size or timestamps; name stays honest.
-  return [...folders].sort((left, right) => COLLATOR.compare(left.name, right.name));
+  // The chat-upload folder, when given, always comes first.
+  return [...folders].sort((left, right) => {
+    const pinned = Number(right.id === pinnedFolderId) - Number(left.id === pinnedFolderId);
+    return pinned !== 0 ? pinned : COLLATOR.compare(left.name, right.name);
+  });
 }
 
 function sortFiles(
@@ -704,14 +711,18 @@ function sortFiles(
   });
 }
 
-/** Orders one listing in the browser; the API has no sort parameter. */
+/**
+ * Orders one listing in the browser; the API has no sort parameter.
+ * `pinnedFolderId` (the account's chat-upload folder) is listed before every other folder.
+ */
 export function sortListing(
   listing: PathListingSchema,
   sort: LibrarySort,
+  pinnedFolderId: number | null = null,
 ): PathListingSchema {
   return {
     ...listing,
-    directories: sortFolders(listing.directories),
+    directories: sortFolders(listing.directories, pinnedFolderId),
     files: sortFiles(listing.files, sort),
   };
 }
