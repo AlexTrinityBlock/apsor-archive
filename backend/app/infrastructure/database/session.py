@@ -24,6 +24,14 @@ it may only discover ids that are then processed in a scoped session.
 Mid-workflow checkpoints inside a scoped session must use
 :func:`commit_and_reapply`; a bare ``session.commit()`` drops the
 transaction-local role and RLS settings.
+
+The pooled ``engine`` may sit behind PgBouncer in transaction mode, where
+consecutive transactions of one client can run on different server
+connections and a server connection is handed to the next client as is. Code
+on it must keep every piece of state transaction-local (``SET LOCAL``,
+``set_config(..., true)``, ``pg_advisory_xact_lock``). Session-level work
+(``pg_advisory_lock``, session ``SET``) uses ``direct_engine``, which always
+connects straight to PostgreSQL.
 """
 
 import asyncio
@@ -33,6 +41,7 @@ from contextlib import asynccontextmanager, suppress
 from fastapi import Request
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from sqlalchemy.pool import NullPool
 
 APP_DATABASE_ROLE = "apsor_app"
 ROLE_ROOT = "root"
@@ -56,11 +65,29 @@ SHARE_SCOPE_RECIPIENT = "recipient"
 
 
 class Database:
-    """Owns an async SQLAlchemy engine and its session factory."""
+    """Owns the pooled and direct async SQLAlchemy engines and the session factory.
 
-    def __init__(self, url: str, *, echo: bool = False) -> None:
+    ``direct_url`` names a connection that bypasses a transaction-mode pooler.
+    When it differs from ``url`` the pooled engine turns psycopg's automatic
+    server-side prepared statements off, because a prepared statement belongs
+    to one server connection and the pooler may run the next execution on
+    another. ``direct_engine`` opens a fresh connection per use (``NullPool``)
+    and is only for the rare session-level maintenance steps.
+    """
+
+    def __init__(self, url: str, *, direct_url: str | None = None, echo: bool = False) -> None:
         self.url = url
-        self.engine = create_async_engine(url, echo=echo, pool_pre_ping=True)
+        self.direct_url = direct_url or url
+        self.pooled = self.direct_url != url
+        connect_args = {"prepare_threshold": None} if self.pooled else {}
+        self.engine = create_async_engine(
+            url, echo=echo, pool_pre_ping=True, connect_args=connect_args
+        )
+        self.direct_engine = (
+            create_async_engine(self.direct_url, echo=echo, poolclass=NullPool)
+            if self.pooled
+            else self.engine
+        )
         self.session_factory = async_sessionmaker(
             bind=self.engine,
             expire_on_commit=False,
@@ -70,6 +97,8 @@ class Database:
     async def dispose(self) -> None:
         """Close pooled connections."""
         await self.engine.dispose()
+        if self.direct_engine is not self.engine:
+            await self.direct_engine.dispose()
 
     @asynccontextmanager
     async def public_session(self) -> AsyncIterator[AsyncSession]:

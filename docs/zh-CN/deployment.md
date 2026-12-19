@@ -271,6 +271,57 @@ Valkey `cache` 最多使用 256 MB（`--maxmemory 256mb`），满了就淘汰最
 （每张保留一小时，超过 1.5 MB 的不保存），因此被淘汰的条目只是需要重新绘制。
 在内存很小的机器上可以调低这个值；缓存是空的，档案库照样正常运行。
 
+### 连接池（PgBouncer，可选）
+
+不使用时，API 与 worker 各自保有一个小的 PostgreSQL 连接池，远低于数据库 50 个
+连接的上限。如果你运行更多进程或接近这个上限，可以启用事务模式（transaction mode）
+的 PgBouncer：它让所有客户端共用少数几个服务器连接，每个只在一个事务期间被占用。
+
+1. 从数据库已存储的密码密文生成 PgBouncer 的用户列表。这个文件不含明文密码，
+   也不会进入 git：
+
+   ```bash
+   docker compose exec -T db psql -U apsor -d apsor_archive -Atc \
+     "SELECT format('\"%s\" \"%s\"', rolname, rolpassword) FROM pg_authid WHERE rolname = 'apsor'" \
+     > secrets/pgbouncer_userlist.txt
+   chmod 644 secrets/pgbouncer_userlist.txt
+   ```
+
+   修改数据库密码后请再运行一次。
+2. 在 `.env` 的 `COMPOSE_FILE` 中加上这个覆盖文件，放在你已使用的 embedding
+   覆盖文件之后：
+
+   ```bash
+   COMPOSE_FILE=docker-compose.yml:docker-compose.pgbouncer.yml
+   ```
+
+3. 运行 `docker compose up -d`。`pgbouncer` 服务会启动，API 与 worker 会以两个
+   数据库地址重新启动：
+   - `APSOR_DATABASE_URL` 指向 `pgbouncer:6432`，用于所有常规工作。
+   - `APSOR_DATABASE_DIRECT_URL` 指向 `db:5432`。启动时的数据库迁移与 HNSW
+     搜索索引维护使用它，因为它们持有一把随单个连接存活的锁，而 PgBouncer 在
+     事务模式下无法保留。运维脚本与 `alembic` 也使用它。它为空时（默认），
+     直连地址就是 `APSOR_DATABASE_URL`，所以不使用 PgBouncer 时一切不变。
+
+配置位于 `docker/pgbouncer/pgbouncer.ini`：`pool_mode = transaction`，最多
+100 个客户端，最多 30 个服务器连接（`default_pool_size`，以
+`max_db_connections` 为上限），在 50 个的上限下为直连与你自己的 `psql` 留出
+空间。连接池必须覆盖 API 与 worker 同时可能持有的所有连接（各 15 个）：
+一次搜索会在请求事务仍未结束时再打开四个会话，因此较小的连接池可能让每个服务器
+连接都在等待另一个，直到 PgBouncer 两分钟后放弃。每多一个 API 或 worker 进程，
+请把这两个值以及 PostgreSQL 的 `max_connections` 各加 15。API 与 worker 通过 PgBouncer 连接时，会关闭 psycopg 的自动预备语句
+（prepared statement），因为下一条语句可能在另一个服务器连接上执行。要关闭
+PgBouncer，请从 `COMPOSE_FILE` 中移除这个覆盖文件，再运行
+`docker compose up -d --remove-orphans`。
+
+在 PgBouncer 后面运行的代码的规则（见 `backend/AGENTS.md`）：所有数据库状态
+都只在事务内有效。使用 `SET LOCAL` 与 `set_config(..., true)`，绝不使用普通的
+`SET` 或 `set_config(..., false)`；使用 `pg_advisory_xact_lock`，绝不使用
+`pg_advisory_lock`；不使用 `LISTEN`、临时表或 `WITH HOLD` 游标。PgBouncer
+会把服务器连接原样交给下一个客户端，因此任何会话级别的设置，尤其是 RLS 角色，
+都会泄漏到另一个账号的事务中。确实需要单个会话的工作使用直连引擎
+（`Database.direct_engine`）。
+
 ### 更新
 
 请先备份（见英文指南的 [Backups](../cloudflare-tunnel.md#7-backups)）。然后拉取新

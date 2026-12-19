@@ -251,7 +251,7 @@ async def _copy_and_update(
 
 async def _run(apply: bool) -> None:
     settings = get_settings()
-    engine = create_async_engine(settings.database_url, pool_pre_ping=True)
+    engine = create_async_engine(settings.direct_database_url, pool_pre_ping=True)
     session_factory = async_sessionmaker(engine, expire_on_commit=False)
     storage = build_file_storage(settings)
     try:

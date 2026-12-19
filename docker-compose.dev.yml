@@ -23,6 +23,13 @@ name: apsor-archive-dev
 #   APSOR_S3_BUCKET=apsor-archive-dev  APSOR_S3_CREATE_BUCKET=true
 #   .secrets/s3.env: APSOR_S3_ACCESS_KEY_ID=apsor-dev
 #                    APSOR_S3_SECRET_ACCESS_KEY=apsor-dev-secret
+#
+# To exercise PgBouncer (transaction mode), start the `pgbouncer` profile:
+#   docker compose -f docker-compose.dev.yml --profile pgbouncer up -d --wait
+# and point the host-run API/worker at it, keeping a direct URL for
+# migrations and HNSW maintenance:
+#   APSOR_DATABASE_URL=postgresql+psycopg://apsor:apsor@127.0.0.1:56432/apsor_archive
+#   APSOR_DATABASE_DIRECT_URL=postgresql+psycopg://apsor:apsor@127.0.0.1:55432/apsor_archive
 services:
   db:
     # PostgreSQL 17 (Alpine) with pgvector; see docker/postgres/Dockerfile.
@@ -39,7 +46,9 @@ services:
       - -c
       - shared_buffers=128MB
       - -c
-      - max_connections=50
+      # Parallel test runs (one database and pool per xdist worker) need more
+      # than the production limit of 50.
+      - max_connections=200
     volumes:
       - postgres-data:/var/lib/postgresql/data
     healthcheck:
@@ -87,6 +96,29 @@ services:
       timeout: 5s
       retries: 12
       start_period: 10s
+    restart: unless-stopped
+
+  # Optional PgBouncer for development (profile `pgbouncer`), with the
+  # production configuration. The user list holds only the dev demo password
+  # already listed above.
+  pgbouncer:
+    image: ghcr.io/cloudnative-pg/pgbouncer:1.26.2@sha256:8f0205cc5aa3d5ee98a28183f41459a4d47cf83c7fa1a9b93ee19734d5c3e18d
+    profiles: ["pgbouncer"]
+    command: ["/etc/pgbouncer/apsor.ini"]
+    mem_limit: 64m
+    volumes:
+      - ./docker/pgbouncer/pgbouncer.ini:/etc/pgbouncer/apsor.ini:ro
+      - ./docker/pgbouncer/userlist.dev.txt:/etc/pgbouncer/userlist.txt:ro
+    ports:
+      - "127.0.0.1:56432:6432"
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-p", "6432", "-d", "apsor_archive"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
     restart: unless-stopped
 
   # Optional S3-compatible store for development (profile `rustfs`).
