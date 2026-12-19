@@ -491,6 +491,7 @@ export const library = {
       "中繼資料來自檔案記錄。`FileSchema` 不會儲存校驗碼、作業識別碼或頁碼。",
     summary: "摘要",
     indexedTextOnly: "僅有索引文字",
+    moreActions: "更多動作",
     eyebrow: "檔案預覽",
     eyebrowKind: "檔案預覽 · {kind}",
   },
@@ -586,6 +587,7 @@ export const library = {
       renderFallback: "這份 Markdown 無法排版，先以純文字顯示。",
     },
     zoomOut: "縮小",
+    controls: "檢視器控制項",
     zoomIn: "放大",
     loading: {
       rendering: "正在準備渲染器",

@@ -6,7 +6,12 @@ import { useElementWidth } from "../../viewer/component/useElementWidth";
 import { fileContentUrl } from "../../viewer/component/viewer-utils";
 import { FileThumbnail } from "../../viewer/component/FileThumbnail";
 import type { ThumbnailInfo } from "../../viewer/component/thumbnail";
-import { PREVIEW_MAX_EDGE, framedThumbnailStyle } from "./resource-frame";
+import {
+  PREVIEW_MAX_EDGE,
+  framedThumbnailStyle,
+  pdfThumbPage,
+  showsFirstPage,
+} from "./resource-frame";
 
 // Keep a portrait page readable without letting it dominate a wide transcript.
 // The rendered width follows the card, so a phone gets a full-width page too.
@@ -14,13 +19,22 @@ const PREVIEW_MAX_WIDTH = PREVIEW_MAX_EDGE;
 
 interface ResourcePdfThumbProps {
   readonly fileId: number;
-  /** Server thumbnail of page 1: fixes the box size and paints first. */
+  /**
+   * Server thumbnail of page 1: fixes the box size, and paints first when the
+   * card shows page 1.
+   */
   readonly thumbnail: ThumbnailInfo | null;
+  /**
+   * The 1-based page the card shows (a cited or shown page). Page 1 when
+   * absent or outside the document.
+   */
+  readonly page?: number | null;
   readonly onError: () => void;
 }
 
 /**
- * The first page of a presented PDF, rendered inside the chat transcript.
+ * A page of a presented PDF (page 1, or the card's page), rendered inside the
+ * chat transcript.
  *
  * Loading waits until the card approaches the viewport, so a long transcript
  * does not fetch every PDF at once. A failed load reports to the parent, which
@@ -28,13 +42,17 @@ interface ResourcePdfThumbProps {
  *
  * With a server thumbnail the host box takes the thumbnail's aspect ratio and
  * paints it immediately; the sharper pdf.js canvas then draws over it at the
- * same size, so the card never changes height while loading.
+ * same size, so the card never changes height while loading. For another page
+ * the box keeps the thumbnail's size but stays blank white until that page
+ * draws, so page 1 never flashes in its place.
  */
 export const ResourcePdfThumb = memo(function ResourcePdfThumb({
   fileId,
   thumbnail,
+  page = null,
   onError,
 }: ResourcePdfThumbProps) {
+  const [numPages, setNumPages] = useState(0);
   const [setMeasuredElement, measuredWidth] =
     useElementWidth<HTMLSpanElement>();
   const hostRef = useRef<HTMLSpanElement | null>(null);
@@ -99,7 +117,7 @@ export const ResourcePdfThumb = memo(function ResourcePdfThumb({
       style={thumbnail === null ? undefined : framedThumbnailStyle(thumbnail)}
       aria-hidden="true"
     >
-      {thumbnail === null ? null : (
+      {thumbnail === null || !showsFirstPage(page) ? null : (
         <FileThumbnail
           fileId={fileId}
           thumbnail={thumbnail}
@@ -113,19 +131,25 @@ export const ResourcePdfThumb = memo(function ResourcePdfThumb({
           options={PDF_THUMB_OPTIONS}
           loading={sheet}
           error={sheet}
+          onLoadSuccess={(document) => setNumPages(document.numPages)}
           onLoadError={() => onErrorRef.current()}
         >
-          <Page
-            pageNumber={1}
-            width={pageWidth}
-            devicePixelRatio={Math.min(window.devicePixelRatio || 1, 2)}
-            renderTextLayer={false}
-            renderAnnotationLayer={false}
-            loading={sheet}
-            error={sheet}
-            onLoadError={() => onErrorRef.current()}
-            onRenderError={() => onErrorRef.current()}
-          />
+          {numPages > 0 ? (
+            <Page
+              pageNumber={pdfThumbPage(page, numPages)}
+              width={pageWidth}
+              devicePixelRatio={Math.min(window.devicePixelRatio || 1, 2)}
+              renderTextLayer={false}
+              renderAnnotationLayer={false}
+              canvasBackground="#ffffff"
+              loading={sheet}
+              error={sheet}
+              onLoadError={() => onErrorRef.current()}
+              onRenderError={() => onErrorRef.current()}
+            />
+          ) : (
+            sheet
+          )}
         </Document>
       ) : (
         pending

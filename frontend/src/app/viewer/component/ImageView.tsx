@@ -5,6 +5,7 @@ import { Button } from "../../component/Button";
 import { Icon } from "../../component/Icon";
 import { Loader } from "../../component/Loader";
 import { useI18n } from "../../i18n";
+import { ViewerControls } from "./ViewerControls";
 
 interface ImageViewProps {
   readonly src: string;
@@ -70,7 +71,7 @@ export function ImageView({
     >
       {({ zoomIn, zoomOut, resetTransform }) => (
         <div className="viewer-image">
-          <div className="viewer-image__bar">
+          <ViewerControls className="viewer-image__bar">
             <span className="viewer-image__hint">
               {t("library.viewer.image.hint")}
             </span>
@@ -102,7 +103,7 @@ export function ImageView({
                 1:1
               </Button>
             </div>
-          </div>
+          </ViewerControls>
           <TransformComponent
             wrapperClass="viewer-image__stage"
             contentClass="viewer-image__content"
