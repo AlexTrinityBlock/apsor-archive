@@ -303,7 +303,7 @@ def _freeze_v33(owner_engine: Engine, conversation_id: int) -> None:
         )
 
 
-def test_old_conversation_gets_mcp_and_still_runs_the_old_names(
+def test_old_conversation_still_runs_the_old_mcp_names(
     client: TestClient, owner_engine: Engine
 ) -> None:
     fake = FakeMcpServer(token=TOKEN)
@@ -329,8 +329,8 @@ def test_old_conversation_gets_mcp_and_still_runs_the_old_names(
         ],
     )
     assert body["run"]["status"] == "completed", body
-    names = offered(generator)
-    assert "mcp" in names and not {"mcp_tools", "mcp_call"} & names
+    # Only the tool search tools are offered; the old names and mcp still run.
+    assert offered(generator) == {"search_tools", "get_tools", "call_tool"}
     listed, one, called, new_listed = tool_results(body)
     assert listed["data"]["status"] == "ok" and 'name="get_state"' in result_text(listed)
     assert listed["data"]["mcp_mode"] == "list"

@@ -49,6 +49,11 @@ class Settings(BaseSettings):
     debug: bool = False
 
     database_url: str = "postgresql+psycopg://apsor:apsor@127.0.0.1:55432/apsor_archive"
+    # A connection straight to PostgreSQL, bypassing a transaction-mode pooler
+    # such as PgBouncer. Startup migrations and the HNSW index maintenance hold
+    # session-level advisory locks and settings, which a transaction pooler
+    # cannot carry, so they always use it. Empty means ``database_url``.
+    database_direct_url: str | None = None
     data_dir: Path = BACKEND_ROOT / "data"
     static_dir: Path = REPOSITORY_ROOT / "frontend" / "dist"
     cors_origins: list[str] = Field(
@@ -168,9 +173,8 @@ class Settings(BaseSettings):
     # ``apsor-archive recontextualize``. Files with more chunks than the limit
     # are indexed without context. Concurrency is shared by every job in the
     # worker process.
-    # Experimental: the agent discovers tools through search_tools, get_tools,
-    # and call_tool instead of receiving every tool definition up front.
-    agent_tool_search_enabled: bool = False
+    # The agent reaches every tool through search_tools, get_tools, and
+    # call_tool; this is search_tools' default ``limit``.
     agent_tool_search_max_results: int = Field(default=10, ge=1, le=30)
     # URL downloads (the agent's download_url tool). The dedicated worker holds
     # the HTTP connection, streams the body into storage, and hands it to an
@@ -372,6 +376,11 @@ class Settings(BaseSettings):
             candidate = value.strip().lower()
             return "s3" if candidate == "rustfs" else candidate
         return value
+
+    @property
+    def direct_database_url(self) -> str:
+        """The URL for session-level work; ``database_url`` unless set."""
+        return (self.database_direct_url or "").strip() or self.database_url
 
     @property
     def resolved_storage_backend(self) -> Literal["local", "r2", "s3"]:

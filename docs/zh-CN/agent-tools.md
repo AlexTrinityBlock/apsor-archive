@@ -26,15 +26,15 @@
 
 ### 工具永远是最新版
 
-每个对话收到的都是当前的工具定义，无论它是以哪个工具版本开始的（当前标签为 `archive-tools-v42`，即 `backend/app/module/agent/domain/tool_catalog.py` 中的 `TOOLS_VERSION`）。没有按对话的工具限制：旧的对话记录按原样重放，但新的调用使用今天的工具。模型此刻无法使用的工具（例如没有配置供应商时的网络工具，或没有可用服务器时的 `mcp`）会在该次运行中被隐藏，并以 `<tool_status>` 元素告知模型。
+每个对话搜索的都是当前的工具定义，无论它是以哪个工具版本开始的（当前标签为 `archive-tools-v42`，即 `backend/app/module/agent/domain/tool_catalog.py` 中的 `TOOLS_VERSION`）。没有按对话的工具限制：旧的对话记录按原样重放，但新的调用使用今天的工具。模型此刻无法使用的工具（例如没有配置供应商时的网络工具，或没有可用服务器时的 MCP 工具）会在该次运行中被隐藏、绝不会被搜索到，并以 `<tool_status>` 元素告知模型。
 
 ### 工具说明写什么，结果写什么
 
-每个请求都带着所有提供的工具定义，所以它们保持精简（全部约 25,000 个 JSON 字符，并有测试让它们保持在 30,000 以下）。工具的说明只写何时使用与主要行为；每个参数自己的说明写它的含义、有效范围，以及不能与哪些参数同时使用。多个工具共用的规则只写一次：引用标签写在 `search_knowledge`，grep 的词语规则写在 `read_file` 的 `grep`，`scope: "self"` 的记忆池写在 `search_knowledge`。说明从不列出错误代码、修正提示，或结果返回的字段：这些在发生时由结果本身带回。每个错误都附有不言自明的说明，需要解释的结果则附有简短注记（`<read_note>`、`<version_note>`、`<grep_note>`、`<search_note>`、`<timeline_note>`、`<self_scope_note>`、`<shared_note>`、`<fetch_hint>`、`<search_hint>` 等）。本参考文档为你记录这些代码与字段；模型则从结果中得知它们。
+模型通过 `get_tools` 读取这些定义（见下方〈工具搜索〉），所以它们保持精简（全部约 25,000 个 JSON 字符，并有测试让它们保持在 30,000 以下）。工具的说明只写何时使用与主要行为；每个参数自己的说明写它的含义、有效范围，以及不能与哪些参数同时使用。多个工具共用的规则只写一次：引用标签写在 `search_knowledge`，grep 的词语规则写在 `read_file` 的 `grep`，`scope: "self"` 的记忆池写在 `search_knowledge`。说明从不列出错误代码、修正提示，或结果返回的字段：这些在发生时由结果本身带回。每个错误都附有不言自明的说明，需要解释的结果则附有简短注记（`<read_note>`、`<version_note>`、`<grep_note>`、`<search_note>`、`<timeline_note>`、`<self_scope_note>`、`<shared_note>`、`<fetch_hint>`、`<search_hint>` 等）。本参考文档为你记录这些代码与字段；模型则从结果中得知它们。
 
 ## 总览
 
-共提供十八个工具。
+模型拿到三个工具：`search_tools`、`get_tools` 与 `call_tool`，并通过它们获取下列每个工具（见下方〈工具搜索〉）。可搜索的工具共有十八个。
 
 | 工具 | 分组 | 更改文件库？ | 可能询问用户？ |
 |---|---|---|---|
@@ -57,7 +57,7 @@
 | `companion_action` | 伙伴 | 否 | 否 |
 | `mcp` | MCP 服务器工具 | 视远程工具而定 | 按工具：Allow 立即执行；Ask 与 Off 按你的 MCP Library 设置 |
 
-旧对话仍可执行、但已不再提供给新对话的已淘汰名称：`present_resource`、`recall_my_memories`、`mcp_tools`、`mcp_call`（后两者是 `mcp` 的别名）。
+旧对话仍可执行的已淘汰名称：`present_resource`、`recall_my_memories`、`mcp_tools`、`mcp_call`（后两者是 `mcp` 的别名）。它们绝不会被搜索到。
 
 ### `scope` 参数
 
@@ -680,7 +680,7 @@
 
 **用途。** 使用你在 **MCP Library** 中连接的远程工具（你自己选择、通过 Streamable HTTP 连接的 Model Context Protocol 服务器；绝不会运行本地命令或软件包）。一个工具就能列出并执行它们全部，因此连接或移除服务器从不会改变工具目录。
 
-**何时使用。** 先列出有哪些可用；在第一次调用某个工具前，先读它完整的描述与 `input_schema`；然后执行。
+**模型如何使用它。** `mcp` 本身无法被搜索到。每个可用的 MCP 工具各自以 `mcp.<server>.<tool>` 的 id 被搜索（见下方〈工具搜索〉），以该 id 调用 `call_tool` 会以 `mcp(server, tool, arguments)` 运行，因此下列的批准、权限与结果都不变。列出（`list_tools`）仍可为曾调用它的旧对话运行。
 
 | 参数 | 类型 | 必填 | 默认／范围 |
 |---|---|---|---|
@@ -710,9 +710,9 @@
 
 ---
 
-## 工具搜索模式（实验性）
+## 工具搜索
 
-**用途。** 过长的工具列表每一轮都会占用上下文。设置 `APSOR_AGENT_TOOL_SEARCH_ENABLED=true`（默认 `false`；见 `configuration.md`）后，模型只会拿到三个工具，其余工具靠搜索找到。开关关闭时一切不变：发出的请求与所有存储内容都与原来完全相同。
+**用途。** 过长的工具列表每一轮都会占用上下文。模型一律只拿到三个工具，其他每个工具（内置或 MCP）都靠搜索找到。历史中直接调用工具的旧对话会按存储的原样重放。
 
 **工具 id。** 内置工具的 id 就是其名称，例如 `read_file`。MCP 工具的 id 是 `mcp.<server>.<tool>`。`mcp` 工具与下列三个元工具本身绝不会成为 id。该次运行中被隐藏的工具（例如没有提供方时的网络工具，或处于待审批、Off，或所属服务器已停用的 MCP 工具）绝不会被搜索到。
 

@@ -5,6 +5,9 @@ they race: one process applies a revision while the other tries the same DDL
 and crashes (for example ``DuplicateColumn``). A PostgreSQL session-level
 advisory lock serializes them: the first process migrates, the second waits,
 then finds the database already at head and does nothing.
+
+The lock lives as long as its connection, so callers pass the direct URL
+(``Settings.direct_database_url``), never a transaction-mode pooler.
 """
 
 from pathlib import Path

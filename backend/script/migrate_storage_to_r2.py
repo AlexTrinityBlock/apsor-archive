@@ -546,7 +546,7 @@ async def _run_delete_local(
 
 
 async def _run(settings: Settings, mode: Mode) -> int:
-    engine = create_async_engine(settings.database_url, pool_pre_ping=True)
+    engine = create_async_engine(settings.direct_database_url, pool_pre_ping=True)
     session_factory = async_sessionmaker(bind=engine, expire_on_commit=False, autoflush=False)
     try:
         objects = await _load_objects(

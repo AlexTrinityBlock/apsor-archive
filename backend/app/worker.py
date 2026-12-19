@@ -62,7 +62,7 @@ async def run_worker(settings: Settings, *, once: bool = False) -> None:
     """Own the worker's database, cache, storage, and AI runtime resources."""
     settings.data_dir.mkdir(parents=True, exist_ok=True)
     if settings.run_migrations:
-        await asyncio.to_thread(upgrade_to_head, settings.database_url)
+        await asyncio.to_thread(upgrade_to_head, settings.direct_database_url)
     # Alembic's alembic.ini logging config resets the root logger to WARNING.
     # Configure application logging after the migration so worker job logs
     # remain visible.

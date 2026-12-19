@@ -187,7 +187,7 @@ class McpServerToolModel(Base):
         default=utcnow,
         server_default=text("now()"),
     )
-    # The agent's tool search (experimental, APSOR_AGENT_TOOL_SEARCH_ENABLED):
+    # The agent's tool search:
     # the tool's index text as an fp16 unit vector, the embedding model that
     # wrote it, and the ``definition_hash`` it was computed from. Filled lazily
     # at search time; a vector of another model, dimension, or definition is

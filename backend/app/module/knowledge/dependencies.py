@@ -1484,7 +1484,7 @@ def build_vector_maintenance_worker(state: State, database: Database) -> VectorM
         embedder_refresh=build_provider_refresh(runtime, database.session_factory),
         settings_loader=lambda: load_vector_search_settings(database),
         reindexer=build_embedding_reindexer(database, cache),
-        index_repository=VectorIndexRepository(database.engine),
+        index_repository=VectorIndexRepository(database.direct_engine),
         cache=cache,
     )
 
@@ -1500,7 +1500,7 @@ def get_vector_search_settings_service(
         embedder=get_ai_runtime(request).embedder,
         maintenance_scope=database.maintenance_session,
         maintenance_factory=ChunkMaintenanceRepository,
-        index_repository=VectorIndexRepository(database.engine),
+        index_repository=VectorIndexRepository(database.direct_engine),
         cache=get_cache(request),
         candidate_limit=get_app_settings(request).search_candidate_limit,
     )

@@ -500,7 +500,7 @@ mcp_server 1 --- * mcp_server_tool        mcp_lan_host（全域允許清單）
 - **欄位：** `server_id`、`name`、`title`、`description`、`input_schema`、`output_schema`、`annotations`、`position`、`definition_hash`（最近看到的標準化定義的 SHA-256）、`approved_hash`（帳號所核准的那個）、`permission`（`allow`、`ask` 或 `off`）、`state`（`active` 或 `pending`）。
 - **不變式：** `(server_id, name)` 唯一。新出現或雜湊改變的工具為 `pending`：模型看不到它，`mcp_call` 也會拒絕它，直到帳號再次核准，所以伺服器無法悄悄改變工具的行為。
 - **連結：** 複合 `(server_id, user_id)` 指向 `mcp_server`。
-- **工具搜尋欄位：** `embedding`（halfvec 單位向量，可為空）、`embedding_model`（可為空）與 `embedding_hash`（可為空；計算該向量時所用的 `definition_hash`）。僅供實驗性的工具搜尋模式使用，並延後填入：當向量缺少，或其模型、維度、雜湊與目前的嵌入模型及 `definition_hash` 不符時，視為過期並重新嵌入。若定義在期間改變，該次寫入會被略過。
+- **工具搜尋欄位：** `embedding`（halfvec 單位向量，可為空）、`embedding_model`（可為空）與 `embedding_hash`（可為空；計算該向量時所用的 `definition_hash`）。僅供代理人的工具搜尋使用，並延後填入：當向量缺少，或其模型、維度、雜湊與目前的嵌入模型及 `definition_hash` 不符時，視為過期並重新嵌入。若定義在期間改變，該次寫入會被略過。
 
 ### `mcp_lan_host`
 

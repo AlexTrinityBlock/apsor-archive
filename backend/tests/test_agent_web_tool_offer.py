@@ -1,4 +1,4 @@
-"""Web tools are offered to the model only when the account can use them."""
+"""Web tools are searchable by the model only when the account can use them."""
 
 import asyncio
 
@@ -7,8 +7,14 @@ from fastapi.testclient import TestClient
 from app.module.agent.domain.agent_domain import ProviderContext
 from app.module.agent.domain.agent_status_domain import AgentStatus, render_agent_status
 from app.module.agent.domain.tool_catalog import tool_definitions
+from app.module.agent.domain.tool_search_domain import META_TOOL_NAMES
 from app.module.agent.service.agent_service import AgentService
-from app.module.agent.test.fake_chat_generator import FakeChatGenerator, text_result
+from app.module.agent.service.tool_search_service import ToolSearchService
+from app.module.agent.test.fake_chat_generator import (
+    FakeChatGenerator,
+    text_result,
+    tool_call_result,
+)
 
 
 class _Quota:
@@ -37,6 +43,8 @@ def _service(*, search: str, fetch: str, quota: _Quota | None) -> AgentService:
     service.quota = quota
     service._unavailable_tools = {}
     service._withheld_tools = ()
+    service.tool_search = ToolSearchService(embedder=None, mcp=None, max_results=10)
+    service._searchable_definitions = ()
     return service
 
 
@@ -51,17 +59,20 @@ def _context() -> ProviderContext:
     )
 
 
-def _names(context: ProviderContext) -> set[str]:
-    return {tool["function"]["name"] for tool in context.tools}
+def _offered(service: AgentService) -> set[str]:
+    """The run's searchable tools; the provider itself gets only the meta tools."""
+    context = asyncio.run(service._offered_tools_only(_context(), run_id=1))
+    assert {tool["function"]["name"] for tool in context.tools} == META_TOOL_NAMES
+    return {tool["function"]["name"] for tool in service._searchable_definitions}
 
 
 def test_disabled_account_is_not_offered_web_tools() -> None:
     quota = _Quota(search=False, fetch=False)
     service = _service(search="tavily", fetch="tavily", quota=quota)
-    offered = asyncio.run(service._offered_tools_only(_context(), run_id=1))
-    assert "web_search" not in _names(offered)
-    assert "web_fetch" not in _names(offered)
-    assert "search_knowledge" in _names(offered)
+    offered = _offered(service)
+    assert "web_search" not in offered
+    assert "web_fetch" not in offered
+    assert "search_knowledge" in offered
     assert service._withheld_tools == ("web_fetch", "web_search")
     # Resolved once per run.
     asyncio.run(service._offered_tools_only(_context(), run_id=1))
@@ -70,18 +81,17 @@ def test_disabled_account_is_not_offered_web_tools() -> None:
 
 def test_enabled_account_is_offered_web_tools() -> None:
     service = _service(search="tavily", fetch="exa", quota=_Quota(search=True, fetch=True))
-    offered = asyncio.run(service._offered_tools_only(_context(), run_id=1))
-    assert {"web_search", "web_fetch"} <= _names(offered)
+    assert {"web_search", "web_fetch"} <= _offered(service)
     assert service._withheld_tools == ()
 
 
 def test_each_web_tool_follows_its_own_toggle_and_provider() -> None:
     service = _service(search="tavily", fetch="tavily", quota=_Quota(search=True, fetch=False))
-    names = _names(asyncio.run(service._offered_tools_only(_context(), run_id=1)))
+    names = _offered(service)
     assert "web_search" in names and "web_fetch" not in names
 
     unconfigured = _service(search="none", fetch="tavily", quota=None)
-    names = _names(asyncio.run(unconfigured._offered_tools_only(_context(), run_id=1)))
+    names = _offered(unconfigured)
     assert "web_search" not in names and "web_fetch" in names
 
 
@@ -103,7 +113,12 @@ def test_status_block_names_withheld_tools() -> None:
 
 def test_run_without_web_providers_offers_no_web_tools(client: TestClient) -> None:
     """The default test deployment has no web provider, so none are offered."""
-    chat = FakeChatGenerator([text_result("Done.")])
+    chat = FakeChatGenerator(
+        [
+            tool_call_result("get_tools", {"ids": ["search_knowledge", "web_search", "web_fetch"]}),
+            text_result("Done."),
+        ]
+    )
     client.app.state.agent_chat_generator = chat
     conversation = client.post("/api/v1/agent/conversations", json={"title": "Offer"})
     assert conversation.status_code == 201, conversation.text
@@ -113,6 +128,9 @@ def test_run_without_web_providers_offers_no_web_tools(client: TestClient) -> No
         headers={"Accept": "application/json"},
     )
     assert turn.status_code == 200, turn.text
-    offered = {tool["function"]["name"] for tool in chat.requests[0].tools}
-    assert "search_knowledge" in offered
-    assert not {"web_search", "web_fetch"} & offered
+    assert {tool["function"]["name"] for tool in chat.requests[0].tools} == META_TOOL_NAMES
+    result = next(entry for entry in turn.json()["entries"] if entry["kind"] == "pi.tool-result")
+    content = result["model"][0]["content"]
+    assert '<tool id="search_knowledge" source="builtin">' in content
+    assert '<tool id="web_search" error="unknown_tool">' in content
+    assert '<tool id="web_fetch" error="unknown_tool">' in content

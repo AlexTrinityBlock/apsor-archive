@@ -270,6 +270,57 @@ Valkey `cache` 最多使用 256 MB（`--maxmemory 256mb`），滿了就淘汰最
 （每張保留一小時，超過 1.5 MB 的不保存），因此被淘汰的項目只是需要重新繪製。
 在記憶體很小的機器上可以調低這個值；快取是空的，檔案庫照樣正常運作。
 
+### 連線池（PgBouncer，選用）
+
+不使用時，API 與 worker 各自保有一個小的 PostgreSQL 連線池，遠低於資料庫 50 條
+連線的上限。若你執行更多程序或接近這個上限，可以啟用交易模式（transaction mode）
+的 PgBouncer：它讓所有用戶端共用少數幾條伺服器連線，每條只在一筆交易期間被佔用。
+
+1. 從資料庫已儲存的密碼祕密值產生 PgBouncer 的使用者清單。這個檔案不含明文
+   密碼，也不會進入 git：
+
+   ```bash
+   docker compose exec -T db psql -U apsor -d apsor_archive -Atc \
+     "SELECT format('\"%s\" \"%s\"', rolname, rolpassword) FROM pg_authid WHERE rolname = 'apsor'" \
+     > secrets/pgbouncer_userlist.txt
+   chmod 644 secrets/pgbouncer_userlist.txt
+   ```
+
+   變更資料庫密碼後請再執行一次。
+2. 在 `.env` 的 `COMPOSE_FILE` 加上這個覆寫檔，放在你已使用的 embedding 覆寫檔
+   之後：
+
+   ```bash
+   COMPOSE_FILE=docker-compose.yml:docker-compose.pgbouncer.yml
+   ```
+
+3. 執行 `docker compose up -d`。`pgbouncer` 服務會啟動，API 與 worker 會以兩個
+   資料庫位址重新啟動：
+   - `APSOR_DATABASE_URL` 指向 `pgbouncer:6432`，用於所有一般工作。
+   - `APSOR_DATABASE_DIRECT_URL` 指向 `db:5432`。啟動時的資料庫遷移與 HNSW
+     搜尋索引維護使用它，因為它們持有一把跟著單一連線存活的鎖，而 PgBouncer
+     在交易模式下無法保留。維運腳本與 `alembic` 也使用它。它是空的時候（預設），
+     直接位址就是 `APSOR_DATABASE_URL`，所以不使用 PgBouncer 時一切不變。
+
+設定位於 `docker/pgbouncer/pgbouncer.ini`：`pool_mode = transaction`，最多
+100 個用戶端，最多 30 條伺服器連線（`default_pool_size`，以
+`max_db_connections` 為上限），在 50 條的上限下為直接連線與你自己的 `psql`
+留出空間。連線池必須涵蓋 API 與 worker 同時可能持有的所有連線（各 15 條）：
+一次搜尋會在請求交易仍開著時再開四個工作階段，因此較小的連線池可能讓每條伺服器
+連線都在等待另一條，直到 PgBouncer 兩分鐘後放棄。每多一個 API 或 worker 程序，
+請把這兩個值以及 PostgreSQL 的 `max_connections` 各加 15。API 與 worker 經由 PgBouncer 連線時，會關閉 psycopg 的自動預備陳述式
+（prepared statement），因為下一個陳述式可能在另一條伺服器連線上執行。要關閉
+PgBouncer，請從 `COMPOSE_FILE` 移除這個覆寫檔，再執行
+`docker compose up -d --remove-orphans`。
+
+在 PgBouncer 後方執行的程式碼的規則（見 `backend/AGENTS.md`）：所有資料庫狀態
+都只在交易內有效。使用 `SET LOCAL` 與 `set_config(..., true)`，絕不使用單純的
+`SET` 或 `set_config(..., false)`；使用 `pg_advisory_xact_lock`，絕不使用
+`pg_advisory_lock`；不使用 `LISTEN`、暫存資料表或 `WITH HOLD` 游標。PgBouncer
+會把伺服器連線原樣交給下一個用戶端，因此任何工作階段層級的設定，尤其是 RLS
+角色，都會洩漏到另一個帳號的交易中。真正需要單一工作階段的工作使用直接引擎
+（`Database.direct_engine`）。
+
 ### 更新
 
 請先備份（見英文指南的 [Backups](../cloudflare-tunnel.md#7-backups)）。接著拉下新的

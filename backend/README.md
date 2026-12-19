@@ -22,6 +22,7 @@ docker compose -f ../docker-compose.dev.yml up -d --wait
 Default settings:
 
 - `APSOR_DATABASE_URL=postgresql+psycopg://apsor:apsor@127.0.0.1:55432/apsor_archive`
+- `APSOR_DATABASE_DIRECT_URL` is empty, which means `APSOR_DATABASE_URL`; set it to a direct PostgreSQL URL when `APSOR_DATABASE_URL` goes through PgBouncer (see `docs/deployment.md`)
 - `APSOR_CACHE_URL=redis://127.0.0.1:56379/0`
 - `APSOR_DATA_DIR=backend/data`
 - `APSOR_STATIC_DIR` defaults to the repository's `frontend/dist`
@@ -570,8 +571,9 @@ a mutable chat log:
 
 Conversation creation appends one frozen `pi.system` entry with ordered prompt
 sections, the complete tool snapshot, and prompt/tools versions. The snapshot
-replays verbatim, but each request is sent the current tool definitions
-(`archive-tools-v38`: tools are always the latest). The context
+replays verbatim, but each request searches the current tool definitions
+(`archive-tools-v38`: tools are always the latest) and is sent only the tool
+search tools `search_tools`, `get_tools`, and `call_tool`. The context
 builder replays entries in ascending id order, applies the newest `edits`
 (`omit`/`replace`), honors `head_entry_id`, moves tool results directly after
 their assistant call in call order, synthesizes missing results, drops orphan

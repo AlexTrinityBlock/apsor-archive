@@ -302,6 +302,64 @@ file (one hour each, nothing over 1.5 MB), so an evicted entry only costs a
 new render. Lower the value on a very small machine; the archive keeps working
 with an empty cache.
 
+### Connection pooling (PgBouncer, optional)
+
+Without it, the API and the worker each keep their own small pool of
+PostgreSQL connections, which fits easily under the database's limit of 50. If
+you run more processes or reach that limit, turn on PgBouncer in transaction
+mode: it shares a few server connections between every client, holding one
+only for the length of a transaction.
+
+1. Write PgBouncer's user list from the password secret the database already
+   stores. The file holds no plaintext password and stays out of git:
+
+   ```bash
+   docker compose exec -T db psql -U apsor -d apsor_archive -Atc \
+     "SELECT format('\"%s\" \"%s\"', rolname, rolpassword) FROM pg_authid WHERE rolname = 'apsor'" \
+     > secrets/pgbouncer_userlist.txt
+   chmod 644 secrets/pgbouncer_userlist.txt
+   ```
+
+   Run it again after you change the database password.
+2. Add the override to `COMPOSE_FILE` in `.env`, after any embedding override
+   you already use:
+
+   ```bash
+   COMPOSE_FILE=docker-compose.yml:docker-compose.pgbouncer.yml
+   ```
+
+3. Run `docker compose up -d`. The `pgbouncer` service starts, and the API and
+   the worker restart with two database addresses:
+   - `APSOR_DATABASE_URL` points at `pgbouncer:6432`, for all ordinary work.
+   - `APSOR_DATABASE_DIRECT_URL` points at `db:5432`. Startup migrations and
+     the HNSW search-index maintenance use it, because they hold a lock for
+     the life of one connection, which PgBouncer cannot keep in transaction
+     mode. Operator scripts and `alembic` use it as well. When it is empty
+     (the default), the direct address is `APSOR_DATABASE_URL`, so nothing
+     changes without PgBouncer.
+
+The settings live in `docker/pgbouncer/pgbouncer.ini`: `pool_mode =
+transaction`, at most 100 clients, and up to 30 server connections
+(`default_pool_size`, capped by `max_db_connections`), which leaves room under
+the limit of 50 for the direct connections and your own `psql`. The pool must
+cover every connection the API and the worker can hold at once (15 each):
+a search keeps its request transaction open while it opens four more
+sessions, so a smaller pool can leave every server connection waiting for
+another one until PgBouncer gives up after two minutes. Add 15 to both values,
+and to PostgreSQL's `max_connections`, for each extra API or worker process. When the API and the worker connect through PgBouncer they turn off
+psycopg's automatic prepared statements, since the next statement may run on
+another server connection. To turn PgBouncer off, remove the override from
+`COMPOSE_FILE` and run `docker compose up -d --remove-orphans`.
+
+Rules for code that runs behind PgBouncer (see `backend/AGENTS.md`): every
+piece of database state is transaction-local. Use `SET LOCAL` and
+`set_config(..., true)`, never a plain `SET` or `set_config(..., false)`;
+use `pg_advisory_xact_lock`, never `pg_advisory_lock`; no `LISTEN`, temporary
+tables, or `WITH HOLD` cursors. PgBouncer hands a server connection to the next
+client as it is, so any session-level setting, the RLS role above all, would
+leak into another account's transaction. Work that truly needs one session
+uses the direct engine (`Database.direct_engine`).
+
 ### Updating
 
 Make a backup first (see [Backups](cloudflare-tunnel.md#7-backups)). Then pull

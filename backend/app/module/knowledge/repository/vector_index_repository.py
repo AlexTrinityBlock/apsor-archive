@@ -7,7 +7,10 @@
 - ``VectorIndexRepository`` creates and drops the managed HNSW indexes on
   ``chunk``. ``CREATE INDEX CONCURRENTLY`` cannot run inside a transaction
   block, so each statement runs on its own autocommit connection of the
-  owning login (the table owner); no archive row is read or returned.
+  owning login (the table owner); no archive row is read or returned. The
+  session advisory lock and the session ``set_config`` of a build need one
+  server connection for their whole life, so the engine must be the direct
+  one (``Database.direct_engine``), never a transaction-mode pooler.
 """
 
 import re
@@ -108,7 +111,10 @@ class ChunkMaintenanceRepository:
 
 
 class VectorIndexRepository:
-    """DDL for the managed HNSW indexes, one autocommit connection per step."""
+    """DDL for the managed HNSW indexes, one autocommit connection per step.
+
+    ``engine`` must connect straight to PostgreSQL (``Database.direct_engine``).
+    """
 
     def __init__(self, engine: AsyncEngine) -> None:
         self.engine = engine

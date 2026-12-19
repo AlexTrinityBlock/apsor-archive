@@ -397,6 +397,7 @@ class AgentService:
         config: AgentRuntimeConfig,
         system_prompt_service: SystemPromptService,
         chat_files: ChatFilesProtocol,
+        tool_search: ToolSearchService,
         server_timezone: str = "Asia/Taipei",
         active_provider: str = "",
         web_search_provider: str = "none",
@@ -413,12 +414,10 @@ class AgentService:
         endpoint_label: str = "",
         endpoint_name: str = "",
         cpu_runner: CpuRunner = run_inline,
-        tool_search: ToolSearchService | None = None,
     ) -> None:
         self.repository = repository
-        # Tool search mode (experimental, APSOR_AGENT_TOOL_SEARCH_ENABLED):
-        # the provider gets only the meta tools and finds the rest by search.
-        # ``None`` keeps the normal tool list, byte for byte.
+        # The provider gets only the meta tools (search_tools, get_tools,
+        # call_tool) and reaches every other tool through them.
         self.tool_search = tool_search
         # The offered built-in definitions tool search ranks this request.
         self._searchable_definitions: tuple[dict[str, Any], ...] = ()
@@ -1586,11 +1585,12 @@ class AgentService:
         return unavailable
 
     async def _unavailable_mcp_reasons(self, run_id: int) -> dict[str, str]:
-        """Withhold the MCP tools while no MCP server is usable, once per run.
+        """Report the MCP tools withheld while no MCP server is usable, once per run.
 
-        The account's MCP Library is read in a short session; a lookup
-        failure withholds them too, so the model is never offered a tool that
-        can only fail.
+        The ``mcp`` tool is never offered directly (MCP tools are found with
+        search_tools and run through call_tool); this only tells the model, in
+        ``<tool_status>``, that no MCP server is connected. The account's MCP
+        Library is read in a short session; a lookup failure reports the same.
         """
         cache: dict[int, dict[str, str]] = self.__dict__.setdefault("_mcp_unavailable", {})
         cached = cache.get(run_id)
@@ -1619,7 +1619,7 @@ class AgentService:
         return result
 
     async def _call_needs_approval(self, call: ChatToolCall) -> bool:
-        if getattr(self, "tool_search", None) is not None and call.name in META_TOOL_NAMES:
+        if call.name in META_TOOL_NAMES:
             # search_tools and get_tools only read; an unresolved call_tool
             # runs nothing.
             return False
@@ -1633,21 +1633,18 @@ class AgentService:
         context: ProviderContext,
         run_id: int,
     ) -> ProviderContext:
-        """Send the current tool set and drop withheld tools; the transcript is unchanged.
+        """Send only the meta tools; the transcript is unchanged.
 
         Tools are always the latest (archive-tools-v38): every conversation,
-        whatever version it froze, is sent the current definitions
+        whatever version it froze, searches the current definitions
         (``latest_tool_definitions``), while the stored snapshot and the
         replayed history stay verbatim. Tools withheld this run are reported,
-        each with its reason, for the trailing status block.
+        each with its reason, for the trailing status block, and are never
+        searchable; the offered ones (with their companion-aware definitions)
+        are what search_tools ranks, get_tools reads, and call_tool may run.
+        A context without tools (no system entry) is sent none.
         """
         latest = latest_tool_definitions(context.tools, companion=_has_companion_persona(context))
-        if latest != context.tools:
-            context = replace(
-                context,
-                tools=latest,
-                cache_prefix_hash=prefix_hash(context.system_message, latest),
-            )
         reasons = dict(await self._unavailable_tool_reasons(run_id))
         reasons.update(await self._unavailable_mcp_reasons(run_id))
         # A run that never resolved its speaker (or a bare test service) falls
@@ -1658,7 +1655,7 @@ class AgentService:
             # Only a conversation with a companion has own memories to recall.
             reasons.setdefault(COMPANION_MEMORY_TOOL, REASON_NO_LIBRARIAN)
         catalog = frozenset(
-            name for name in (_tool_definition_name(tool) for tool in context.tools) if name
+            name for name in (_tool_definition_name(tool) for tool in latest) if name
         )
         self._catalog_tool_names = catalog
         self._withheld = tuple(
@@ -1667,36 +1664,13 @@ class AgentService:
             if name in catalog
         )
         self._withheld_tools = tuple(tool.name for tool in self._withheld)
-        unavailable = set(reasons)
-        tool_search: ToolSearchService | None = getattr(self, "tool_search", None)
-        if tool_search is not None and context.tools:
-            return self._tool_search_context(context, unavailable, tool_search)
-        if not self._withheld:
-            return context
-        offered = [tool for tool in context.tools if _tool_definition_name(tool) not in unavailable]
-        # The prefix hash describes what the provider actually receives.
-        return replace(
-            context,
-            tools=offered,
-            cache_prefix_hash=prefix_hash(context.system_message, offered),
-        )
-
-    def _tool_search_context(
-        self,
-        context: ProviderContext,
-        unavailable: set[str],
-        tool_search: ToolSearchService,
-    ) -> ProviderContext:
-        """Send only the meta tools; the offered tools become the searchable set.
-
-        The withheld tools are reported exactly as without tool search; the
-        offered ones (with their companion-aware definitions) are what
-        search_tools ranks, get_tools reads, and call_tool may run.
-        """
         self._searchable_definitions = tuple(
-            tool for tool in context.tools if _tool_definition_name(tool) not in unavailable
+            tool for tool in latest if _tool_definition_name(tool) not in reasons
         )
-        meta = meta_tool_definitions(tool_search.max_results)
+        if not latest:
+            return context
+        meta = meta_tool_definitions(self.tool_search.max_results)
+        # The prefix hash describes what the provider actually receives.
         return replace(
             context,
             tools=meta,
@@ -1704,7 +1678,7 @@ class AgentService:
         )
 
     async def _unwrap_tool_calls(self, result: ChatResult) -> ChatResult:
-        """Rewrite each valid ``call_tool`` into the real call (tool search mode).
+        """Rewrite each valid ``call_tool`` into the real call.
 
         Runs before the assistant entry is stored, so the transcript, the
         approval cards, MCP permissions, and the tool cards all see the real
@@ -1712,18 +1686,15 @@ class AgentService:
         arguments)``. The call id and provider state are kept. A call that
         cannot be resolved stays ``call_tool`` and its execution explains why.
         """
-        tool_search: ToolSearchService | None = getattr(self, "tool_search", None)
-        if tool_search is None or not any(
-            call.name == CALL_TOOL_NAME for call in result.tool_calls
-        ):
+        if not any(call.name == CALL_TOOL_NAME for call in result.tool_calls):
             return result
-        definitions = getattr(self, "_searchable_definitions", ())
+        definitions = self._searchable_definitions
         calls: list[ChatToolCall] = []
         for call in result.tool_calls:
             if call.name != CALL_TOOL_NAME:
                 calls.append(call)
                 continue
-            unwrapped = await tool_search.unwrap(
+            unwrapped = await self.tool_search.unwrap(
                 call.arguments,
                 parse_error=call.parse_error,
                 definitions=definitions,
@@ -1754,10 +1725,10 @@ class AgentService:
         ``call_tool`` that reaches execution could not be resolved and
         returns its error.
         """
-        tool_search: ToolSearchService | None = getattr(self, "tool_search", None)
-        if tool_search is None or call.name not in META_TOOL_NAMES:
+        if call.name not in META_TOOL_NAMES:
             return None
-        definitions = getattr(self, "_searchable_definitions", ())
+        tool_search = self.tool_search
+        definitions = self._searchable_definitions
         if call.parse_error is not None and call.name != CALL_TOOL_NAME:
             return tool_search.invalid_call(
                 Unwrapped(error_code="invalid_tool_arguments", error=call.parse_error),
@@ -1784,17 +1755,12 @@ class AgentService:
     def _with_parameters_hint(self, call: ChatToolCall, outcome: ToolOutcome) -> ToolOutcome:
         """Append the tool's schema to a built-in call that failed validation.
 
-        In tool search mode the model may call a tool it never read with
-        get_tools; the schema in the error lets it repair the call at once.
+        The model may call a tool it never read with get_tools; the schema in
+        the error lets it repair the call at once.
         """
-        tool_search: ToolSearchService | None = getattr(self, "tool_search", None)
-        if (
-            tool_search is None
-            or outcome.status != "error"
-            or outcome.error_code not in _SCHEMA_HINT_ERROR_CODES
-        ):
+        if outcome.status != "error" or outcome.error_code not in _SCHEMA_HINT_ERROR_CODES:
             return outcome
-        hint = tool_search.parameters_hint(call.name, getattr(self, "_searchable_definitions", ()))
+        hint = self.tool_search.parameters_hint(call.name, self._searchable_definitions)
         if hint is None:
             return outcome
         return replace(outcome, content=outcome.content + hint)

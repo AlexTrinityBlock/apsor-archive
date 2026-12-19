@@ -90,7 +90,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if resolved_settings.run_migrations:
             await asyncio.to_thread(
                 upgrade_to_head,
-                resolved_settings.database_url,
+                resolved_settings.direct_database_url,
             )
         # Alembic's alembic.ini logging config resets the root logger to
         # WARNING. Configure application logging after the migration so INFO

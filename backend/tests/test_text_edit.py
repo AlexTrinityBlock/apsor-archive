@@ -1054,6 +1054,9 @@ def _system_data(owner_engine: Engine, conversation_id: int) -> dict[str, Any]:
         )
 
 
+_CURRENT_FILE_TOOLS = ("read_file", "read_path", "text_edit", "move_file_directory", "trash")
+
+
 def test_an_old_conversation_gets_the_current_tools_and_refuses_path_edits(
     client: TestClient,
     owner_engine: Engine,
@@ -1087,6 +1090,7 @@ def test_an_old_conversation_gets_the_current_tools_and_refuses_path_edits(
         client,
         conversation_id,
         [
+            tool_call_result("get_tools", {"ids": list(_CURRENT_FILE_TOOLS)}, call_id="read"),
             tool_call_result(
                 "text_edit",
                 {"path": "/Notes/old.md", "old_str": "alpha", "new_str": "gamma"},
@@ -1095,10 +1099,20 @@ def test_an_old_conversation_gets_the_current_tools_and_refuses_path_edits(
             text_result("Refused."),
         ],
     )
-    sent = {item["function"]["name"]: item for item in generator.requests[0].tools}
-    current = {item["function"]["name"]: item for item in tool_definitions()}
-    for name in ("read_file", "read_path", "text_edit", "move_file_directory", "trash"):
-        assert sent[name] == current[name], name
+    # The current definitions are searchable, not the frozen ones.
+    assert {item["function"]["name"] for item in generator.requests[0].tools} == {
+        "search_tools",
+        "get_tools",
+        "call_tool",
+    }
+    read = next(
+        entry["model"][0]["content"]
+        for entry in body["entries"]
+        if entry["kind"] == "pi.tool-result" and entry["data"].get("tool") == "get_tools"
+    )
+    for name in _CURRENT_FILE_TOOLS:
+        assert f'<tool id="{name}" source="builtin">' in read, name
+    assert "file_id" in read and ">old<" not in read
     # The stored snapshot is never rewritten: replay stays byte-stable.
     stored = _system_data(owner_engine, conversation_id)
     assert stored["tools"] == old_tools and stored["tools_version"] == "archive-tools-v30"
