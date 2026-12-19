@@ -2,7 +2,12 @@
 import { expect, test } from "bun:test";
 
 import type { AgentEntrySchema } from "../generated-apis-types/schemas";
-import { buildTimeline, hasUnsettledCompaction, type TimelineItem } from "./timeline";
+import {
+  buildTimeline,
+  hasUnsettledCompaction,
+  toolResultRows,
+  type TimelineItem,
+} from "./timeline";
 
 interface Call {
   readonly id: string;
@@ -385,10 +390,15 @@ test("polling stops once the compaction turn has its boundary", () => {
 });
 
 /** A run_code program's step: never sent to the provider, so its id is data. */
-function programStep(id: number, callId: string, parent: string): AgentEntrySchema {
+function programStep(
+  id: number,
+  callId: string,
+  parent: string,
+  tool = "read_file",
+): AgentEntrySchema {
   return {
     ...toolResult(id, callId),
-    data: { tool: "read_file", status: "ok", call_id: callId, parent_call_id: parent },
+    data: { tool, status: "ok", call_id: callId, parent_call_id: parent },
     model: [],
   };
 }
@@ -428,4 +438,45 @@ test("a paused program's steps stay visible before its result exists", () => {
   }
   expect(step.results.map((result) => result.info.callId)).toEqual(["rc1#1"]);
   expect(step.results[0].nested).toBeUndefined();
+});
+
+test("a program's tool calls follow its card as rows; its lookups do not", () => {
+  const items = buildTimeline([
+    assistant(1, "", [{ id: "rc1", name: "run_code" }]),
+    programStep(2, "rc1#1", "rc1", "search_tools"),
+    programStep(3, "rc1#2", "rc1", "get_tools"),
+    programStep(4, "rc1#3", "rc1"),
+    programStep(5, "rc1#4", "rc1", "web_search"),
+    runCodeResult(6, "rc1"),
+  ]);
+  const step = items[0];
+  if (step.kind !== "assistant") {
+    throw new Error("expected an assistant step");
+  }
+  expect(step.results[0].nested?.map((result) => result.info.callId)).toEqual([
+    "rc1#1",
+    "rc1#2",
+    "rc1#3",
+    "rc1#4",
+  ]);
+  expect(toolResultRows(step.results).map((result) => result.info.callId)).toEqual([
+    "rc1",
+    "rc1#3",
+    "rc1#4",
+  ]);
+});
+
+test("a paused program's lookups wait unseen for its result", () => {
+  const items = buildTimeline([
+    assistant(1, "", [{ id: "rc1", name: "run_code" }]),
+    programStep(2, "rc1#1", "rc1", "get_tools"),
+    programStep(3, "rc1#2", "rc1"),
+  ]);
+  const step = items[0];
+  if (step.kind !== "assistant") {
+    throw new Error("expected an assistant step");
+  }
+  expect(toolResultRows(step.results).map((result) => result.info.callId)).toEqual([
+    "rc1#2",
+  ]);
 });

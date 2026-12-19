@@ -5874,14 +5874,100 @@ a.chat-file:hover {
   text-decoration-color: var(--mono-faint);
 }
 
-/* run_code: the program, its output, and its own tool steps. */
-.chat-run-code__section {
-  display: grid;
-  gap: 4px;
-  margin-top: 6px;
+/*
+ * run_code: one summary row ("Ran a program · 2 tool calls") that opens onto
+ * the program, its output, and its value. The tools it called follow the card
+ * as ordinary rows, never inside it.
+ */
+.chat-run-code {
+  gap: 0;
+  padding: 5px 10px;
 }
 
-.chat-run-code__section > summary,
+.chat-run-code__row {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+}
+
+.chat-run-code__toggle {
+  display: inline-flex;
+  min-width: 0;
+  flex: 1 1 12rem;
+  align-items: center;
+  gap: 7px;
+  padding: 2px 0;
+  color: var(--mono-ink);
+  background: transparent;
+  border: 0;
+  font: inherit;
+  font-size: 12px;
+  line-height: 1.4;
+  text-align: left;
+  cursor: pointer;
+}
+
+.chat-run-code__toggle:hover .chat-run-code__title {
+  text-decoration: underline;
+  text-decoration-color: var(--mono-faint);
+  text-underline-offset: 3px;
+}
+
+.chat-run-code__mark {
+  display: inline-flex;
+  width: 20px;
+  height: 20px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  color: var(--accent-moss);
+  background: var(--mono-card-bg);
+  border-radius: 50%;
+}
+
+.chat-run-code.is-error .chat-run-code__mark {
+  color: var(--accent-seal-deep);
+}
+
+.chat-run-code__title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.chat-run-code__chevron {
+  flex: none;
+  color: var(--mono-muted);
+  transition: transform 160ms var(--ease-soft);
+}
+
+.chat-run-code__chevron.is-open {
+  transform: rotate(180deg);
+}
+
+.chat-run-code__body {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+  margin-top: 6px;
+  padding: 8px 0 4px;
+  border-top: 0.7px solid var(--mono-grid);
+}
+
+.chat-run-code__section {
+  display: grid;
+  min-width: 0;
+  gap: 4px;
+}
+
+.chat-run-code__label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
 .chat-run-code__label {
   width: fit-content;
   color: var(--mono-muted);
@@ -5892,8 +5978,22 @@ a.chat-file:hover {
   letter-spacing: 0.06em;
 }
 
-.chat-run-code__section > summary {
+.chat-run-code__more {
+  width: fit-content;
+  padding: 0;
+  color: var(--mono-l2);
+  background: transparent;
+  border: 0;
+  font: inherit;
+  font-size: 10.5px;
+  text-decoration: underline;
+  text-decoration-color: var(--mono-faint);
+  text-underline-offset: 3px;
   cursor: pointer;
+}
+
+.chat-run-code__more:hover {
+  color: var(--mono-ink);
 }
 
 .chat-run-code__pre {
@@ -5918,12 +6018,4 @@ a.chat-file:hover {
 .chat-run-code__note {
   color: var(--mono-muted);
   font-size: 10.5px;
-}
-
-.chat-run-code__steps {
-  display: grid;
-  gap: 6px;
-  margin-top: 8px;
-  padding-left: 10px;
-  border-left: 2px solid var(--mono-l6);
 }

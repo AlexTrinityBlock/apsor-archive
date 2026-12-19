@@ -17,6 +17,7 @@ import {
 import {
   buildTimeline,
   type CompactionRunStatuses,
+  toolResultRows,
   type TimelineAssistantStep,
 } from "../timeline";
 import { PageContextCard } from "../../agent/component/PageContextCard";
@@ -237,7 +238,7 @@ function CompactionSteps({
           key={`compaction-step-${step.entry.id}`}
         >
           <CompactionStepProse text={step.text} memoryTitles={memoryTitles} />
-          {step.results.map((result) => (
+          {toolResultRows(step.results).map((result) => (
             <div
               className={entryClassName(result.entry.id === highlightedEntryId)}
               id={`entry-${result.entry.id}`}
@@ -414,7 +415,7 @@ export const ChatThread = memo(function ChatThread({
                   continued={continuedIds.has(item.entry.id)}
                 />
               </div>
-              {item.results.map((result) => (
+              {toolResultRows(item.results).map((result) => (
                 <div
                   className={entryClassName(
                     result.entry.id === highlightedEntryId,

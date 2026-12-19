@@ -19,7 +19,7 @@ export function ToolResultCard({
   readonly entry: AgentEntrySchema;
   /** The step of the assistant entry this result immediately follows. */
   readonly step?: number | null;
-  /** A `run_code` result's program steps, rendered inside its card. */
+  /** A `run_code` result's program steps, for its summary row. */
   readonly nested?: readonly TimelineToolResult[];
   readonly selectedTraceId?: string | null;
   readonly onSelectTrace?: (traceId: string) => void;
@@ -36,19 +36,7 @@ export function ToolResultCard({
       selected={selected}
       onSelect={onSelectTrace}
       onOpenResource={onOpenResource}
-    >
-      {nested && nested.length > 0
-        ? nested.map((child) => (
-            <div id={`entry-${child.entry.id}`} key={child.entry.id}>
-              <ToolResultCard
-                entry={child.entry}
-                selectedTraceId={selectedTraceId}
-                onSelectTrace={onSelectTrace}
-                onOpenResource={onOpenResource}
-              />
-            </div>
-          ))
-        : null}
-    </ToolStepCard>
+      programSteps={nested?.map((child) => child.info.meta)}
+    />
   );
 }
