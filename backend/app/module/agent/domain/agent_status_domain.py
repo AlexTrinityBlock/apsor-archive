@@ -69,6 +69,15 @@ REASON_NO_LIBRARIAN = "no_librarian"
 # mcp_tools and mcp_call are reported under other_tools; the code is
 # self-explanatory, so the frozen guide text is unchanged.
 REASON_NO_MCP_SERVER = "no_mcp_server"
+# Why the Gmail and Calendar tools are withheld (archive-tools-v44): root has
+# not set up Google, the account has not connected its Google account, the
+# connection must be reconnected (revoked or refused token), or the person did
+# not grant the scope a tool needs. The codes explain themselves, so the
+# frozen guide text is unchanged.
+REASON_GOOGLE_NOT_CONFIGURED = "google_not_configured"
+REASON_NO_GOOGLE_CONNECTION = "no_google_connection"
+REASON_GOOGLE_RECONNECT_NEEDED = "google_reconnect_needed"
+REASON_GOOGLE_SCOPE_MISSING = "google_scope_missing"
 TOOL_STATUS_REASONS: tuple[str, ...] = (
     REASON_NO_PROVIDER,
     REASON_DISABLED_FOR_ACCOUNT,
@@ -76,17 +85,60 @@ TOOL_STATUS_REASONS: tuple[str, ...] = (
     REASON_NOT_ALLOWED,
     REASON_NO_LIBRARIAN,
     REASON_NO_MCP_SERVER,
+    REASON_GOOGLE_NOT_CONFIGURED,
+    REASON_NO_GOOGLE_CONNECTION,
+    REASON_GOOGLE_RECONNECT_NEEDED,
+    REASON_GOOGLE_SCOPE_MISSING,
 )
 # One element per capability group; a tool outside every named group is
 # reported under ``other_tools`` so nothing withheld is ever silent.
 WEB_ACCESS = "web_access"
 LIBRARIAN_MEMORY = "librarian_memory"
+GOOGLE_WORKSPACE = "google_workspace"
 OTHER_TOOLS = "other_tools"
+GMAIL_TOOLS: tuple[str, ...] = (
+    "gmail_draft",
+    "gmail_modify",
+    "gmail_read",
+    "gmail_search",
+    "gmail_send",
+    "gmail_trash",
+)
+CALENDAR_TOOLS: tuple[str, ...] = (
+    "calendar_create_event",
+    "calendar_delete_event",
+    "calendar_list_events",
+    "calendar_update_event",
+)
 TOOL_CAPABILITY_GROUPS: dict[str, str] = {
     "web_search": WEB_ACCESS,
     "web_fetch": WEB_ACCESS,
     "recall_my_memories": LIBRARIAN_MEMORY,
+    **dict.fromkeys(GMAIL_TOOLS, GOOGLE_WORKSPACE),
+    **dict.fromkeys(CALENDAR_TOOLS, GOOGLE_WORKSPACE),
 }
+
+
+def google_tool_reasons(state: str, *, gmail: bool, calendar: bool) -> dict[str, str]:
+    """The Gmail and Calendar tools withheld for a connection state, with reasons.
+
+    ``state`` is ``active``, ``not_configured``, ``not_connected``, or
+    ``reconnect``; an active connection withholds only the tools whose scope
+    the person did not grant.
+    """
+    reason = {
+        "not_configured": REASON_GOOGLE_NOT_CONFIGURED,
+        "reconnect": REASON_GOOGLE_RECONNECT_NEEDED,
+    }.get(state, REASON_NO_GOOGLE_CONNECTION)
+    if state != "active":
+        return dict.fromkeys((*GMAIL_TOOLS, *CALENDAR_TOOLS), reason)
+    withheld: dict[str, str] = {}
+    if not gmail:
+        withheld.update(dict.fromkeys(GMAIL_TOOLS, REASON_GOOGLE_SCOPE_MISSING))
+    if not calendar:
+        withheld.update(dict.fromkeys(CALENDAR_TOOLS, REASON_GOOGLE_SCOPE_MISSING))
+    return withheld
+
 
 # One plain explanation per attribute, in reading order: what it measures, its
 # unit, and what to do when near or over it. Rendered once into the frozen
@@ -500,6 +552,7 @@ __all__ = [
     "RelationshipStatus",
     "WithheldTool",
     "agent_status_guide",
+    "google_tool_reasons",
     "relationship_status",
     "render_agent_status",
     "render_continuation_notice",

@@ -75,7 +75,8 @@ from app.shared.time import utcnow
 
 logger = logging.getLogger(__name__)
 
-TOKEN_REVOKED_CODE = "google_token_revoked"  # nosec B105 - an error code
+# An error code, not a credential.
+TOKEN_REVOKED_CODE = "google_token_revoked"  # nosec B105
 PREVIEW_BODY_CHARS = 4_000
 
 
@@ -139,7 +140,12 @@ class GoogleAgentService:
             return GoogleAvailability(state="not_connected")
         if connection.status != CONNECTION_ACTIVE or not connection.refresh_token_encrypted:
             return GoogleAvailability(state="reconnect", scopes=connection.scopes)
-        return GoogleAvailability(state="active", scopes=connection.scopes)
+        return GoogleAvailability(
+            state="active",
+            scopes=connection.scopes,
+            gmail=has_scope(connection.scopes, SCOPE_GMAIL),
+            calendar=has_scope(connection.scopes, SCOPE_CALENDAR),
+        )
 
     async def _credentials(self, scope: str) -> GoogleCredentials:
         async with self.scope.user(self.user_id, self.role) as repository:

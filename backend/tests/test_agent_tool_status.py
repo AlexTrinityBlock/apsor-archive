@@ -40,9 +40,16 @@ WEB_OFF = (
     '<tool_status><web_access reason="no_provider" state="off" '
     'tools="web_fetch,web_search" /></tool_status>'
 )
-# A real run also withholds the MCP tools while the account has no server.
+# A real run also withholds the MCP tools while the account has no server,
+# and the Gmail and Calendar tools while root has not set up Google.
+GOOGLE_TOOLS = (
+    "calendar_create_event,calendar_delete_event,calendar_list_events,"
+    "calendar_update_event,gmail_draft,gmail_modify,gmail_read,gmail_search,"
+    "gmail_send,gmail_trash"
+)
 RUN_OFF = (
-    '<tool_status><other_tools reason="no_mcp_server" state="off" '
+    '<tool_status><google_workspace reason="google_not_configured" state="off" '
+    f'tools="{GOOGLE_TOOLS}" /><other_tools reason="no_mcp_server" state="off" '
     'tools="mcp" /><web_access reason="no_provider" state="off" '
     'tools="web_fetch,web_search" /></tool_status>'
 )
@@ -342,7 +349,7 @@ def test_stored_tool_status_never_changes_the_provider_context() -> None:
     record = {
         "format": "tool_status",
         "injected": WEB_OFF,
-        "agent_status": f"<agent_status a=\"1\">\n  {WEB_OFF}\n</agent_status>",
+        "agent_status": f'<agent_status a="1">\n  {WEB_OFF}\n</agent_status>',
         "withheld": [{"tool": "web_fetch", "group": "web_access", "reason": "no_provider"}],
     }
     plain = build_context(_transcript(base))
@@ -444,6 +451,10 @@ def test_run_injects_tool_status_and_stores_it_for_review(client: TestClient) ->
         # The exact message the provider received for that step, unclipped.
         assert status["agent_status"] == request.messages[-1]["content"]
         assert status["withheld"] == [
+            *(
+                {"tool": name, "group": "google_workspace", "reason": "google_not_configured"}
+                for name in GOOGLE_TOOLS.split(",")
+            ),
             {"tool": "mcp", "group": "other_tools", "reason": "no_mcp_server"},
             {"tool": "web_fetch", "group": "web_access", "reason": "no_provider"},
             {"tool": "web_search", "group": "web_access", "reason": "no_provider"},

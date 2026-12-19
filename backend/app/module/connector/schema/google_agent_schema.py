@@ -19,6 +19,8 @@ class GoogleAvailability(BaseModel):
 
     state: ConnectionState
     scopes: tuple[str, ...] = ()
+    gmail: bool = False
+    calendar: bool = False
 
 
 class GmailAttachmentView(BaseModel):
