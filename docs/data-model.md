@@ -832,7 +832,10 @@ agent_conversation 1 --- * agent_entry (immutable log)
   corrects), `by_run_id`, and `commit_seq` (from the `agent_commit_seq` sequence;
   entries written in one transaction share a value). Page snapshots are
   `pi.page-context` entries in this same log, not a separate table.
-- **Invariants:** a `pi.tool-result` must carry a `tool_call_id`.
+- **Invariants:** a `pi.tool-result` must carry a `tool_call_id`, except a
+  step of a `run_code` program: its `model` is empty (the provider never
+  receives it) and its `data` names the `run_code` call (`parent_call_id`)
+  and its own id (`call_id`, `<parent>#<n>`).
 - **Links:** composite `(conversation_id, user_id)` to `agent_conversation`
   (`CASCADE`); `by_run_id` to `agent_run` (`SET NULL`). `chunk` rows with
   `source_kind = 'history'` index its text.
@@ -863,10 +866,22 @@ agent_conversation 1 --- * agent_entry (immutable log)
 - **Columns:** `conversation_id`, `run_id`, `tool_call_id`, `tool_name`, `status`
   (`pending`, `approved`, `rejected`, or `expired`), `arguments` (validated JSON),
   `preview` (safe to show), `resume_state` (the loop snapshot needed to continue
-  the same run), `resolved_by_entry_id`, `requested_at`, `resolved_at`.
+  the same run), `resolved_by_entry_id`, `requested_at`, `resolved_at`, and
+  `sandbox_snapshot` (bytea, nullable). When the call waits inside a
+  `run_code` program, `tool_call_id` is the `run_code` call, `tool_name`,
+  `arguments`, and `preview` describe the nested call, `resume_state.run_code`
+  holds the program's state (code, output so far, the waiting call, calls
+  still to ask), and `sandbox_snapshot` is the Monty interpreter dump
+  (at most 16 MiB). The dump is cleared when the approval is resolved or
+  expires (migration `d4b8e1f6a2c3`).
 - **Invariants:** at most one pending approval per `(run_id, tool_call_id)`. The
   transcript stays append-only: the assistant's tool call is already stored, and
-  the real tool result is appended only when the approval is resolved.
+  the real tool result is appended only when the approval is resolved. A
+  paused program's approvals are ordered by their place in the step
+  (`resume_state.parallel_index`), so a program that pauses again keeps its
+  turn. The dump is not authenticated, so it lives only in this owner-only row
+  and is loaded only into a fresh sandbox, which has no host access beyond
+  the three host functions.
 
 ### `chat_upload_backfill`
 

@@ -173,9 +173,19 @@ class Settings(BaseSettings):
     # ``apsor-archive recontextualize``. Files with more chunks than the limit
     # are indexed without context. Concurrency is shared by every job in the
     # worker process.
-    # The agent reaches every tool through search_tools, get_tools, and
-    # call_tool; this is search_tools' default ``limit``.
+    # The agent's one tool, run_code, runs Python in Monty sandboxes (worker
+    # subprocesses, a fresh one per run). The program reaches every other tool
+    # through search_tools, get_tools, and call_tool; this is search_tools'
+    # default ``limit``.
     agent_tool_search_max_results: int = Field(default=10, ge=1, le=30)
+    # At most this many programs run at once in this process; a run that
+    # finds every sandbox busy for 30 seconds fails and says so.
+    agent_code_workers: int = Field(default=4, ge=1, le=64)
+    # Per run: seconds of execution (time spent waiting on tools excluded),
+    # heap memory, and host function calls.
+    agent_code_max_duration_seconds: float = Field(default=30.0, gt=0, le=600)
+    agent_code_max_memory_mb: int = Field(default=256, ge=16, le=4_096)
+    agent_code_max_tool_calls: int = Field(default=100, ge=1, le=1_000)
     # URL downloads (the agent's download_url tool). The dedicated worker holds
     # the HTTP connection, streams the body into storage, and hands it to an
     # ordinary ingest job. A download is also capped by ``max_upload_bytes``,

@@ -22,6 +22,7 @@ import { toolStepLabel } from "../tool-label";
 import { McpCallPreviewBody, McpListPreviewBody } from "./McpToolPreview";
 import { MemoryStepCard } from "./MemoryStepCard";
 import { MoveStepCard } from "./MoveStepCard";
+import { RunCodeStepCard } from "./RunCodeStepCard";
 import { TrashStepCard } from "./TrashStepCard";
 import { UrlDownloadCard } from "./UrlDownloadCard";
 import { PlotBlock } from "./PlotBlock";
@@ -47,6 +48,8 @@ interface ToolStepCardProps {
   readonly selected?: boolean;
   readonly onSelect?: (callId: string) => void;
   readonly onOpenResource?: (resource: ResourceMeta) => void;
+  /** A `run_code` step's own tool steps, nested under its card. */
+  readonly children?: ReactNode;
 }
 
 function clipText(value: string, limit: number): string {
@@ -544,6 +547,20 @@ function DeclinedNote() {
 
 /** One readable tool step shared by persisted history and the live stream. */
 export function ToolStepCard(props: ToolStepCardProps) {
+  if (props.meta.tool === "run_code") {
+    return (
+      <RunCodeStepCard
+        meta={props.meta}
+        step={props.step}
+        entryId={props.entryId}
+        callId={props.callId}
+        selected={props.selected}
+        onSelect={props.onSelect}
+      >
+        {props.children}
+      </RunCodeStepCard>
+    );
+  }
   // A memory write reads as its own short block: what is remembered and
   // whether it landed, in the same place as every other tool step.
   if (props.meta.tool === "save_memory") {

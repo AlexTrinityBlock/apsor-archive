@@ -329,8 +329,8 @@ def test_old_conversation_still_runs_the_old_mcp_names(
         ],
     )
     assert body["run"]["status"] == "completed", body
-    # Only the tool search tools are offered; the old names and mcp still run.
-    assert offered(generator) == {"search_tools", "get_tools", "call_tool"}
+    # Only run_code is offered; the old names and mcp still run.
+    assert offered(generator) == {"run_code"}
     listed, one, called, new_listed = tool_results(body)
     assert listed["data"]["status"] == "ok" and 'name="get_state"' in result_text(listed)
     assert listed["data"]["mcp_mode"] == "list"

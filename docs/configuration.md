@@ -1028,16 +1028,21 @@ A request loads one immutable runtime snapshot in a short-lived database session
 An active SSE run keeps the snapshot it started with; later runs use changed
 settings. The backend contract is described in `backend/README.md`.
 
-### Tool search
+### `run_code` and tool search
 
-The agent always reaches its tools through tool search: the model is given only
-`search_tools`, `get_tools`, and `call_tool` (see `agent-tools.md`). This
-environment variable is read at start-up, is not stored in PostgreSQL, and is
-not shown in Settings.
+The model is given one tool, `run_code`, whose Python program runs in a Monty
+sandbox and reaches the other tools through `search_tools`, `get_tools`, and
+`call_tool` (see `agent-tools.md`). These environment variables are read at
+start-up by the API and the worker, are not stored in PostgreSQL, and are not
+shown in Settings.
 
 | Variable | Default | Range | Effect |
 |---|---|---|---|
-| `APSOR_AGENT_TOOL_SEARCH_MAX_RESULTS` | `10` | 1–30 | How many tool ids `search_tools` returns when the model does not pass `limit`. |
+| `APSOR_AGENT_TOOL_SEARCH_MAX_RESULTS` | `10` | 1–30 | How many tool ids `search_tools` returns when the program does not pass `limit`. |
+| `APSOR_AGENT_CODE_WORKERS` | `4` | 1–64 | Programs that run at once in one process; each runs in its own worker subprocess, started on demand. A run that finds every worker busy for 30 seconds fails. |
+| `APSOR_AGENT_CODE_MAX_DURATION_SECONDS` | `30` | over 0, up to 600 | Seconds of execution per run; time spent waiting on tools is not counted. |
+| `APSOR_AGENT_CODE_MAX_MEMORY_MB` | `256` | 16–4,096 | Heap memory per run, in MiB. |
+| `APSOR_AGENT_CODE_MAX_TOOL_CALLS` | `100` | 1–1,000 | Host function calls (`search_tools`, `get_tools`, `call_tool`) per run; later calls raise an error in the program. |
 
 Tool search ranks tools with the configured embedding model and falls back to
 lexical ranking when none is available.

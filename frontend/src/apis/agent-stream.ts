@@ -55,6 +55,8 @@ export interface AgentMessageEndData {
 export interface AgentToolStartData {
   readonly entry_id: number | null;
   readonly tool_call_id: string;
+  /** The `run_code` call whose program made this call, for a nested step. */
+  readonly parent_tool_call_id?: string | null;
   readonly name: string;
   readonly arguments: Readonly<Record<string, unknown>>;
 }
@@ -62,6 +64,8 @@ export interface AgentToolStartData {
 export interface AgentToolEndData {
   readonly entry_id: number | null;
   readonly tool_call_id: string;
+  /** The `run_code` call whose program made this call, for a nested step. */
+  readonly parent_tool_call_id?: string | null;
   readonly name: string;
   readonly status: string;
   readonly resource: unknown;
@@ -510,6 +514,7 @@ function toStreamEvent(frame: SseFrame): AgentStreamEvent | null {
       data: {
         entry_id: numberValue(parsed.entry_id),
         tool_call_id: callId,
+        parent_tool_call_id: stringValue(parsed.parent_tool_call_id),
         name,
         arguments: isRecord(parsed.arguments) ? parsed.arguments : {},
       },
@@ -527,6 +532,7 @@ function toStreamEvent(frame: SseFrame): AgentStreamEvent | null {
       data: {
         entry_id: numberValue(parsed.entry_id),
         tool_call_id: callId,
+        parent_tool_call_id: stringValue(parsed.parent_tool_call_id),
         name,
         status: stringValue(parsed.status) ?? "unknown",
         resource: parsed.resource,

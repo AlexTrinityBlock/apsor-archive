@@ -31,11 +31,11 @@ Every conversation searches the current tool definitions, whatever tools version
 
 ### What a tool description says, and what a result says
 
-The model reads these definitions through `get_tools` (see [Tool search](#tool-search)), so they are kept short (about 25,000 JSON characters for all of them, with a test that keeps them under 30,000). A tool's description says only when to use it and its key behaviour; each argument's own description says what it means, its valid range, and which arguments it cannot be combined with. A rule several tools share is stated once: the citation labels in `search_knowledge`, the grep term rules on `read_file`'s `grep`, and the `scope: "self"` memory pool in `search_knowledge`. Descriptions never name error codes, repair hints, or the fields a result returns: those come back in the result itself when they happen. Every error carries a self-explanatory detail, and a result that needs explaining carries a short note (`<read_note>`, `<version_note>`, `<grep_note>`, `<search_note>`, `<timeline_note>`, `<self_scope_note>`, `<shared_note>`, `<fetch_hint>`, `<search_hint>`, and so on). This reference documents those codes and fields for you; the model learns them from the results.
+A program reads these definitions through `get_tools` (see [`run_code` and tool search](#run_code-and-tool-search)), so they are kept short (about 25,000 JSON characters for all of them, with a test that keeps them under 30,000). A tool's description says only when to use it and its key behaviour; each argument's own description says what it means, its valid range, and which arguments it cannot be combined with. A rule several tools share is stated once: the citation labels in `search_knowledge`, the grep term rules on `read_file`'s `grep`, and the `scope: "self"` memory pool in `search_knowledge`. Descriptions never name error codes, repair hints, or the fields a result returns: those come back in the result itself when they happen. Every error carries a self-explanatory detail, and a result that needs explaining carries a short note (`<read_note>`, `<version_note>`, `<grep_note>`, `<search_note>`, `<timeline_note>`, `<self_scope_note>`, `<shared_note>`, `<fetch_hint>`, `<search_hint>`, and so on). This reference documents those codes and fields for you; the model learns them from the results.
 
 ## Summary
 
-The model is given three tools, `search_tools`, `get_tools`, and `call_tool`, and reaches every tool below through them (see [Tool search](#tool-search)). Twenty-eight tools are searchable.
+The model is given one tool, `run_code`, whose Python program reaches every tool below through `search_tools`, `get_tools`, and `call_tool` (see [`run_code` and tool search](#run_code-and-tool-search)). Twenty-eight tools are searchable.
 
 | Tool | Group | Changes the library? | May ask the person? |
 |---|---|---|---|
@@ -692,7 +692,7 @@ Rules: all data inline; no `layout.images`, `layout.mapbox`, `layout.geo`, `layo
 
 **Purpose.** Use the remote tools you connected in the **MCP Library** (Model Context Protocol servers you chose yourself, reached over Streamable HTTP; no local commands or packages ever run). One tool lists and runs them all, so connecting or removing a server never changes the tool catalog.
 
-**How the model reaches it.** `mcp` itself is not searchable. Each usable MCP tool is searchable on its own as `mcp.<server>.<tool>` (see [Tool search](#tool-search)), and `call_tool` with that id runs as `mcp(server, tool, arguments)`, so approvals, permissions, and results below apply unchanged. A listing (`list_tools`) still runs for old conversations that called it.
+**How the model reaches it.** `mcp` itself is not searchable. Each usable MCP tool is searchable on its own as `mcp.<server>.<tool>` (see [`run_code` and tool search](#run_code-and-tool-search)), and a program's `call_tool` with that id runs as `mcp(server, tool, arguments)`, so approvals, permissions, and results below apply unchanged. A listing (`list_tools`) still runs for old conversations that called it.
 
 | Parameter | Type | Required | Default / bounds |
 |---|---|---|---|
@@ -776,27 +776,48 @@ page). The codes and their fixes are in
 
 ---
 
-## Tool search
+## `run_code` and tool search
 
-**Purpose.** A long tool list costs context on every turn. The model is always given only three tools and reaches every other tool, built-in or MCP, by searching for it. Old conversations whose history calls tools directly replay exactly as stored.
+**Purpose.** A long tool list costs context on every turn, and a task that needs several tools costs a model round trip per call. The model is always given exactly one tool, `run_code`, and writes a short Python program that reaches every other tool, built-in or MCP, through three async functions. Independent calls run together with `asyncio.gather`, and loops, filtering, and arithmetic over results happen inside the program instead of in the context. Old conversations whose history calls tools directly, or calls the retired provider tools `search_tools`, `get_tools`, and `call_tool`, replay exactly as stored.
 
-**Tool ids.** A built-in tool's id is its name, such as `read_file`. An MCP tool's id is `mcp.<server>.<tool>`. The `mcp` tool and the three meta tools below are never ids. A tool withheld from the run (for example web tools with no provider, or an MCP tool that is pending, off, or on a disabled server) is never searchable.
+| Parameter | Type | Required | Default / bounds |
+|---|---|---|---|
+| `code` | string | yes | Python source, 1–20,000 characters; `await` works at the top level |
 
-| Tool | Parameters | Result |
+**The sandbox.** The program runs in [Monty](https://github.com/pydantic/monty), Pydantic's Python interpreter written in Rust (`pydantic-monty`, pinned and hash-locked in `backend/uv.lock`), in a worker subprocess. Each run gets a fresh worker and starts from nothing: variables do not carry over to the next `run_code`. There is no file system, network, environment, or subprocess access; an attempt raises an error inside the program. `json`, `re`, `math`, `datetime`, `collections`, and `asyncio` are available. `asyncio.sleep` returns at once.
+
+**Host functions.** The description gives them as Python stubs:
+
+| Function | Returns | Notes |
 |---|---|---|
-| `search_tools` | `query` (1–500 characters); optional `limit` (1–30, default `APSOR_AGENT_TOOL_SEARCH_MAX_RESULTS`, 10) and `offset` (0 or more) | One page of hits, best first: `limit` tools after skipping `offset`, so the model can widen recall or page on; `more="true"` says ranked tools follow. Each hit is a tool id and a few-word purpose; MCP hits also say `source="mcp"` and `runs`. The cap of 30 bounds one result, never which tools rank. |
-| `get_tools` | `ids` (1–5 tool ids) | The full description and parameter schema of each tool. An unknown id is answered in place with `error="unknown_tool"`. |
-| `call_tool` | `id`, `arguments` (object) | Runs one tool by id. |
+| `search_tools(query, limit=10)` | `list[dict]` of `{"id", "purpose"}`, best first (MCP hits also carry `source`, `runs`) | `limit` 1–30; the default is `APSOR_AGENT_TOOL_SEARCH_MAX_RESULTS`. |
+| `get_tools(ids)` | `list[dict]`, one per id: `id`, `description`, `parameters` (JSON schema) | At most 20 ids. An MCP tool keeps the untrusted framing and `runs` hint of `mcp`; an unknown id is answered in place with `error`. |
+| `call_tool(id, arguments)` | `str`, the tool's result text | Runs one tool by id. |
 
-**Ranking.** The query and every tool (id, purpose, description, and parameter names and descriptions) are embedded; the vector order is fused with a BM25 order over the same texts by reciprocal rank fusion (RRF), and the top N are returned. There is no score threshold. When no embedding model is configured or embedding fails, ranking is BM25 only and the result says `ranking="lexical"`.
+**Tool ids.** A built-in tool's id is its name, such as `read_file`. An MCP tool's id is `mcp.<server>.<tool>`. The `mcp` tool and the three host functions are never ids. A tool withheld from the run (for example web tools with no provider, or an MCP tool that is pending, off, or on a disabled server) is never searchable or callable.
 
-**Reading before calling.** A hit shows only the purpose. The model reads a tool with `get_tools` before its first call. For an MCP tool the result keeps the same untrusted framing and `runs` hint as `mcp` (see below), so an approval-gated tool is announced before it is called.
+**Ranking.** The query and every tool (id, purpose, description, and parameter names and descriptions) are embedded; the vector order is fused with a BM25 order over the same texts by reciprocal rank fusion (RRF), and the top N are returned. There is no score threshold. When no embedding model is configured or embedding fails, ranking is BM25 only.
 
-**How a call runs.** `call_tool` is rewritten into the real call before the assistant entry is stored: `call_tool(id="read_file", arguments=A)` becomes `read_file(A)`, and `call_tool(id="mcp.weather.forecast", arguments=A)` becomes `mcp(server="weather", tool="forecast", arguments=A)`. Approvals, MCP permissions, rate limits, tool cards, and history therefore behave exactly as for a direct call. An invalid id, an id outside the run's searchable tools, or malformed arguments leaves the call as `call_tool` and returns an error that says to use `search_tools` or `get_tools`; a built-in tool that fails validation appends its parameter schema. A direct call of a searchable built-in tool by its own name is still accepted.
+**How a call runs.** `call_tool(id, arguments)` takes exactly the path of a direct call: `call_tool("read_file", A)` runs `read_file(A)`, and `call_tool("mcp.weather.forecast", A)` runs `mcp(server="weather", tool="forecast", arguments=A)`. Argument validation, account switches, MCP permissions, quotas, rate limits, and the owner's RLS session are unchanged, and an MCP result keeps its untrusted framing inside the returned text. A failed call raises an exception in the program, which may catch it: `ValueError` for invalid arguments, `LookupError` for an unknown id, `PermissionError` for a declined approval, `RuntimeError` otherwise; the message is the tool's error detail. An uncaught exception ends the program and is reported in its result.
+
+**Limits.** Per run: 30 seconds of execution (time spent waiting on tools is not counted), 256 MiB of heap, recursion depth 200, 100 host function calls, and 64,000 characters of printed output (the rest is dropped with a note). The settings are in `configuration.md`. A run that reaches a time or memory limit, or whose worker crashes, is stopped, its worker is discarded, and the result is an error; at most `APSOR_AGENT_CODE_WORKERS` programs run at once per process, and a run that waits 30 seconds for a free worker fails as busy.
+
+**Result.** `<tool_result>` around one JSON object: `output` (what the program printed), `result` (the value of a final expression, when it is not `None`), `error` (the uncaught exception or limit, with its diagnostic), and `notes`; `{}` when there is nothing. The JSON is clipped to the tool-result budget. The first image a nested call returns (for example `read_file` with `read_image`) is attached to the `run_code` result; further images are left out with a note.
+
+**Errors.** `invalid_tool_arguments` (no `code` string), `code_syntax_error`, `code_runtime_error` (an uncaught exception), `code_timeout`, `code_memory_limit`, `code_crashed`, `code_busy`, and `code_limit` (another sandbox limit).
+
+**What you see.** The `run_code` card shows the program (collapsed, monospace), its output, and its final value or error, with every tool call it made nested beneath as the tool's usual card. Those nested steps are stored as tool results the model never receives: the model sees only its `run_code` call and the one result, so the context stays append-only.
+
+**Approval.** `run_code` itself never asks. A nested call that needs approval pauses the program: the interpreter is dumped and stored on the pending approval (`agent_approval.sandbox_snapshot`, owner-only; see `data-model.md`), and you see the nested call's usual approval card with the same preview. Approving runs the call in a fresh session and restores the program in a fresh sandbox with the call's result; rejecting raises `PermissionError` with the usual rejection text inside the program. Calls the program started together finish first; one paused call is asked at a time, and later ones become the next approval. A pause survives a restart like every approval. During the agent's own compaction turn nothing can ask, so such a call raises `PermissionError` instead.
+
+```json
+{ "code": "hits = await search_tools(\"weather forecast\")\nprint(hits)" }
+```
+```json
+{ "code": "import asyncio\nfirst, second = await asyncio.gather(\n    call_tool(\"read_file\", {\"file_id\": 12}),\n    call_tool(\"read_file\", {\"file_id\": 13}),\n)\nprint(first[:2000])\nprint(second[:2000])" }
+```
 
 **Embeddings.** Built-in tool vectors are computed on demand and cached in process memory, keyed by embedding model, dimension, and a hash of the tool's index text. MCP tool vectors are stored on the `mcp_server_tool` row and re-embedded lazily when the model, the dimension, or the tool's definition changes (see `data-model.md`).
-
-**Approval.** None of its own: the tool that `call_tool` runs applies its own rule.
 
 ---
 

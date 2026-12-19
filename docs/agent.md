@@ -7,7 +7,7 @@ This page explains how a conversation turn runs, what the agent can do, how it n
 ## What happens when you send a message
 
 1. Your message is stored as a new entry in an append-only conversation transcript (nothing is ever edited or deleted in it).
-2. The backend builds the model's context: the frozen system prompt, the three tool search tools (`search_tools`, `get_tools`, `call_tool`) through which the model reaches every other tool, the earlier entries, and your new message with the current time attached.
+2. The backend builds the model's context: the frozen system prompt, the one tool `run_code`, whose short Python program reaches every other tool through `search_tools`, `get_tools`, and `call_tool`, the earlier entries, and your new message with the current time attached.
 3. The model replies either with an answer or with one or more **tool calls** (for example "search the archive for 'passport'").
 4. The backend validates each call, runs it as you (inside your account's database context, so it can only see your own archive), and appends the **tool result**.
 5. The model reads the results and either calls more tools or writes the final answer, which streams to your browser.
@@ -65,6 +65,7 @@ A retry creates a new run for the latest failed or cancelled user entry; it does
 
 `AgentService._run_loop` (`backend/app/module/agent/service/agent_service.py`) repeats: call the model, persist its reply, run its tool calls, append results, until the model answers without tool calls. There is **no step cap, no tool-call cap, and no cumulative per-turn token ceiling**. A turn ends on a final answer, a user cancellation, or a provider failure that recovery could not fix.
 
+- **`run_code`.** The model's one tool runs a Python program in a Monty sandbox (a fresh worker subprocess per run, no file system, network, or environment). Each tool call the program makes runs on the path of a direct call and is stored as a nested step the model never receives; the model sees only the `run_code` call and its one result. Limits and errors are in [agent-tools.md](./agent-tools.md#run_code-and-tool-search).
 - **Parallel tools.** Independent calls in one reply run together (`asyncio.gather` with a semaphore). The runtime default is 6 at a time (`max_parallel_tools`, 1 to 24, `agent_config`), and parallel mode can be switched off. Results are persisted and `tool_end` events emitted in the order the model called them, whatever order they finished.
 - **The one context limit.** The compaction threshold (the account's value, else the `agent_config` default of 75,000 tokens) is the only context limit. The agent is asked to write its own handoff note when the transcript passes a trigger percentage of it; see [memory-and-context.md](./memory-and-context.md).
 - **Tool result limits.** One tool result may put at most a quarter of the threshold into the context, never less than 4,000 characters; the calls of one parallel batch split that share evenly (each keeping at least 4,000). A longer result is clipped with a visible `<truncated>` marker. The model is told these limits through a trailing `<agent_status>` block on every call (limits, withheld tools, and context-budget numbers), which never enters the cached prefix.
@@ -120,7 +121,7 @@ An account that is out of its chat allowance gets a `ui.notice` with the reason 
 
 ## The tool catalog
 
-The agent is offered seventeen tools (`backend/app/module/agent/domain/tool_catalog.py`). One line each; parameters, results and error codes are in [agent-tools.md](./agent-tools.md).
+The agent reaches these tools through `run_code` (`backend/app/module/agent/domain/tool_catalog.py` holds the catalog). One line each; parameters, results and error codes are in [agent-tools.md](./agent-tools.md).
 
 **Archive reading**
 
@@ -150,7 +151,7 @@ The agent is offered seventeen tools (`backend/app/module/agent/domain/tool_cata
 - `web_search`, `web_fetch` - public web research, if a provider is configured and the account allows it.
 - `mcp` - tools on remote MCP servers the account connected.
 
-Retired names (`present_resource`, `recall_my_memories`, `mcp_tools`, `mcp_call`) are offered to no one, but a call of one still runs, so old history and pending approvals keep working.
+Retired names (`present_resource`, `recall_my_memories`, `mcp_tools`, `mcp_call`, and the former provider tools `search_tools`, `get_tools`, and `call_tool`) are offered to no one, but a call of one still runs, so old history and pending approvals keep working.
 
 ## File addressing
 
@@ -183,6 +184,8 @@ Which calls ask:
 | `move_file_directory` | `ask_before_move` is on, or the move changes who can see a shared file (always) |
 | `trash` `delete` / `restore` | `ask_before_trash` is on (`list` and `search` never ask) |
 | `mcp` call | the MCP Library does not set that tool to Allow |
+
+**Inside `run_code`.** A program's call that needs approval pauses the whole program. Its interpreter dump is stored on the approval row (`sandbox_snapshot`, owner-only, cleared when the approval is resolved or expires), and the card shows the nested call with its usual preview. Approving runs the call and restores the program in a fresh sandbox with the result; rejecting raises `PermissionError` in the program with the usual rejection text. The program then runs on until it ends, which stores its `run_code` result, or pauses on another call, which becomes the next approval in the same place. The pause survives a restart.
 
 Before an approval row is created for a file change, the call is dry-run (a rolled-back SAVEPOINT). A call that would fail is returned as its error and never asks you.
 

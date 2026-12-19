@@ -25,6 +25,7 @@ from app.module.agent.domain.tool_search_domain import (
     QUERY_MAX_CHARS,
     SEARCH_TOOLS_LIMIT_MAX,
     SEARCH_TOOLS_NAME,
+    Ranking,
     ToolEntry,
     Unwrapped,
     builtin_entry,
@@ -47,7 +48,7 @@ from app.module.agent.protocol.tool_search_protocol import (
     ToolSearchEmbedderProtocol,
     ToolSearchEmbeddingQuotaProtocol,
 )
-from app.module.agent.service.mcp_tools import render_search_tool
+from app.module.agent.service.mcp_tools import render_search_tool, search_tool_value
 from app.module.mcp.schema.mcp_agent_schema import (
     McpAgentTool,
     McpSearchableTool,
@@ -234,7 +235,7 @@ class ToolSearchService:
             # The vectors still rank this search; the next one embeds again.
             logger.warning("tool search: storing mcp tool vectors failed")
 
-    # -- the meta tools -----------------------------------------------------
+    # -- search and read (run_code host functions, retired meta tools) ------
 
     async def search(
         self,
@@ -278,6 +279,30 @@ class ToolSearchService:
                 f"query must contain between 1 and {QUERY_MAX_CHARS} characters.",
                 started,
             )
+        hits, ranking, more = await self.ranked(query, definitions, limit=limit, offset=offset)
+        content, data = render_search(query, hits, ranking, offset=offset, more=more)
+        return ToolOutcome(
+            content=content,
+            data={
+                **data,
+                "status": "ok",
+                "duration_ms": _elapsed_ms(started),
+                "truncated": False,
+            },
+        )
+
+    async def ranked(
+        self,
+        query: str,
+        definitions: Sequence[Mapping[str, Any]],
+        *,
+        limit: int,
+        offset: int = 0,
+    ) -> tuple[list[ToolEntry], Ranking, bool]:
+        """One page of the run's searchable tools ranked for ``query``.
+
+        Returns the hits, how they were ranked, and whether more follow.
+        """
         builtins = self.builtin_entries(definitions)
         mcp_tools = await self._mcp_tools()
         mcp_entries = [
@@ -302,22 +327,47 @@ class ToolSearchService:
             offset + limit,
         )
         page = order[offset:]
-        content, data = render_search(
-            query,
-            [entries[index] for index in page],
-            ranking,
-            offset=offset,
-            more=offset + limit < len(entries),
-        )
-        return ToolOutcome(
-            content=content,
-            data={
-                **data,
-                "status": "ok",
-                "duration_ms": _elapsed_ms(started),
-                "truncated": False,
-            },
-        )
+        return [entries[index] for index in page], ranking, offset + limit < len(entries)
+
+    async def describe(
+        self,
+        ids: Sequence[str],
+        definitions: Sequence[Mapping[str, Any]],
+    ) -> list[dict[str, Any]]:
+        """Each id's full description and parameter schema, as plain values.
+
+        A built-in tool gives its definition's description and parameters; an
+        MCP tool its clipped description and input schema, marked untrusted;
+        an id outside the run's searchable tools says so.
+        """
+        builtins = {entry.id: entry for entry in self.builtin_entries(definitions)}
+        servers = await self._mcp_servers(ids)
+        values: list[dict[str, Any]] = []
+        for tool_id in ids:
+            parsed = parse_tool_id(tool_id)
+            if parsed is not None and parsed.source == "builtin" and tool_id in builtins:
+                entry = builtins[tool_id]
+                values.append(
+                    {
+                        "id": entry.id,
+                        "description": entry.description,
+                        "parameters": entry.parameters,
+                    }
+                )
+                continue
+            if parsed is not None and parsed.source == "mcp" and parsed.server is not None:
+                tool = servers.get((parsed.server, parsed.name))
+                if tool is not None:
+                    values.append(search_tool_value(tool_id, parsed.server, tool))
+                    continue
+            values.append(
+                {
+                    "id": tool_id[:200],
+                    "error": "No tool has this id in this conversation; find ids with "
+                    "search_tools.",
+                }
+            )
+        return values
 
     async def get(
         self,

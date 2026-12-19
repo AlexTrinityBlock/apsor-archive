@@ -447,7 +447,16 @@ export function continuedEntryIds(
 
 export function readToolResultCallId(entry: AgentEntrySchema): string | null {
   const message = entry.model?.find((item) => item.role === "tool");
-  return message ? stringValue(message.tool_call_id) : null;
+  if (message) {
+    return stringValue(message.tool_call_id);
+  }
+  // A run_code program's call is never sent to the provider: its id is data.
+  return stringValue(asRecord(entry.data)?.call_id);
+}
+
+/** The `run_code` call whose program made this call, for a nested step. */
+export function readToolResultParentId(entry: AgentEntrySchema): string | null {
+  return stringValue(asRecord(entry.data)?.parent_call_id);
 }
 
 export function readToolResultMeta(entry: AgentEntrySchema): ToolResultMeta {
