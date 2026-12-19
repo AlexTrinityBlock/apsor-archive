@@ -29,6 +29,9 @@ import type {
   ListTrashParams,
   SearchTrashParams,
   StorageCleanupNoticeListSchema,
+  TrashBatchPurgeResultSchema,
+  TrashBatchRestoreResultSchema,
+  TrashBatchSchema,
   TrashEmptySchema,
   TrashEntryDetailSchema,
   TrashListSchema,
@@ -76,7 +79,7 @@ export const getListTrashUrl = (params?: ListTrashParams,) => {
 }
 
 /**
- * One page of the basket: by original location (with deeper locations) or newest first.
+ * One page of the basket: by original location, newest first, or the sorted table.
  * @summary List Trash
  */
 export const listTrash = async (params?: ListTrashParams, options?: Parameters<typeof apiFetch>[1]): Promise<TrashListSchema> => {
@@ -430,6 +433,182 @@ export const useEmptyTrash = <TError = HTTPValidationError,
         TContext
       > => {
       return useMutation(getEmptyTrashMutationOptions(options), queryClient);
+    }
+    export const getDeleteTrashEntriesForeverUrl = () => {
+
+
+
+
+  return `/api/v1/trash/entries/delete-forever`
+}
+
+/**
+ * Erase up to 200 entries forever; each is reported, one failure does not stop the rest.
+ * @summary Delete Trash Entries Forever
+ */
+export const deleteTrashEntriesForever = async (trashBatchSchema: TrashBatchSchema, options?: Parameters<typeof apiFetch>[1]): Promise<TrashBatchPurgeResultSchema> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return apiFetch<TrashBatchPurgeResultSchema>(getDeleteTrashEntriesForeverUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(trashBatchSchema)
+  }
+);}
+
+
+
+
+
+export const getDeleteTrashEntriesForeverMutationKey = () => ['deleteTrashEntriesForever'] as const;
+
+export const getDeleteTrashEntriesForeverMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteTrashEntriesForever>>, TError,DeleteTrashEntriesForeverMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof deleteTrashEntriesForever>>, TError,DeleteTrashEntriesForeverMutationVariables, TContext> => {
+
+const mutationKey = getDeleteTrashEntriesForeverMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof deleteTrashEntriesForever>>, DeleteTrashEntriesForeverMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  deleteTrashEntriesForever(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DeleteTrashEntriesForeverMutationResult = NonNullable<Awaited<ReturnType<typeof deleteTrashEntriesForever>>>
+    export type DeleteTrashEntriesForeverMutationBody = TrashBatchSchema
+    export type DeleteTrashEntriesForeverMutationError = HTTPValidationError
+    export type DeleteTrashEntriesForeverMutationVariables = {data: TrashBatchSchema}
+
+    /**
+ * @summary Delete Trash Entries Forever
+ */
+export const useDeleteTrashEntriesForever = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteTrashEntriesForever>>, TError,DeleteTrashEntriesForeverMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof deleteTrashEntriesForever>>,
+        TError,
+        DeleteTrashEntriesForeverMutationVariables,
+        TContext
+      > => {
+      return useMutation(getDeleteTrashEntriesForeverMutationOptions(options), queryClient);
+    }
+    export const getRestoreTrashEntriesUrl = () => {
+
+
+
+
+  return `/api/v1/trash/entries/restore`
+}
+
+/**
+ * Restore up to 200 entries; each is reported, one failure does not stop the rest.
+ * @summary Restore Trash Entries
+ */
+export const restoreTrashEntries = async (trashBatchSchema: TrashBatchSchema, options?: Parameters<typeof apiFetch>[1]): Promise<TrashBatchRestoreResultSchema> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return apiFetch<TrashBatchRestoreResultSchema>(getRestoreTrashEntriesUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(trashBatchSchema)
+  }
+);}
+
+
+
+
+
+export const getRestoreTrashEntriesMutationKey = () => ['restoreTrashEntries'] as const;
+
+export const getRestoreTrashEntriesMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof restoreTrashEntries>>, TError,RestoreTrashEntriesMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof restoreTrashEntries>>, TError,RestoreTrashEntriesMutationVariables, TContext> => {
+
+const mutationKey = getRestoreTrashEntriesMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof restoreTrashEntries>>, RestoreTrashEntriesMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  restoreTrashEntries(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type RestoreTrashEntriesMutationResult = NonNullable<Awaited<ReturnType<typeof restoreTrashEntries>>>
+    export type RestoreTrashEntriesMutationBody = TrashBatchSchema
+    export type RestoreTrashEntriesMutationError = HTTPValidationError
+    export type RestoreTrashEntriesMutationVariables = {data: TrashBatchSchema}
+
+    /**
+ * @summary Restore Trash Entries
+ */
+export const useRestoreTrashEntries = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof restoreTrashEntries>>, TError,RestoreTrashEntriesMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof restoreTrashEntries>>,
+        TError,
+        RestoreTrashEntriesMutationVariables,
+        TContext
+      > => {
+      return useMutation(getRestoreTrashEntriesMutationOptions(options), queryClient);
     }
     export const getDeleteTrashEntryForeverUrl = (entryId: number,) => {
 

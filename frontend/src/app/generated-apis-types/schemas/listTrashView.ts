@@ -11,4 +11,5 @@ export type ListTrashView = typeof ListTrashView[keyof typeof ListTrashView];
 export const ListTrashView = {
   location: 'location',
   recent: 'recent',
+  table: 'table',
 } as const;

@@ -1,7 +1,11 @@
 """Pure rules of the paper basket: references, restored names, and path math."""
 
-from collections.abc import Iterator
+import base64
+import binascii
+import json
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Literal
 
 from app.module.knowledge.domain.path_domain import (
@@ -20,7 +24,100 @@ MAX_RESTORE_ATTEMPTS = 1000
 TRASH_PAGE_SIZE = 50
 TRASH_PAGE_MAX = 200
 TRASH_SEARCH_LIMIT = 100
+# Entries one batch restore or batch permanent delete may name.
+TRASH_BATCH_MAX = 200
 TRASH_QUERY_MAX_CHARS = 120
+
+
+# The table view's sorts and the SQL key each one pages by, before the final
+# ``id`` tie-break: "time", "text", or "int" values in this order.
+TRASH_SORT_KEYS: dict[str, tuple[str, ...]] = {
+    "deleted_at": ("time",),
+    "name": ("text",),
+    "original_location": ("text", "text"),
+    "size": ("int",),
+    "type": ("int", "text", "text", "text"),
+    "modified_at": ("time",),
+}
+TRASH_ORDERS = ("asc", "desc")
+TRASH_TABLE_CURSOR_MAX_CHARS = 2048
+
+TrashKeyValue = datetime | str | int
+
+
+class InvalidTrashCursorError(ValueError):
+    """Raised when a table cursor is malformed or was issued for another sort."""
+
+
+@dataclass(frozen=True)
+class TrashTableCursor:
+    """The last row of a table page: its sort key values and id."""
+
+    sort: str
+    order: str
+    values: tuple[TrashKeyValue, ...]
+    id: int
+
+
+def encode_table_cursor(cursor: TrashTableCursor) -> str:
+    """An opaque, URL-safe token for the next table page."""
+    kinds = TRASH_SORT_KEYS[cursor.sort]
+    values = [
+        value.isoformat() if kind == "time" and isinstance(value, datetime) else value
+        for kind, value in zip(kinds, cursor.values, strict=True)
+    ]
+    payload = {"s": cursor.sort, "o": cursor.order, "k": values, "i": cursor.id}
+    raw = json.dumps(payload, separators=(",", ":"), ensure_ascii=False).encode()
+    return base64.urlsafe_b64encode(raw).decode().rstrip("=")
+
+
+def decode_table_cursor(token: str, *, sort: str, order: str) -> TrashTableCursor:
+    """Parse a token from :func:`encode_table_cursor` for this sort and order."""
+    if len(token) > TRASH_TABLE_CURSOR_MAX_CHARS:
+        raise InvalidTrashCursorError("The table cursor is too long.")
+    try:
+        raw = base64.urlsafe_b64decode(token + "=" * (-len(token) % 4))
+        payload = json.loads(raw)
+    except (binascii.Error, ValueError) as exc:
+        raise InvalidTrashCursorError("The table cursor is not valid.") from exc
+    if not isinstance(payload, dict):
+        raise InvalidTrashCursorError("The table cursor is not valid.")
+    if payload.get("s") != sort or payload.get("o") != order:
+        raise InvalidTrashCursorError(
+            "The table cursor belongs to another sort; start again from the first page."
+        )
+    entry_id = payload.get("i")
+    keys = payload.get("k")
+    kinds = TRASH_SORT_KEYS[sort]
+    if (
+        not isinstance(entry_id, int)
+        or isinstance(entry_id, bool)
+        or entry_id < 1
+        or not isinstance(keys, list)
+        or len(keys) != len(kinds)
+    ):
+        raise InvalidTrashCursorError("The table cursor is not valid.")
+    return TrashTableCursor(sort=sort, order=order, values=_cursor_values(kinds, keys), id=entry_id)
+
+
+def _cursor_values(kinds: Sequence[str], keys: Sequence[object]) -> tuple[TrashKeyValue, ...]:
+    values: list[TrashKeyValue] = []
+    for kind, value in zip(kinds, keys, strict=True):
+        if kind == "int" and isinstance(value, int) and not isinstance(value, bool):
+            values.append(value)
+        elif kind == "text" and isinstance(value, str):
+            values.append(value)
+        elif kind == "time" and isinstance(value, str):
+            try:
+                parsed = datetime.fromisoformat(value)
+            except ValueError as exc:
+                raise InvalidTrashCursorError("The table cursor is not valid.") from exc
+            if parsed.tzinfo is None:
+                raise InvalidTrashCursorError("The table cursor is not valid.")
+            values.append(parsed)
+        else:
+            raise InvalidTrashCursorError("The table cursor is not valid.")
+    return tuple(values)
 
 
 class InvalidTrashRefError(ValueError):

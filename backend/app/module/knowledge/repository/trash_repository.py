@@ -9,12 +9,14 @@ defense-in-depth layer. The queries here only read and delete; the decisions
 from collections.abc import Sequence
 from contextlib import AbstractAsyncContextManager
 from datetime import datetime
+from typing import Any
 
 from sqlalchemy import (
     CTE,
     ColumnElement,
     String,
     and_,
+    case,
     column,
     delete,
     func,
@@ -23,11 +25,16 @@ from sqlalchemy import (
     select,
     table,
     true,
+    tuple_,
     union_all,
 )
 from sqlalchemy.ext.asyncio import AsyncSession, AsyncSessionTransaction
 
-from app.module.knowledge.domain.trash_domain import directory_prefix
+from app.module.knowledge.domain.trash_domain import (
+    TrashKeyValue,
+    TrashTableCursor,
+    directory_prefix,
+)
 from app.module.knowledge.model.chunk_model import SOURCE_FILE, ChunkModel
 from app.module.knowledge.model.file_model import FileModel
 from app.module.knowledge.model.ingest_job_model import (
@@ -36,6 +43,7 @@ from app.module.knowledge.model.ingest_job_model import (
 )
 from app.module.knowledge.model.trash_entry_model import (
     DELETED_BY_AGENT,
+    TRASH_KIND_FILE,
     TRASH_KIND_FOLDER,
     TrashEntryModel,
 )
@@ -114,6 +122,75 @@ class TrashRepository:
             statement = statement.where(TrashEntryModel.id < before_id)
         statement = statement.order_by(TrashEntryModel.id.desc()).limit(limit)
         return list((await self.session.execute(statement)).scalars().all())
+
+    async def table_page(
+        self,
+        *,
+        sort: str,
+        order: str,
+        after: TrashTableCursor | None,
+        limit: int,
+    ) -> list[tuple[TrashEntryModel, tuple[TrashKeyValue, ...]]]:
+        """One keyset page of the basket table, with each row's sort key values.
+
+        Every key, then ``id``, runs in the same direction, so one row
+        comparison against the previous page's last row gives pages without
+        duplicates or gaps. The key values come from SQL (``lower()`` included)
+        so the next cursor compares exactly like the ORDER BY.
+        """
+        # A file entry's own file (mime type and extension) for the type sort.
+        entry_file = (
+            select(FileModel.mime_type, FileModel.extension)
+            .where(
+                FileModel.user_id == TrashEntryModel.user_id,
+                FileModel.trash_entry_id == TrashEntryModel.id,
+                TrashEntryModel.kind == TRASH_KIND_FILE,
+            )
+            .order_by(FileModel.id)
+            .limit(1)
+            .lateral("entry_file")
+        )
+        name = func.lower(TrashEntryModel.name)
+        # SQL expressions and mapped columns alike, each with a ``.type``.
+        keys: list[Any]
+        if sort == "name":
+            keys = [name]
+        elif sort == "original_location":
+            keys = [func.lower(TrashEntryModel.parent_path), name]
+        elif sort == "size":
+            keys = [TrashEntryModel.size_bytes]
+        elif sort == "type":
+            keys = [
+                case((TrashEntryModel.kind == TRASH_KIND_FOLDER, 0), else_=1),
+                func.coalesce(func.lower(entry_file.c.mime_type), ""),
+                func.coalesce(func.lower(entry_file.c.extension), ""),
+                name,
+            ]
+        elif sort == "modified_at":
+            keys = [TrashEntryModel.modified_at]
+        else:
+            keys = [TrashEntryModel.deleted_at]
+        labelled = [key.label(f"sort_key_{index}") for index, key in enumerate(keys)]
+        statement = select(TrashEntryModel, *labelled).where(
+            TrashEntryModel.user_id == self.user_id
+        )
+        if sort == "type":
+            statement = statement.outerjoin(entry_file, true())
+        ordered = [*keys, TrashEntryModel.id]
+        if after is not None:
+            row = tuple_(*ordered)
+            bound = tuple_(
+                *(
+                    literal(value, key.type)
+                    for key, value in zip(ordered, (*after.values, after.id), strict=True)
+                )
+            )
+            statement = statement.where(row < bound if order == "desc" else row > bound)
+        statement = statement.order_by(
+            *(key.desc() if order == "desc" else key.asc() for key in ordered)
+        ).limit(limit)
+        rows = (await self.session.execute(statement)).all()
+        return [(row[0], tuple(row[1:])) for row in rows]
 
     async def child_locations(self, directory: str) -> list[tuple[str, int]]:
         """Child folder names of ``directory`` that hold entries deeper down, with counts."""
