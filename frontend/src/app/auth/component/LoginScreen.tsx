@@ -1,10 +1,53 @@
-import { useId, useState, type FormEvent } from "react";
+import { useEffect, useId, useState, type FormEvent } from "react";
 
 import { Button } from "../../component/Button";
+import { GoogleMark } from "../../component/GoogleMark";
 import { Icon } from "../../component/Icon";
+import {
+  getStartGoogleSignInUrl,
+  useGetGoogleSignInStatus,
+} from "../../generated-apis-types/connectors/connectors";
 import { useI18n } from "../../i18n";
 import { useAuth } from "../AuthProvider";
+import {
+  clearGoogleRedirect,
+  googleRedirectKey,
+  readGoogleRedirect,
+} from "../google-redirect";
 import { AuthFrame } from "./AuthFrame";
+
+/**
+ * "Sign in with Google", offered only when root has set Google up. It is a
+ * browser navigation, never a fetch: the backend answers with a redirect to
+ * Google, and Google's callback sets the session cookie.
+ */
+function GoogleSignIn({ disabled }: { readonly disabled: boolean }) {
+  const { t } = useI18n();
+  const status = useGetGoogleSignInStatus({ query: { retry: false, staleTime: 60_000 } });
+  const [opening, setOpening] = useState(false);
+  if (status.data?.enabled !== true) {
+    return null;
+  }
+  return (
+    <div className="auth-google">
+      <div className="auth-divider" role="separator">
+        <span>{t("connectors.signIn.or")}</span>
+      </div>
+      <button
+        type="button"
+        className="auth-google__button"
+        disabled={disabled || opening}
+        onClick={() => {
+          setOpening(true);
+          window.location.assign(getStartGoogleSignInUrl());
+        }}
+      >
+        <GoogleMark size={18} />
+        <span>{opening ? t("connectors.signIn.opening") : t("connectors.signIn.button")}</span>
+      </button>
+    </div>
+  );
+}
 
 /** Sign-in form for any account in the private archive. */
 export function LoginScreen() {
@@ -15,6 +58,12 @@ export function LoginScreen() {
   const [showPassword, setShowPassword] = useState(false);
   const usernameId = useId();
   const passwordId = useId();
+  // A notice Google's callback left in the URL, read once and then removed.
+  const [googleNotice] = useState(() => readGoogleRedirect(window.location.search));
+
+  useEffect(() => {
+    clearGoogleRedirect();
+  }, []);
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -81,6 +130,13 @@ export function LoginScreen() {
           </div>
         </div>
 
+        {googleNotice && !error ? (
+          <p className="auth-error" role="alert">
+            <Icon name="info" size={16} />
+            {t(googleRedirectKey(googleNotice))}
+          </p>
+        ) : null}
+
         {error ? (
           <p className="auth-error" role="alert">
             <Icon name="info" size={16} />
@@ -95,6 +151,7 @@ export function LoginScreen() {
           {!isSubmitting ? <Icon name="arrow-right" size={17} /> : null}
         </Button>
       </form>
+      <GoogleSignIn disabled={isSubmitting} />
     </AuthFrame>
   );
 }
