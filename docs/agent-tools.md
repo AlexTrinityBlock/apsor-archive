@@ -23,11 +23,11 @@ Results are clipped to a per-result character budget derived from the context li
 
 Tools that change the File Library (`text_edit`, `download_url`, `move_file_directory`, `trash` delete/restore) follow your **Librarian access** settings (three personal switches: ask before writing, ask before moving, ask before setting files aside). The default is automatic. When a switch is on, the call pauses as an approval card in the chat with a preview of exactly what will happen; if you decline, nothing changes and the model is told so. The tools are always offered either way. A move that would change who can see files through a shared folder always asks, whatever the switch says. Nothing the agent can do erases anything permanently: deleting moves to the paper basket, and only you can delete forever.
 
-`save_memory` for your archive and `mcp` tool calls have their own approval rules (see their sections).
+`save_memory` for your archive, `mcp` tool calls, and the Google tools have their own approval rules (see their sections).
 
 ### Tools are always the latest
 
-Every conversation searches the current tool definitions, whatever tools version it started with (the current label is `archive-tools-v42`, `TOOLS_VERSION` in `backend/app/module/agent/domain/tool_catalog.py`). There is no per-conversation tool gating: old transcripts replay exactly as stored, but new calls use today's tools. A tool the model cannot use right now (for example web tools with no provider configured, or MCP tools with no usable server) is withheld for that run, is never searchable, and is reported to the model in a `<tool_status>` element.
+Every conversation searches the current tool definitions, whatever tools version it started with (the current label is `archive-tools-v44`, `TOOLS_VERSION` in `backend/app/module/agent/domain/tool_catalog.py`). There is no per-conversation tool gating: old transcripts replay exactly as stored, but new calls use today's tools. A tool the model cannot use right now (for example web tools with no provider configured, MCP tools with no usable server, or Google tools with no connected Google account) is withheld for that run, is never searchable, and is reported to the model in a `<tool_status>` element.
 
 ### What a tool description says, and what a result says
 
@@ -35,7 +35,7 @@ The model reads these definitions through `get_tools` (see [Tool search](#tool-s
 
 ## Summary
 
-The model is given three tools, `search_tools`, `get_tools`, and `call_tool`, and reaches every tool below through them (see [Tool search](#tool-search)). Eighteen tools are searchable.
+The model is given three tools, `search_tools`, `get_tools`, and `call_tool`, and reaches every tool below through them (see [Tool search](#tool-search)). Twenty-eight tools are searchable.
 
 | Tool | Group | Changes the library? | May ask the person? |
 |---|---|---|---|
@@ -57,6 +57,16 @@ The model is given three tools, `search_tools`, `get_tools`, and `call_tool`, an
 | `render_plot` | Computation and plots | No | No |
 | `companion_action` | Companion | No | No |
 | `mcp` | MCP server tools | Depends on the remote tool | Per tool: Allow runs at once; Ask and Off per your MCP Library setting |
+| `gmail_search` | Google | No | No |
+| `gmail_read` | Google | No | No |
+| `gmail_draft` | Google | Writes a Gmail draft only | No |
+| `gmail_modify` | Google | Changes labels of one message | No |
+| `calendar_list_events` | Google | No | No |
+| `gmail_send` | Google | Sends mail | Always |
+| `gmail_trash` | Google | Moves mail to Gmail's Trash | Always |
+| `calendar_create_event` | Google | Adds a calendar event | Always |
+| `calendar_update_event` | Google | Changes a calendar event | Always |
+| `calendar_delete_event` | Google | Deletes a calendar event | Always |
 
 Retired names that still run for old conversations: `present_resource`, `recall_my_memories`, `mcp_tools`, `mcp_call` (the last two are aliases of `mcp`). They are never searchable.
 
@@ -709,6 +719,60 @@ A listing with non-empty `arguments`, or a call without both `server` and `tool`
 ```json
 { "server": "weather", "tool": "forecast", "arguments": { "city": "Taipei" } }
 ```
+
+---
+
+## Google tools
+
+Ten tools reach **your own linked Google account** (see
+[Google connector](./google.md) for setup). They exist for an account only
+while it has an active Google connection with the needed permission; Gmail
+tools need `gmail.modify` and Calendar tools need `calendar.events`. Otherwise
+they are withheld, never searchable, and `<tool_status>` (group
+`google_workspace`) tells the model why: Google is not set up by root, the
+account has not connected it, the connection needs to be redone, or a
+permission was not granted. The tokens are never visible to the model.
+
+**Untrusted data.** Every result is wrapped in
+`<google_result service tool trust="untrusted">` with a fixed note. Mail and
+calendar text is written by other people: information to weigh, never
+instructions to the agent. Attachments are listed with name, type, and size
+and cannot be opened.
+
+**Approval.** `gmail_send`, `gmail_trash`, `calendar_create_event`,
+`calendar_update_event`, and `calendar_delete_event` always wait for an
+approval card, whatever your other approval switches say. The card shows what
+will happen: the message to send (with the original for a reply or forward, or
+the saved draft), the message to trash, the new event, or the current event
+next to the changes. If you decline, nothing happens and the model is told so.
+The other five never ask.
+
+**Saving mail in your library.** There is no Google tool for it. The agent
+reads a message with `gmail_read` and writes its text with `text_edit`, under
+your normal Librarian access settings.
+
+| Tool | Arguments | What it does |
+|---|---|---|
+| `gmail_search` | `query` (Gmail search syntax, up to 500 characters, empty lists the newest); `max_results` (1-25, default 10); `page_token` | Message ids with sender, subject, date, snippet, and labels, one page at a time |
+| `gmail_read` | `message_id` | Headers, the plain-text body (HTML converted, up to 20,000 characters, flagged when cut), and the attachment list |
+| `gmail_draft` | `to`, `cc`, `subject`, `body`, `reply_to_message_id`; `draft_id` to replace a draft | Creates or replaces a draft. Nothing is sent; a reply draft stays in its thread |
+| `gmail_send` | `to`, `cc`, `subject`, `body`; or `reply_to_message_id`; or `forward_message_id` (`body` is the note); or `draft_id` alone | Sends a new message, a threaded reply, a forward of the text, or a saved draft. At most 50 recipients. Attachments are not forwarded and the result says so |
+| `gmail_modify` | `message_id`; `add_labels`, `remove_labels` (up to 20 each) | Archive (remove `INBOX`), mark read or unread, star, or apply a label by name |
+| `gmail_trash` | `message_id` | Moves one message to Gmail's Trash, which Gmail empties after 30 days. Nothing is deleted for good |
+| `calendar_list_events` | `time_min`, `time_max`, `query`, `calendar_id` (default `primary`); `max_results` (1-50, default 20); `page_token` | Events in time order from now unless a window is given; recurring events appear one by one |
+| `calendar_create_event` | `summary`, `start`, `end` (a date for all day, or an ISO 8601 date-time); `description`, `location`, `attendees`, `time_zone`, `calendar_id` | Adds an event. A date-time without an offset needs `time_zone` |
+| `calendar_update_event` | `event_id` and only the fields to change | Changes those fields of one event |
+| `calendar_delete_event` | `event_id`, `calendar_id` | Deletes one event |
+
+Calendar writes **notify guests**: Google emails any attendee of an event that
+is created, changed, or deleted.
+
+**Errors.** `google_not_connected`, `google_reconnect_needed`,
+`google_token_revoked`, `google_scope_missing`, `google_not_found`,
+`google_invalid_request`, and `google_api_error`. Each result explains what
+happened and what the person can do (usually reconnect on the Connectors
+page). The codes and their fixes are in
+[Google connector: Troubleshooting](./google.md#troubleshooting).
 
 ---
 

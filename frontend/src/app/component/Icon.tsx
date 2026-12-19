@@ -63,7 +63,8 @@ export type IconName =
   | "lock"
   | "logout"
   | "companion"
-  | "workshopDoor";
+  | "workshopDoor"
+  | "plug";
 
 const ICONS: Record<IconName, ReactNode> = {
   overview: (
@@ -405,6 +406,15 @@ const ICONS: Record<IconName, ReactNode> = {
       <path d="M3.5 21h17" />
       <path d="M5.5 21V10.4l4.4 2v7z" />
       <path d="M13.2 13.2l2.6-1.2M13.6 16.2h2.8M13.2 19.2l2.6 1.2" />
+    </>
+  ),
+  plug: (
+    // A two-prong plug on its cord: the Connectors page, where outside
+    // accounts are plugged into the archive.
+    <>
+      <path d="M9 3.5v4M15 3.5v4" />
+      <path d="M6.5 7.5h11v3.2a5.5 5.5 0 0 1-11 0z" />
+      <path d="M12 16.2v2.3a2.5 2.5 0 0 1-2.5 2.5H8" />
     </>
   ),
   key: (

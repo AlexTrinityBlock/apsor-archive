@@ -36,7 +36,7 @@
 
 這一切都標有你的 `user_id`，因此其他帳號完全看不到。
 
-**資料表如何分組。** 57 張應用程式資料表分成十組，即下方的編號章節。第 58 張資料表 `alembic_version` 屬於遷移工具。
+**資料表如何分組。** 61 張應用程式資料表分成十組，即下方的編號章節。第 62 張資料表 `alembic_version` 屬於遷移工具。
 
 | # | 群組 | 資料表 |
 |---|------|--------|
@@ -47,7 +47,7 @@
 | 5 | 匯入與維護工作 | `file_ingest_job`、`file_index_rebuild_job`、`url_download` |
 | 6 | 紙簍、分享與清理 | `trash_entry`、`file_share`、`storage_cleanup_run`、`storage_cleanup_notice`、`storage_cleanup_tombstone` |
 | 7 | 代理人對話 | `agent_conversation`、`agent_entry`、`agent_run`、`agent_approval`、`chat_upload_backfill`、`agent_web_source`、`saved_question` |
-| 8 | 代理人工具與整合 | `mcp_server`、`mcp_server_tool`、`mcp_lan_host` |
+| 8 | 代理人工具與整合 | `mcp_server`、`mcp_server_tool`、`mcp_lan_host`、`connector_oauth_client`、`connector_connection`、`auth_identity`、`connector_oauth_state` |
 | 9 | 夥伴與圖書館員 | 19 張 `companion*` 資料表 |
 | 10 | 供應商與全域設定 | `chat_provider_config`、`embedding_provider_config`、`web_search_provider_config`、`web_fetch_provider_config`、`provider_error_notice`、`agent_config`、`ingest_config`、`file_index_config`、`vector_search_config`、`system_prompt_section` |
 
@@ -75,9 +75,9 @@
 
 | 類別 | 資料表 | 誰能讀 | 誰能寫 |
 |------|--------|--------|--------|
-| **私有，僅擁有者** | 大多數檔案庫、記憶、工作、代理人、MCP 與夥伴資料表 | 擁有的帳號 | 擁有的帳號 |
-| **身分驗證** | `app_user`、`user_session` | 不受 RLS 管轄（見下文） | 驗證服務與 root 的帳號管理 |
-| **全域設定** | 供應商資料表、`agent_config`、`ingest_config`、`file_index_config`、`vector_search_config`、`system_prompt_section`、`provider_error_notice`、`mcp_lan_host`，以及夥伴世界資料表 | 每個已登入的請求 | 僅 root |
+| **私有，僅擁有者** | 大多數檔案庫、記憶、工作、代理人、MCP、Google 連線（`connector_connection`）與夥伴資料表 | 擁有的帳號 | 擁有的帳號 |
+| **身分驗證** | `app_user`、`user_session`、`auth_identity`、`connector_oauth_state` | 不受 RLS 管轄（見下文） | 驗證服務與 root 的帳號管理 |
+| **全域設定** | 供應商資料表、`agent_config`、`ingest_config`、`file_index_config`、`vector_search_config`、`system_prompt_section`、`provider_error_notice`、`mcp_lan_host`、`connector_oauth_client`，以及夥伴世界資料表 | 每個已登入的請求 | 僅 root |
 | **僅限 root** | `storage_cleanup_run` | 僅 root | 僅 root |
 | **管理員代管的私有資料** | `companion_account_policy`、`companion_user_config`、`companion_admin_story_override` | 擁有的帳號（唯讀） | root，須在夥伴管理範圍內 |
 | **稽核** | `companion_admin_access_log` | root，須在夥伴管理範圍內 | 僅限由 root 在夥伴管理範圍內附加寫入 |
@@ -92,7 +92,7 @@
 
 ### 不受 RLS 管轄的身分驗證資料表
 
-`app_user` 與 `user_session` 刻意不使用 RLS。登入時必須先查詢使用者名稱，再查詢 session cookie，此時還沒有任何使用者上下文，資料庫無從知道「是誰在問」。這些資料表保存的是身分而非檔案庫內容。session 只儲存 cookie 權杖的 SHA-256 雜湊。接觸這些資料表的程式路徑很小，位於 auth 模組中。
+`app_user`、`user_session`、`auth_identity` 與 `connector_oauth_state` 刻意不使用 RLS。登入時必須先查詢使用者名稱，再查詢 session cookie，此時還沒有任何使用者上下文，資料庫無從知道「是誰在問」。這些資料表保存的是身分而非檔案庫內容。session 只儲存 cookie 權杖的 SHA-256 雜湊，待處理的 Google 登入也只儲存其 `state` 的雜湊。接觸這些資料表的程式路徑很小，位於 auth 模組中。
 
 ### 全域設定資料表
 
@@ -507,6 +507,44 @@ mcp_server 1 --- * mcp_server_tool        mcp_lan_host（全域允許清單）
 - **用途：** 家用網路允許清單：即使解析為私有位址或使用純 `http`，MCP 伺服器仍可使用的主機。
 - **存取：** 全域；所有人可讀，root 可寫。迴路（loopback）、連結本地（link-local）與中繼資料位址無論如何都維持封鎖。
 - **欄位：** `pattern`（主機名稱、IP 位址或 CIDR 網路，唯一，最多 253 字元）、`note`（最多 200）。
+
+### Google 連接器資料表
+
+四張資料表支撐 [Google 連接器](./google.md)：root 的 OAuth 用戶端、各帳號已連結的 Google 帳號、登入身分，以及待處理的授權請求。
+
+```text
+connector_oauth_client（全域，一筆）
+app_user 1 --- 0..1 connector_connection   （僅限擁有者，更新權杖已加密）
+app_user 1 --- 0..1 auth_identity          （不受 RLS 管轄，Google 登入查詢用）
+app_user 1 --- * connector_oauth_state     （不受 RLS 管轄，十分鐘的待處理請求）
+```
+
+### `connector_oauth_client`
+
+- **用途：** 部署的 Google OAuth 用戶端，由 root 在精靈中設定。
+- **存取：** 全域；所有人可讀（登入頁需要知道是否提供 Google），僅 root 可寫（`connector_oauth_client_read`、`connector_oauth_client_root_write`）。
+- **欄位：** `provider`（`google`，唯一）、`client_id`、`client_secret_encrypted`（供應商金鑰加密方式；絕不回傳）、`redirect_uri`（最多 2048 字元）、`enabled`、`verified_at`（憑證測試上次通過的時間）。
+
+### `connector_connection`
+
+- **用途：** 一個帳號已連結的 Google 帳號。
+- **存取：** 僅限擁有者，強制 RLS（`connector_connection_owner`）。
+- **欄位：** `provider`（`google`）、`external_account_id`（Google subject）、`account_label`（位址）、`scopes`（文字陣列）、`refresh_token_encrypted`（絕不回傳或記錄）、`status`（`active`、`revoked` 或 `error`）、`last_error_code`、`connected_at`。
+- **不變式：** `(user_id, provider)` 唯一。`user_id` 以 `ON DELETE CASCADE` 參照 `app_user`，所以刪除帳號就會刪除權杖。
+
+### `auth_identity`
+
+- **用途：** 把 Google subject 綁定到一個帳號，讓登入能在還沒有使用者上下文時找到帳號。
+- **存取：** 不受 RLS 管轄，與 `app_user` 和 `user_session` 相同；只有連接器與 auth 的程式路徑會接觸。
+- **欄位：** `user_id`（`ON DELETE CASCADE`）、`provider`、`subject`。
+- **不變式：** `(provider, subject)` 唯一，且 `(user_id, provider)` 唯一：一個 Google 帳號最多屬於一個 archive 帳號，一個帳號最多一個。
+
+### `connector_oauth_state`
+
+- **用途：** 連結或登入時待處理的授權請求。
+- **存取：** 不受 RLS 管轄，與 `user_session` 相同，因為登入在任何使用者上下文存在之前就已開始。
+- **欄位：** `state_hash`（state 的 SHA-256，唯一；state 本身絕不儲存）、`provider`、`purpose`（`link` 或 `login`）、`user_id`（`link` 必填，`ON DELETE CASCADE`）、`code_verifier_encrypted`（PKCE verifier）、`nonce`、`expires_at`（建立後十分鐘）、`consumed_at`。
+- **不變式：** 每筆只能使用一次。已消耗或已過期超過一小時的資料列會被順手清除。
 
 ---
 

@@ -34,6 +34,7 @@ export const core = {
     library: "檔案庫",
     paperBasket: "紙簍",
     mcpLibrary: "MCP 工具庫",
+    connectors: "連接器",
     timeline: "時間軸",
     memory: "記憶",
     search: "搜尋",
@@ -559,6 +560,7 @@ export const core = {
   },
   settingsNav: {
     mcpLan: "MCP 網路",
+    google: "Google",
     aria: "設定區段",
     title: "設定",
     sectionCount: "{count} 個區段",

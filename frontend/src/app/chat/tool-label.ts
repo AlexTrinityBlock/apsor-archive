@@ -1,12 +1,26 @@
-import type { Translate } from "../i18n";
+import type { Translate, TranslationKey } from "../i18n";
 import type { ResourceMeta } from "./types";
+
+/** Gmail and Google Calendar tools (archive-tools-v44) read as plain actions. */
+const GOOGLE_TOOL_LABELS: Readonly<Record<string, TranslationKey>> = {
+  gmail_search: "chat.googleStep.gmail_search",
+  gmail_read: "chat.googleStep.gmail_read",
+  gmail_draft: "chat.googleStep.gmail_draft",
+  gmail_send: "chat.googleStep.gmail_send",
+  gmail_modify: "chat.googleStep.gmail_modify",
+  gmail_trash: "chat.googleStep.gmail_trash",
+  calendar_list_events: "chat.googleStep.calendar_list_events",
+  calendar_create_event: "chat.googleStep.calendar_create_event",
+  calendar_update_event: "chat.googleStep.calendar_update_event",
+  calendar_delete_event: "chat.googleStep.calendar_delete_event",
+};
 
 /**
  * The heading for a tool step in the transcript.
  *
  * Most tools keep their technical name. `trash` reads as "Paper basket",
  * `move_file_directory` as "Move", `download_url` as "Download", `search_tools` and `get_tools` as plain
- * phrases, and
+ * phrases, the Gmail and Google Calendar tools as plain actions ("Search Gmail"), and
  * `present_resource` is the other exception:
  * its raw name says nothing about the file or memory the reader just received,
  * so the heading names the presented resource instead.
@@ -38,6 +52,9 @@ export function toolStepLabel(
   }
   if (tool === "get_tools") {
     return t("chat.toolSearch.getLabel");
+  }
+  if (tool !== null && Object.hasOwn(GOOGLE_TOOL_LABELS, tool)) {
+    return t(GOOGLE_TOOL_LABELS[tool]);
   }
   return tool ?? t("chat.tool.resultFallback");
 }

@@ -223,6 +223,7 @@ are back.
 | --- | --- |
 | [Deployment](docs/deployment.md) | Step-by-step install, home network, Cloudflare Tunnel, storage, updates |
 | [Configuration](docs/configuration.md) | Providers, models per account, agent and ingestion settings |
+| [Google connector](docs/google.md) | Sign in with Google and the agent's Gmail and Calendar tools: Google Cloud setup, linking, troubleshooting |
 | [Features in depth](docs/features.md) | Library, memories, chat, saved questions, accounts |
 | [Architecture](docs/architecture.md) | The big picture, components, security model, and a map of the deep dives below |
 | [Data model](docs/data-model.md) | Every table and who may read it |

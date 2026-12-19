@@ -34,6 +34,7 @@ export const core = {
     library: "文件库",
     paperBasket: "纸篓",
     mcpLibrary: "MCP 工具库",
+    connectors: "连接器",
     timeline: "时间线",
     memory: "记忆",
     search: "搜索",
@@ -556,6 +557,7 @@ export const core = {
   },
   settingsNav: {
     mcpLan: "MCP 网络",
+    google: "Google",
     aria: "设置区段",
     title: "设置",
     sectionCount: "{count} 个区段",

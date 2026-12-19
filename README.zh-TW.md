@@ -194,6 +194,7 @@ docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
 | --- | --- |
 | [部署](docs/zh-TW/deployment.md) | 一步步安裝、家用網路、Cloudflare Tunnel、儲存、更新 |
 | [設定](docs/zh-TW/configuration.md) | 供應商、每個帳號的模型、代理與匯入設定 |
+| [Google 連接器](docs/zh-TW/google.md) | 用 Google 登入，以及代理的 Gmail 與日曆工具：Google Cloud 設定、連結、疑難排解 |
 | [功能詳解](docs/zh-TW/features.md) | 檔案庫、記憶、對話、儲存的問題、帳號 |
 | [系統架構](docs/zh-TW/architecture.md) | 整體樣貌、元件、安全模型，以及深入文件的導覽 |
 | [資料模型](docs/zh-TW/data-model.md) | 每個資料表與誰能讀取 |

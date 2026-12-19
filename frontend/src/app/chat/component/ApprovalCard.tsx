@@ -8,7 +8,9 @@ import type { AgentApprovalSchema } from "../../generated-apis-types/schemas";
 import { focusAfterDecision } from "../approval-focus";
 import { isFileApprovalTool } from "../file-approval";
 import { isRecord, numberValue, stringValue } from "../types";
+import { isGoogleApproval } from "../google-approval";
 import { FileApprovalCard } from "./FileApprovalCard";
+import { GoogleApprovalCard } from "./GoogleApprovalCard";
 import { MemoryIdList } from "./MemoryStepCard";
 
 interface ApprovalStackProps {
@@ -263,6 +265,10 @@ function ApprovalCard(props: ApprovalCardProps) {
   ) {
     return <McpApprovalCard {...props} />;
   }
+  // A Gmail send or trash, or a Google Calendar change (archive-tools-v44).
+  if (isGoogleApproval(props.approval)) {
+    return <GoogleApprovalCard {...props} />;
+  }
   // A library change the person's Librarian access asks about.
   if (isFileApprovalTool(props.approval.tool_name)) {
     return <FileApprovalCard {...props} />;
@@ -355,8 +361,8 @@ function MemoryApprovalCard({
 }
 
 /**
- * Persisted approvals awaiting a decision (Save Memory, MCP calls, and
- * library changes), in stream order.
+ * Persisted approvals awaiting a decision (Save Memory, MCP calls, library
+ * changes, and Google actions), in stream order.
  *
  * The blocks come from the durable approvals endpoint, so they reappear after
  * a reload while the run is waiting. Pressing a decision hands off to the

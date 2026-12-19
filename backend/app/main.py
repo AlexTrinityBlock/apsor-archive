@@ -42,6 +42,12 @@ from app.module.companion.exception.handler import (
 )
 from app.module.companion.router import admin_router as companion_admin_router
 from app.module.companion.router import router as companion_router
+from app.module.connector.exception.handler import (
+    register_exceptions as register_connector_exceptions,
+)
+from app.module.connector.router import google_auth_router as connector_google_auth_router
+from app.module.connector.router import google_client_router as connector_google_client_router
+from app.module.connector.router import router as connector_router
 from app.module.knowledge.dependencies import build_job_notifier
 from app.module.knowledge.exception.handler import (
     register_exceptions as register_knowledge_exceptions,
@@ -148,6 +154,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     register_prompt_exceptions()
     register_companion_exceptions()
     register_mcp_exceptions()
+    register_connector_exceptions()
     ExceptionRegistry.setup_app(app)
 
     if resolved_settings.cors_origins:
@@ -281,6 +288,24 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         mcp_lan_router,
         prefix="/api/v1",
         dependencies=[Depends(require_root)],
+    )
+    # Google sign-in status, start, and the OAuth callback run before anyone
+    # is signed in; the callback checks the state, the browser binding, and
+    # (for a link) the signed-in session itself.
+    app.include_router(connector_google_auth_router, prefix="/api/v1")
+    app.include_router(
+        connector_router,
+        prefix="/api/v1",
+        # The services open short owner-scoped transactions; no request
+        # session is held while Google is asked anything.
+        dependencies=[Depends(require_stateless_authenticated)],
+    )
+    app.include_router(
+        connector_google_client_router,
+        prefix="/api/v1",
+        # The credential test waits on Google's token endpoint, so the root
+        # check is stateless too (the routes repeat it).
+        dependencies=[Depends(require_stateless_authenticated)],
     )
 
     @app.get("/health", include_in_schema=False)

@@ -364,9 +364,24 @@ canvas。UI 永遠不會使用
 - AI 呼叫會發生在摘要與代理回合。若供應商失敗，API 會傳回穩定的錯誤，
   而不是編造答案。
 
+## Google 連接器
+
+擁有者核准了對「禁止每位使用者各自持有供應商金鑰」的第二個狹窄例外：**每個帳號的 Google 連線**。使用者指南是 [Google 連接器](./google.md)；本節說明儲存了什麼、如何保護。
+
+- **root 的 OAuth 用戶端**是一筆全域資料列（`connector_oauth_client`）：用戶端 ID、以供應商金鑰加密方式加密的用戶端密鑰、重新導向 URI、啟用開關，以及憑證測試上次通過的時間。它與其他全域設定一樣，所有人可讀、僅 root 可寫。密鑰絕不回傳、記錄，也不會放進 URL 或環境變數，而且只在對 Google 權杖端點的憑證測試通過後才會儲存。
+- **每個帳號的連線**（`connector_connection`）是一筆僅限擁有者、強制 RLS 的資料列：Google 帳號的 subject id、作為標籤的位址、已授予的範圍、以同一種加密方式加密的**更新權杖**，以及狀態。每個帳號最多一筆。權杖絕不回傳、記錄或共用，隨帳號刪除（`ON DELETE CASCADE`），而且只用於該帳號自己的 Gmail 與日曆工具，絕不用於 archive 的 AI 模型呼叫。短效的存取權杖不會儲存。模型永遠看不到權杖。root 無法透過一般 API 查詢讀取其他帳號的連線，連線端點也不帶任何密鑰。
+- **登入身分**（`auth_identity`）把 Google subject id 綁定到一個帳號，讓登入能在還沒有使用者上下文時找到帳號，因此與 `user_session` 一樣不受 RLS 管轄。一個 subject 最多屬於一個帳號，一個帳號最多一個身分。它只會讓已連結、啟用中、非 root 的帳號登入：**沒有自動註冊**，root 只用密碼登入。模擬期間禁止連結，登入與密碼登入使用同一種節流。
+- **OAuth 流程**使用官方的 `google-auth`、`google-auth-oauthlib` 與 `google-api-python-client` 函式庫，絕不自己手寫 OAuth 或 REST。它使用 **PKCE**、一次性的 **`state`**，以及在驗證過的 ID 權杖中檢查的 OpenID **`nonce`**。待處理的請求（`connector_oauth_state`，不受 RLS 管轄）只儲存 state 的 SHA-256、加密的 PKCE verifier、nonce、用途與十分鐘的到期時間；第一次使用即被消耗。流程以短效的 `HttpOnly`、`SameSite=Lax` cookie 綁定到發起它的瀏覽器，且該 cookie 必須與 state 相符。回呼只會以重新導向到固定的內部頁面作答，錯誤代碼來自允許清單，因此不可能成為開放重新導向，也不會反映來自 Google 的文字。失敗的流程所取得的更新權杖會立即撤銷。登入只要求 `openid` 與 `email`；連結則另外要求 Gmail 與日曆範圍。
+- **重新導向 URI** 必須是 `https`（純 `http` 只限 `localhost`），以 `/api/v1/connectors/google/callback` 精確結尾，且不得帶有查詢字串、片段或帳密。
+- **代理工具。**範圍是 `gmail.modify`（讀取、整理、起草、寄出、丟垃圾桶；**郵件永遠不會被永久刪除**，「刪除」就是 Gmail 垃圾桶）與 `calendar.events`。`gmail_send`、`gmail_trash` 與三項日曆寫入一律等待使用者的核准卡片，不受任何其他核准設定影響，卡片會顯示郵件或活動。轉寄只送文字，日曆寫入會通知賓客。日曆與郵件內容被包成不可信的第三方資料（`<google_result ... trust="untrusted">`），所以惡意郵件無法對代理下命令；就算模型仍被誤導，核准關卡也會限制損害。附件只列出、絕不開啟。除非帳號有具備所需範圍的有效連線，否則工具會被隱藏。
+- **中斷連結**會在同一個交易中刪除連線與身分，然後請 Google 撤銷權杖（盡力而為；不論如何權杖都已從 archive 消失）。Google 回報已撤銷或過期的權杖，會把連線標記為需要重新連結並停止工具。root 移除用戶端會停止登入與工具，但不會在 Google 端撤銷權杖。
+- **不儲存：**郵件與活動。它們依需求擷取，只出現在對話中，除非使用者請代理儲存。
+
+殘餘風險與 MCP 相同：使用者若核准了模型依據惡意郵件所寫的郵件或活動，仍可能被誘騙，所以接受核准卡片之前請先閱讀。
+
 ## 供應商金鑰加密
 
-供應商與端點金鑰，以及 MCP 標頭值，都以 Fernet 權杖（PyCA `cryptography`）
+供應商與端點金鑰、MCP 標頭值、Google 用戶端密鑰與 Google 更新權杖，都以 Fernet 權杖（PyCA `cryptography`）
 儲存。主金鑰來自以下三種來源之一：
 
 - **產生的金鑰檔案（預設）。** 未設定 `APSOR_SECRET_KEY` 時，第一次啟動會把
@@ -429,10 +444,14 @@ salt 停止會擋下整個典藏，而不只是 AI 功能。無法還原原本�
    UPDATE web_search_provider_config SET api_key_ciphertext = NULL, api_key_hint = NULL;
    UPDATE web_fetch_provider_config SET api_key_ciphertext = NULL, api_key_hint = NULL;
    UPDATE mcp_server SET headers_encrypted = NULL, key_hint = NULL;
+   DELETE FROM connector_oauth_state;
+   DELETE FROM connector_oauth_client;
+   UPDATE connector_connection SET refresh_token_encrypted = NULL, status = 'revoked',
+     last_error_code = 'google_token_revoked';
    SQL
    ```
 
 3. 正常啟動（`docker compose up -d`）。沒有已儲存的金鑰後，啟動會寫入新的
    salt 並繼續。
 4. root 在設定中重新輸入供應商與端點金鑰，各帳號重新輸入自己 MCP 伺服器的
-   標頭。
+   標頭。root 重新設定 Google 用戶端，各帳號重新連結 Google。

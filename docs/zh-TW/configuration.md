@@ -699,6 +699,16 @@ Exa 針對請求傳回的警告會以 SDK 文件記載的篩選器靜音，因�
 網段項目也會比對內嵌在 IPv4 對映、NAT64、6to4 或 Teredo 位址中的 IPv4 位址；
 6to4 位址即使內嵌公開的 IPv4 位址，也永遠不被視為公開位址。所有帳號讀取同一份清單，只有 root 可以修改。
 
+### Google 連接器
+
+Google 連接器**沒有環境變數，也不在 `.env` 裡設定**。root 在應用程式的**連接器**頁面，用設定精靈完成：
+
+1. root 在 Google Cloud Console 建立類型為 **Web 應用程式**的 OAuth 用戶端，並註冊重新導向 URI `https://<你的主機>/api/v1/connectors/google/callback`（精靈會顯示精確的值，由瀏覽器中的位址組成）。Google 只接受 `localhost` 使用純 `http` 位址。
+2. root 把用戶端 ID 與用戶端密鑰貼進精靈。儲存時會先**對 Google 的權杖端點做憑證測試**；除非 Google 接受這組憑證，否則什麼都不會儲存（`422 google_client_test_failed`）。
+3. 用戶端存在資料庫（`connector_oauth_client`），密鑰以供應商金鑰的加密方式加密。密鑰絕不回傳、也不會再顯示：密鑰欄留空即保留已儲存的。精靈另有**啟用**開關與移除用戶端的方式。
+
+端點為 `GET`、`PUT` 與 `DELETE /api/v1/connectors/google/client`（僅限 root）。之後每個帳號在連接器頁面連結自己的 Google 帳號。要求的範圍是 `openid`、`email`、`gmail.modify` 與 `calendar.events`。包含 Google Cloud Console 端在內的完整逐步指南，請見 [Google 連接器](./google.md)。
+
 ### 常用提示詞
 
 `/settings` 上的 **常用提示詞** 面板會編輯空白 `/chat` 頁面上顯示的捷徑。

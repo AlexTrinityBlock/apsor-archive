@@ -1,0 +1,265 @@
+/**
+ * Approval previews of the agent's Gmail and Google Calendar actions
+ * (`preview.mode === "google_action"`, archive-tools-v44).
+ *
+ * Sending mail, moving a message to Trash, and creating, changing, or deleting
+ * a calendar event always wait for the person. The backend fills the preview
+ * from the tool arguments and, when Google answers, adds what Google holds now:
+ * the saved `draft`, the `original` message of a reply or forward, the
+ * `message` to trash, or the `current` event. Every value is mail or calendar
+ * content written by people and is shown verbatim, never translated.
+ */
+import type { AgentApprovalSchema } from "../generated-apis-types/schemas";
+import { isRecord, numberValue, stringValue, type JsonRecord } from "./types";
+
+export const GOOGLE_ACTIONS = [
+  "gmail_send",
+  "gmail_trash",
+  "calendar_create_event",
+  "calendar_update_event",
+  "calendar_delete_event",
+] as const;
+export type GoogleAction = (typeof GOOGLE_ACTIONS)[number];
+
+export type SendMode = "new" | "reply" | "forward" | "draft";
+
+export interface MailSummary {
+  readonly from: string | null;
+  readonly to: string | null;
+  readonly subject: string | null;
+  readonly date: string | null;
+  readonly snippet: string | null;
+}
+
+export interface MailDraft {
+  readonly to: string | null;
+  readonly cc: string | null;
+  readonly subject: string | null;
+  readonly body: string | null;
+}
+
+export interface EventFields {
+  readonly summary: string | null;
+  readonly start: string | null;
+  readonly end: string | null;
+  readonly allDay: boolean;
+  readonly location: string | null;
+  readonly description: string | null;
+  readonly attendees: readonly string[];
+  readonly timeZone: string | null;
+}
+
+export interface SendPreview {
+  readonly kind: "send";
+  readonly mode: SendMode;
+  readonly to: readonly string[];
+  readonly cc: readonly string[];
+  readonly subject: string | null;
+  readonly body: string;
+  readonly bodyChars: number;
+  readonly bodyTruncated: boolean;
+  readonly draft: MailDraft | null;
+  readonly original: MailSummary | null;
+}
+
+export interface TrashPreview {
+  readonly kind: "trash";
+  readonly messageId: string | null;
+  readonly message: MailSummary | null;
+}
+
+export interface EventPreview {
+  readonly kind: "event";
+  readonly action: "create" | "update" | "delete";
+  readonly calendarId: string;
+  readonly eventId: string | null;
+  /** The fields the agent sets (create) or changes (update). */
+  readonly changes: EventFields;
+  /** The event as Google holds it now (update and delete only). */
+  readonly current: EventFields | null;
+}
+
+export interface GooglePreview {
+  readonly action: string;
+  readonly risk: string | null;
+  /** Google could not be asked for the current state; only arguments show. */
+  readonly incomplete: boolean;
+  readonly detail: SendPreview | TrashPreview | EventPreview | null;
+}
+
+function previewOf(approval: AgentApprovalSchema): JsonRecord {
+  return isRecord(approval.preview) ? approval.preview : {};
+}
+
+function strings(value: unknown): string[] {
+  if (typeof value === "string") {
+    return value.trim() ? [value] : [];
+  }
+  return Array.isArray(value)
+    ? value.flatMap((item) => (typeof item === "string" && item.trim() ? [item] : []))
+    : [];
+}
+
+function text(value: unknown): string | null {
+  return typeof value === "string" && value.length > 0 ? value : null;
+}
+
+function joined(value: unknown): string | null {
+  const items = strings(value);
+  return items.length > 0 ? items.join(", ") : null;
+}
+
+export function isGoogleApproval(approval: AgentApprovalSchema): boolean {
+  return stringValue(previewOf(approval).mode) === "google_action";
+}
+
+function readSendMode(value: unknown): SendMode {
+  return value === "reply" || value === "forward" || value === "draft" ? value : "new";
+}
+
+function readSummary(value: unknown): MailSummary | null {
+  if (!isRecord(value)) return null;
+  return {
+    from: text(value.from),
+    to: text(value.to),
+    subject: text(value.subject),
+    date: text(value.date),
+    snippet: text(value.snippet),
+  };
+}
+
+function readDraft(value: unknown): MailDraft | null {
+  if (!isRecord(value)) return null;
+  return {
+    to: joined(value.to),
+    cc: joined(value.cc),
+    subject: text(value.subject),
+    body: text(value.body),
+  };
+}
+
+function readEvent(value: unknown): EventFields | null {
+  if (!isRecord(value)) return null;
+  return {
+    summary: text(value.summary),
+    start: text(value.start),
+    end: text(value.end),
+    allDay: value.all_day === true,
+    location: text(value.location),
+    description: text(value.description),
+    attendees: strings(value.attendees),
+    timeZone: text(value.time_zone),
+  };
+}
+
+const EMPTY_EVENT: EventFields = {
+  summary: null,
+  start: null,
+  end: null,
+  allDay: false,
+  location: null,
+  description: null,
+  attendees: [],
+  timeZone: null,
+};
+
+function eventAction(action: string): EventPreview["action"] {
+  if (action === "calendar_update_event") return "update";
+  if (action === "calendar_delete_event") return "delete";
+  return "create";
+}
+
+/** Read one Google approval's preview into the shape its card draws. */
+export function readGooglePreview(approval: AgentApprovalSchema): GooglePreview {
+  const preview = previewOf(approval);
+  const action = stringValue(preview.action) ?? approval.tool_name;
+  let detail: GooglePreview["detail"] = null;
+  if (action === "gmail_send") {
+    const body = typeof preview.body === "string" ? preview.body : "";
+    detail = {
+      kind: "send",
+      mode: readSendMode(preview.send_mode),
+      to: strings(preview.to),
+      cc: strings(preview.cc),
+      subject: text(preview.subject),
+      body,
+      bodyChars: numberValue(preview.body_chars) ?? body.length,
+      bodyTruncated: preview.body_truncated === true,
+      draft: readDraft(preview.draft),
+      original: readSummary(preview.original),
+    };
+  } else if (action === "gmail_trash") {
+    detail = {
+      kind: "trash",
+      messageId: text(preview.message_id),
+      message: readSummary(preview.message),
+    };
+  } else if (action.startsWith("calendar_")) {
+    detail = {
+      kind: "event",
+      action: eventAction(action),
+      calendarId: text(preview.calendar_id) ?? "primary",
+      eventId: text(preview.event_id),
+      changes: readEvent(preview.changes) ?? EMPTY_EVENT,
+      current: readEvent(preview.current),
+    };
+  }
+  return {
+    action,
+    risk: stringValue(preview.risk),
+    incomplete: preview.preview_incomplete === true,
+    detail,
+  };
+}
+
+export type EventField = "summary" | "time" | "location" | "attendees" | "description";
+
+export interface EventRow {
+  readonly field: EventField;
+  readonly current: string | null;
+  readonly next: string | null;
+  readonly changed: boolean;
+}
+
+/** A start–end range on one line; either side may be missing. */
+export function timeRange(fields: EventFields): string | null {
+  if (fields.start && fields.end && fields.start !== fields.end) {
+    return `${fields.start} – ${fields.end}`;
+  }
+  return fields.start ?? fields.end;
+}
+
+function attendees(fields: EventFields): string | null {
+  return fields.attendees.length > 0 ? fields.attendees.join(", ") : null;
+}
+
+/**
+ * The "current vs new" rows of an update: every field the agent changes,
+ * with what Google holds now beside it. A create shows only the new column,
+ * a delete only the current one; unchanged fields of an update are kept so
+ * the person still recognizes the event.
+ */
+export function eventRows(preview: EventPreview): EventRow[] {
+  const read: Record<EventField, (fields: EventFields) => string | null> = {
+    summary: (fields) => fields.summary,
+    time: (fields) => {
+      const range = timeRange(fields);
+      return range && fields.timeZone ? `${range} (${fields.timeZone})` : range;
+    },
+    location: (fields) => fields.location,
+    attendees,
+    description: (fields) => fields.description,
+  };
+  const order: EventField[] = ["summary", "time", "location", "attendees", "description"];
+  return order.flatMap((field) => {
+    const current = preview.current ? read[field](preview.current) : null;
+    const proposed = preview.action === "delete" ? null : read[field](preview.changes);
+    if (current === null && proposed === null) {
+      return [];
+    }
+    const changed = preview.action === "update" && proposed !== null && proposed !== current;
+    // An update leaves a field it does not name as it is.
+    const next = preview.action === "update" && proposed === null ? current : proposed;
+    return [{ field, current, next, changed }];
+  });
+}

@@ -60,8 +60,8 @@ bytes go to object storage under an opaque key such as
 
 Everything is tagged with your `user_id`, so no other account can see any of it.
 
-**How the tables group.** The 57 application tables fall into ten groups, which
-are the numbered sections below. The 58th table, `alembic_version`, belongs to
+**How the tables group.** The 61 application tables fall into ten groups, which
+are the numbered sections below. The 62nd table, `alembic_version`, belongs to
 the migration tool.
 
 | # | Group | Tables |
@@ -73,7 +73,7 @@ the migration tool.
 | 5 | Ingestion and maintenance jobs | `file_ingest_job`, `file_index_rebuild_job`, `url_download` |
 | 6 | Paper basket, sharing, and cleanup | `trash_entry`, `file_share`, `storage_cleanup_run`, `storage_cleanup_notice`, `storage_cleanup_tombstone` |
 | 7 | Agent conversations | `agent_conversation`, `agent_entry`, `agent_run`, `agent_approval`, `chat_upload_backfill`, `agent_web_source`, `saved_question` |
-| 8 | Agent tools and integrations | `mcp_server`, `mcp_server_tool`, `mcp_lan_host` |
+| 8 | Agent tools and integrations | `mcp_server`, `mcp_server_tool`, `mcp_lan_host`, `connector_oauth_client`, `connector_connection`, `auth_identity`, `connector_oauth_state` |
 | 9 | Companions and librarians | 19 `companion*` tables |
 | 10 | Providers and global configuration | `chat_provider_config`, `embedding_provider_config`, `web_search_provider_config`, `web_fetch_provider_config`, `provider_error_notice`, `agent_config`, `ingest_config`, `file_index_config`, `vector_search_config`, `system_prompt_section` |
 
@@ -114,9 +114,9 @@ one user's identity into the next request. The session helpers live in
 
 | Class | Tables | Who can read | Who can write |
 |-------|--------|--------------|---------------|
-| **Private, owner-only** | most archive, memory, job, agent, MCP, and companion tables | the owning account | the owning account |
-| **Authentication** | `app_user`, `user_session` | outside RLS (see below) | the auth service and root account management |
-| **Global configuration** | provider tables, `agent_config`, `ingest_config`, `file_index_config`, `vector_search_config`, `system_prompt_section`, `provider_error_notice`, `mcp_lan_host`, and the companion world tables | every signed-in request | root only |
+| **Private, owner-only** | most archive, memory, job, agent, MCP, Google connection (`connector_connection`), and companion tables | the owning account | the owning account |
+| **Authentication** | `app_user`, `user_session`, `auth_identity`, `connector_oauth_state` | outside RLS (see below) | the auth service and root account management |
+| **Global configuration** | provider tables, `agent_config`, `ingest_config`, `file_index_config`, `vector_search_config`, `system_prompt_section`, `provider_error_notice`, `mcp_lan_host`, `connector_oauth_client`, and the companion world tables | every signed-in request | root only |
 | **Root-only** | `storage_cleanup_run` | root only | root only |
 | **Admin-managed private** | `companion_account_policy`, `companion_user_config`, `companion_admin_story_override` | the owning account (read-only) | root, under the companion admin scope |
 | **Audit** | `companion_admin_access_log` | root, under the companion admin scope | append-only insert by root, under the companion admin scope |
@@ -151,10 +151,10 @@ stay `ON DELETE RESTRICT`, and the root account cannot be deleted.
 
 ### Authentication tables outside RLS
 
-`app_user` and `user_session` deliberately have no RLS. Signing in has to look up
+`app_user`, `user_session`, `auth_identity`, and `connector_oauth_state` deliberately have no RLS. Signing in has to look up
 a username and then a session cookie before any user context exists, so the
 database cannot yet know "who is asking". These tables hold identity rather than
-archive content. A session stores only the SHA-256 hash of its cookie token. The
+archive content. A session stores only the SHA-256 hash of its cookie token, and a pending Google sign-in stores only the hash of its `state`. The
 code paths that touch these tables are small and live in the auth module.
 
 ### Global configuration tables
@@ -945,7 +945,7 @@ image that could not be moved keeps its old `{id, ...}` shape.
 
 ## 8. Agent tools and integrations
 
-*Remote tool servers (MCP) that an account connected for its agent.*
+*Remote tool servers (MCP) and the Google account that an account connected for its agent.*
 
 **MCP** (Model Context Protocol) is a standard way for an assistant to call
 tools on an outside server. Each account may connect remote Streamable HTTP MCP
@@ -1004,6 +1004,63 @@ mcp_server 1 --- * mcp_server_tool        mcp_lan_host (global allowlist)
   metadata addresses stay blocked regardless.
 - **Columns:** `pattern` (a host name, IP address, or CIDR network, unique, up to
   253 characters), `note` (up to 200).
+
+### Google connector tables
+
+Four tables back the [Google connector](./google.md): root's OAuth client, each
+account's linked Google account, the sign-in identity, and the pending
+authorization requests.
+
+```text
+connector_oauth_client (global, one row)
+app_user 1 --- 0..1 connector_connection   (owner-only, refresh token encrypted)
+app_user 1 --- 0..1 auth_identity          (outside RLS, Google sign-in lookup)
+app_user 1 --- * connector_oauth_state     (outside RLS, ten-minute pending requests)
+```
+
+### `connector_oauth_client`
+
+- **Purpose:** the deployment's Google OAuth client, set up by root in the wizard.
+- **Access:** global; read by all (the login page needs to know whether to offer
+  Google), written only by root (`connector_oauth_client_read`,
+  `connector_oauth_client_root_write`).
+- **Columns:** `provider` (`google`, unique), `client_id`, `client_secret_encrypted`
+  (the provider-key cipher; never returned), `redirect_uri` (up to 2048
+  characters), `enabled`, `verified_at` (when the credential test last passed).
+
+### `connector_connection`
+
+- **Purpose:** one account's linked Google account.
+- **Access:** owner only, forced RLS (`connector_connection_owner`).
+- **Columns:** `provider` (`google`), `external_account_id` (the Google subject),
+  `account_label` (the address), `scopes` (text array), `refresh_token_encrypted`
+  (never returned or logged), `status` (`active`, `revoked`, or `error`),
+  `last_error_code`, `connected_at`.
+- **Invariants:** unique `(user_id, provider)`. `user_id` references `app_user`
+  with `ON DELETE CASCADE`, so deleting the account deletes the token.
+
+### `auth_identity`
+
+- **Purpose:** binds a Google subject to one account so sign-in can find the
+  account before a user context exists.
+- **Access:** outside RLS, like `app_user` and `user_session`; touched only by the
+  connector and auth code paths.
+- **Columns:** `user_id` (`ON DELETE CASCADE`), `provider`, `subject`.
+- **Invariants:** unique `(provider, subject)` and unique `(user_id, provider)`:
+  one Google account belongs to at most one archive account, and an account has
+  at most one.
+
+### `connector_oauth_state`
+
+- **Purpose:** the pending authorization requests of a link or a sign-in.
+- **Access:** outside RLS, like `user_session`, because a sign-in starts before
+  any user context exists.
+- **Columns:** `state_hash` (SHA-256 of the state, unique; the state itself is
+  never stored), `provider`, `purpose` (`link` or `login`), `user_id` (required
+  for `link`, `ON DELETE CASCADE`), `code_verifier_encrypted` (the PKCE
+  verifier), `nonce`, `expires_at` (ten minutes after creation), `consumed_at`.
+- **Invariants:** a row is single use. Consumed or expired rows older than an
+  hour are removed opportunistically.
 
 ---
 

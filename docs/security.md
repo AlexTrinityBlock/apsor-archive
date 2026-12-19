@@ -476,9 +476,76 @@
 - AI calls happen for summaries and agent turns. If the provider fails, the API
   returns a stable error instead of inventing an answer.
 
+## Google connector
+
+The owner approved a second narrow exception to the per-user provider-key
+ban: **per-account Google connections**. The user guide is
+[Google connector](./google.md); this section is what is stored and how it is
+protected.
+
+- **Root's OAuth client** is one global row (`connector_oauth_client`): the
+  client ID, the client secret encrypted with the provider-key cipher, the
+  redirect URI, an enabled switch, and when its credential test last passed.
+  It is read-all and root-write like other global configuration. The secret is
+  never returned, logged, or placed in a URL or an environment variable, and it
+  is saved only after a credential test against Google's token endpoint.
+- **Each account's connection** (`connector_connection`) is one owner-only row
+  under forced RLS: the Google account's subject id, its address as a label,
+  the granted scopes, the **refresh token encrypted** with the same cipher, and
+  a status. At most one per account. The token is never returned, logged, or
+  shared, is deleted with the account (`ON DELETE CASCADE`), and is used only for
+  that account's own Gmail and Calendar tools, never for the archive's AI model
+  calls. Access tokens are short-lived and are not stored. The model never sees
+  a token. Root cannot read another account's connection through normal API
+  queries, and the connection endpoints carry no secret.
+- **Sign-in identity** (`auth_identity`) binds a Google subject id to one account
+  so sign-in can find the account before a user context exists, so like
+  `user_session` it sits outside RLS. One subject belongs to at most one account
+  and an account has at most one identity. It only signs in an already linked,
+  active, non-root account: **there is no automatic sign-up**, and root signs in
+  only with its password. Linking is refused while impersonating, and sign-in
+  uses the same throttle as password login.
+- **The OAuth flow** uses the official `google-auth`, `google-auth-oauthlib`, and
+  `google-api-python-client` libraries, never hand-written OAuth or REST. It uses
+  **PKCE**, a single-use **`state`**, and an OpenID **`nonce`** that is checked
+  in the verified ID token. The pending request (`connector_oauth_state`, outside
+  RLS) stores only the SHA-256 of the state, the PKCE verifier encrypted, the
+  nonce, the purpose, and a ten-minute expiry; it is consumed on first use. The
+  flow is bound to the browser that started it by a short-lived `HttpOnly`,
+  `SameSite=Lax` cookie that must match the state. The callback answers only with
+  a redirect to a fixed internal page, with an error code from an allowlist, so
+  it can never be an open redirect or reflect text from Google. A refresh token
+  that a failed flow received is revoked at once. Sign-in asks only for `openid`
+  and `email`; linking asks for the Gmail and Calendar scopes as well.
+- **Redirect URI** must be `https` (plain `http` only for `localhost`), end in
+  exactly `/api/v1/connectors/google/callback`, and carry no query, fragment, or
+  credentials.
+- **Agent tools.** The scopes are `gmail.modify` (read, organize, draft, send,
+  trash; **mail is never permanently deleted**, "delete" is Gmail's Trash) and
+  `calendar.events`. `gmail_send`, `gmail_trash`, and the three calendar writes
+  always wait for the person's approval card, independent of any other approval
+  setting, and the card shows the message or event. Forwarding sends text only
+  and calendar writes notify guests. Calendar and mail content is wrapped as
+  untrusted third-party data (`<google_result ... trust="untrusted">`), so a
+  hostile email cannot give the agent orders; the approval gate is what limits
+  the damage if the model is misled anyway. Attachments are listed, never opened.
+  A tool is hidden unless the account has an active connection with the scope it
+  needs.
+- **Disconnecting** deletes the connection and the identity in one transaction and
+  then asks Google to revoke the token (best effort; the token is gone from the
+  archive either way). A token Google reports as revoked or expired marks the
+  connection for reconnecting and stops the tools. Root removing the client
+  stops sign-in and the tools but does not revoke tokens at Google.
+- **Not stored:** mail and events. They are fetched on demand and appear only in
+  the conversation, unless the person asks the agent to save something.
+
+Residual risk, as with MCP: a person who approves a message or event the model
+wrote on the strength of a hostile email can still be tricked, so read approval
+cards before accepting them.
+
 ## Provider-key encryption
 
-Provider and endpoint keys and MCP header values are stored as Fernet tokens
+Provider and endpoint keys, MCP header values, the Google client secret, and Google refresh tokens are stored as Fernet tokens
 (PyCA `cryptography`). The master key comes from one of three sources:
 
 - **Generated key file (default).** With `APSOR_SECRET_KEY` unset, the first
@@ -555,10 +622,15 @@ keys either.
    UPDATE web_search_provider_config SET api_key_ciphertext = NULL, api_key_hint = NULL;
    UPDATE web_fetch_provider_config SET api_key_ciphertext = NULL, api_key_hint = NULL;
    UPDATE mcp_server SET headers_encrypted = NULL, key_hint = NULL;
+   DELETE FROM connector_oauth_state;
+   DELETE FROM connector_oauth_client;
+   UPDATE connector_connection SET refresh_token_encrypted = NULL, status = 'revoked',
+     last_error_code = 'google_token_revoked';
    SQL
    ```
 
 3. Start normally (`docker compose up -d`). With no stored keys left, the start
    writes a new salt and continues.
 4. Root re-enters the provider and endpoint keys in Settings, and each account
-   re-enters the headers of its MCP servers.
+   re-enters the headers of its MCP servers. Root sets up the Google client again
+   and each account reconnects Google.

@@ -157,6 +157,7 @@ from app.module.agent.domain.summary_parts_domain import build_model_compaction_
 from app.module.agent.domain.system_entry_domain import build_system_data, build_system_model
 from app.module.agent.domain.time_context_domain import current_time_block, resolve_timezone
 from app.module.agent.domain.tool_catalog import (
+    GOOGLE_APPROVAL_TOOL_NAMES,
     MCP_TOOL_NAMES,
     PROMPT_VERSION,
     TOOLS_VERSION,
@@ -244,6 +245,7 @@ from app.module.agent.schema.agent_schema import (
 from app.module.agent.service.context_token_meter import ContextMeasure, ContextTokenMeter
 from app.module.agent.service.file_approval import DECLINED_CODE as FILE_DECLINED_CODE
 from app.module.agent.service.file_approval import DECLINED_DETAIL as FILE_DECLINED_DETAIL
+from app.module.agent.service.google_tools import static_approval_preview as google_static_preview
 from app.module.agent.service.system_prompt_service import SystemPromptService
 from app.module.agent.service.tool_registry import (
     TOOL_ARGUMENT_ERROR_CODES,
@@ -1606,6 +1608,31 @@ class AgentService:
         cache[run_id] = reasons
         return reasons
 
+    async def _unavailable_google_reasons(self, run_id: int) -> dict[str, str]:
+        """The Gmail and Calendar tools this account cannot use, once per run.
+
+        Read in a short owner-scoped session through the tool registry; a
+        registry without the Google port (a bare test service) withholds none
+        of them, because it has none to offer.
+        """
+        cache: dict[int, dict[str, str]] = self.__dict__.setdefault("_google_unavailable", {})
+        cached = cache.get(run_id)
+        if cached is not None:
+            return cached
+        registry = getattr(self, "tool_registry", None)
+        lookup = getattr(registry, "google_withheld", None)
+        reasons: dict[str, str] = dict(await lookup()) if lookup is not None else {}
+        cache[run_id] = reasons
+        return reasons
+
+    async def _google_preview(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        """The approval card of a Google action (what Google holds now, when readable)."""
+        preview = getattr(self.tool_registry, "google_preview", None)
+        if preview is None:
+            return google_static_preview(name, arguments)
+        result: dict[str, Any] = await preview(name, arguments)
+        return result
+
     async def _file_change_preview(
         self,
         name: str,
@@ -1647,6 +1674,7 @@ class AgentService:
         latest = latest_tool_definitions(context.tools, companion=_has_companion_persona(context))
         reasons = dict(await self._unavailable_tool_reasons(run_id))
         reasons.update(await self._unavailable_mcp_reasons(run_id))
+        reasons.update(await self._unavailable_google_reasons(run_id))
         # A run that never resolved its speaker (or a bare test service) falls
         # back to the frozen persona in the context.
         active = getattr(self, "_companion_active", None)
@@ -3199,6 +3227,7 @@ class AgentService:
                         if (
                             call.name in MCP_CALL_TOOLS
                             or call.name in FILE_CHANGE_TOOLS
+                            or call.name in GOOGLE_APPROVAL_TOOL_NAMES
                             or self.config.save_memory_requires_approval
                         ):
                             validated, validation_error = self.tool_registry.validate_arguments(
@@ -3226,6 +3255,10 @@ class AgentService:
                                     continue
                                 if preview is not None:
                                     file_previews[index] = preview
+                            elif call.name in GOOGLE_APPROVAL_TOOL_NAMES:
+                                file_previews[index] = await self._google_preview(
+                                    call.name, validated or {}
+                                )
                             approval_specs.append((index, call, validated or {}))
                             continue
                         # The human gate is disabled for this run snapshot. The
@@ -5565,6 +5598,8 @@ def _approval_preview(
     """Build a bounded, human-readable preview for the approval card."""
     if tool_name in MCP_CALL_TOOLS:
         return _mcp_approval_preview(tool_name, arguments)
+    if tool_name in GOOGLE_APPROVAL_TOOL_NAMES:
+        return google_static_preview(tool_name, arguments)
     raw_content = arguments.get("content")
     content = raw_content if isinstance(raw_content, str) else ""
     raw_supersedes = arguments.get("supersedes")
@@ -5621,6 +5656,8 @@ def _rejection_outcome(tool_name: str, approval_id: int) -> ToolOutcome:
         return _mcp_rejection_outcome(tool_name, approval_id)
     if tool_name in FILE_CHANGE_TOOLS:
         return _file_change_rejection_outcome(tool_name, approval_id)
+    if tool_name in GOOGLE_APPROVAL_TOOL_NAMES:
+        return _google_rejection_outcome(tool_name, approval_id)
     detail = "The user rejected the proposed memory action. No memory was saved or deprecated."
     return ToolOutcome(
         content=f"<error{attributes({'code': 'memory_rejected'})}>{xml_text(detail)}</error>",
@@ -5671,6 +5708,27 @@ def _file_change_rejection_outcome(tool_name: str, approval_id: int) -> ToolOutc
         },
         status="error",
         error_code=FILE_DECLINED_CODE,
+    )
+
+
+def _google_rejection_outcome(tool_name: str, approval_id: int) -> ToolOutcome:
+    """The person declined a Google action: nothing was sent or changed."""
+    detail = (
+        "The person declined this Google action. Nothing was sent or changed; do not "
+        "try it again unless they ask."
+    )
+    code = "google_action_rejected"
+    return ToolOutcome(
+        content=f"<error{attributes({'code': code})}>{xml_text(detail)}</error>",
+        data={
+            "tool": tool_name,
+            "status": "error",
+            "error_code": code,
+            "detail": detail,
+            "approval_id": approval_id,
+        },
+        status="error",
+        error_code=code,
     )
 
 
