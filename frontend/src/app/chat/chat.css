@@ -3497,25 +3497,50 @@ ul.chat-memory-step__ids {
   padding: 2px 0 3px;
 }
 
+/*
+ * An attachment card: media | name over status | remove. The remove button
+ * owns the third grid column, so neither text line can run under it.
+ */
 .chat-attachment-chip {
   position: relative;
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr) 24px;
+  width: 232px;
+  max-width: 100%;
+  min-height: 50px;
+  align-items: center;
+  column-gap: 9px;
+  padding: 6px 4px 6px 6px;
+  overflow: hidden;
+  background: var(--mono-card-warm);
+  border: 0.7px solid var(--mono-grid);
+  border-radius: 6px;
+}
+
+.chat-attachment-chip--uploading,
+.chat-attachment-chip--processing {
+  background: var(--mono-paper);
+}
+
+.chat-attachment-chip--error {
+  border-color: var(--accent-seal);
+}
+
+.chat-attachment-chip__media {
   display: flex;
-  width: 64px;
-  height: 64px;
+  width: 36px;
+  height: 36px;
   align-items: center;
   justify-content: center;
   overflow: hidden;
-  background: var(--mono-card-warm);
+  color: var(--mono-muted);
+  background: var(--mono-paper);
   border: 0.7px solid var(--mono-grid);
   border-radius: 4px;
 }
 
-.chat-attachment-chip--file {
-  width: auto;
-  min-width: 96px;
-  max-width: 180px;
-  justify-content: flex-start;
-  padding: 0 26px 0 10px;
+.chat-attachment-chip--error .chat-attachment-chip__media {
+  color: var(--accent-seal);
 }
 
 .chat-attachment-chip__thumb {
@@ -3524,88 +3549,114 @@ ul.chat-memory-step__ids {
   object-fit: cover;
 }
 
-.chat-attachment-chip__file {
+.chat-attachment-chip--uploading .chat-attachment-chip__thumb {
+  opacity: 0.55;
+}
+
+.chat-attachment-chip__text {
   display: flex;
   min-width: 0;
   flex-direction: column;
-  gap: 3px;
+  gap: 2px;
 }
 
-.chat-attachment-chip__name {
+.chat-attachment-chip__name,
+.chat-attachment-chip__status {
   overflow: hidden;
-  color: var(--mono-ink);
-  font-size: 11.5px;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-.chat-attachment-chip__type {
-  color: var(--mono-muted);
-  font-family: var(--mono-font-mono);
-  font-size: 11px;
-  letter-spacing: 0.02em;
-}
-
-.chat-attachment-chip--file .chat-attachment-chip__state {
-  position: absolute;
-  right: 6px;
-  bottom: 6px;
-}
-
-.chat-attachment-chip--error {
-  border-color: var(--accent-seal);
-}
-
-.chat-attachment-chip--processing {
-  background: var(--mono-paper);
-}
-
-.chat-attachment-chip--uploading {
-  background: var(--mono-paper);
-}
-
-.chat-attachment-chip__state {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--mono-muted);
-}
-
-.chat-attachment-chip__progress {
+.chat-attachment-chip__name {
   color: var(--mono-ink);
-  font-family: var(--mono-font-mono);
+  font-size: 12.5px;
+  line-height: 1.35;
+}
+
+.chat-attachment-chip__status {
+  color: var(--mono-l3);
   font-size: 11px;
   font-variant-numeric: tabular-nums;
-  letter-spacing: 0.02em;
+  line-height: 1.35;
+}
+
+.chat-attachment-chip--error .chat-attachment-chip__status {
+  color: var(--accent-seal-deep);
+}
+
+.chat-attachment-chip__track {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 2px;
+  overflow: hidden;
+  background: var(--mono-grid);
 }
 
 .chat-attachment-chip__bar {
-  position: absolute;
-  bottom: 0;
-  left: 0;
-  height: 3px;
+  display: block;
+  width: 0;
+  height: 100%;
   background: var(--mono-ink);
   transition: width 120ms linear;
 }
 
+.chat-attachment-chip__track--indeterminate .chat-attachment-chip__bar {
+  width: 35%;
+  animation: url-download-slide 1.2s ease-in-out infinite;
+}
+
 .chat-attachment-chip__remove {
-  position: absolute;
-  top: 2px;
-  right: 2px;
   display: inline-flex;
-  width: 18px;
-  height: 18px;
+  width: 24px;
+  height: 24px;
   align-items: center;
   justify-content: center;
+  align-self: start;
   padding: 0;
-  color: var(--mono-paper);
-  background: rgba(20, 20, 20, 0.72);
+  color: var(--mono-muted);
+  background: transparent;
   border: 0;
   border-radius: 50%;
+  cursor: pointer;
 }
 
 .chat-attachment-chip__remove:hover {
+  color: var(--mono-paper);
   background: var(--accent-seal);
+}
+
+.chat-attachment-chip__remove:focus-visible {
+  outline: 2px solid var(--accent-seal);
+  outline-offset: -2px;
+}
+
+/* Phones keep the chips on one scrolling row so the composer stays short. */
+@media (max-width: 560px) {
+  .chat-composer__attachments {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    overscroll-behavior-x: contain;
+    scrollbar-width: thin;
+  }
+
+  .chat-attachment-chip {
+    flex: none;
+    width: 208px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-attachment-chip__bar {
+    transition: none;
+  }
+
+  .chat-attachment-chip__track--indeterminate .chat-attachment-chip__bar {
+    width: 100%;
+    animation: none;
+    opacity: 0.4;
+  }
 }
 
 .chat-image {

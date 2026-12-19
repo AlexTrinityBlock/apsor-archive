@@ -620,6 +620,7 @@ export function ChatPage() {
         status: "uploading",
         fileName: item.file.name,
         mimeType: item.file.type,
+        sizeBytes: item.file.size,
         progress: 0,
         ingestPct: null,
         previewUrl: isChatImageFile(item.file)
