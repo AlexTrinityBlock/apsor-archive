@@ -117,7 +117,7 @@ async def _reset(
     password: str | None,
     stdout: TextIO,
 ) -> int:
-    database = Database(settings.database_url)
+    database = Database(settings.database_url, direct_url=settings.direct_database_url)
     try:
         async with database.public_session() as session:
             result = await build_root_account_service(session, settings).reset_root_password(
@@ -150,7 +150,7 @@ async def _reset(
 
 
 async def _init(settings: Settings, *, username: str | None, stdout: TextIO) -> int:
-    database = Database(settings.database_url)
+    database = Database(settings.database_url, direct_url=settings.direct_database_url)
     try:
         async with database.public_session() as session:
             result = await build_root_account_service(session, settings).initialize_root(
@@ -207,7 +207,7 @@ def run(
     if arguments.command == "show-initial-root-password":
         return asyncio.run(_show(resolved, stdout=out))
     if arguments.command == "init-root" and resolved.run_migrations:
-        upgrade_to_head(resolved.database_url)
+        upgrade_to_head(resolved.direct_database_url)
     # Alembic resets logging; configure it afterwards so the audit line is kept.
     configure_logging(debug=resolved.debug)
     if arguments.command == "init-root":

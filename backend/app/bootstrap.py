@@ -105,7 +105,9 @@ async def open_process_state(state: State, settings: Settings) -> None:
         max_workers=settings.cpu_workers, thread_name_prefix="apsor-cpu"
     )
     state.cpu_runner = executor_cpu_runner(state.cpu_pool)
-    state.db = Database(settings.database_url, echo=settings.debug)
+    state.db = Database(
+        settings.database_url, direct_url=settings.direct_database_url, echo=settings.debug
+    )
     state.cache = build_cache(settings.cache_url)
     state.progress_bus = build_progress_bus(settings.cache_url)
     # Live events of headless agent runs (worker -> attach endpoint).

@@ -22,6 +22,7 @@ docker compose -f ../docker-compose.dev.yml up -d --wait
 Default settings:
 
 - `APSOR_DATABASE_URL=postgresql+psycopg://apsor:apsor@127.0.0.1:55432/apsor_archive`
+- `APSOR_DATABASE_DIRECT_URL` is empty, which means `APSOR_DATABASE_URL`; set it to a direct PostgreSQL URL when `APSOR_DATABASE_URL` goes through PgBouncer (see `docs/deployment.md`)
 - `APSOR_CACHE_URL=redis://127.0.0.1:56379/0`
 - `APSOR_DATA_DIR=backend/data`
 - `APSOR_STATIC_DIR` defaults to the repository's `frontend/dist`

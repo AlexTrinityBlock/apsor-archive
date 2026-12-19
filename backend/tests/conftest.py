@@ -83,6 +83,16 @@ TEST_WORKER_ID = os.environ.get("PYTEST_XDIST_WORKER", "main")
 TEMPLATE_DATABASE_NAME = f"{_TEST_STEM}_{TEST_RUN_ID}_tpl{_TEST_SUFFIX}"
 TEST_DATABASE_NAME = f"{_TEST_STEM}_{TEST_RUN_ID}_{TEST_WORKER_ID}{_TEST_SUFFIX}"
 TEST_DATABASE_URL = f"{_SERVER_URL}/{TEST_DATABASE_NAME}"
+# APSOR_TEST_PGBOUNCER_PORT routes the application's pooled engine through a
+# local PgBouncer (transaction mode, a wildcard ``[databases]`` entry for this
+# cluster) on 127.0.0.1. Fixture maintenance and the application's direct
+# engine still connect to PostgreSQL itself.
+TEST_PGBOUNCER_PORT = os.environ.get("APSOR_TEST_PGBOUNCER_PORT", "").strip()
+TEST_POOLED_DATABASE_URL = (
+    f"postgresql+psycopg://apsor:apsor@127.0.0.1:{int(TEST_PGBOUNCER_PORT)}/{TEST_DATABASE_NAME}"
+    if TEST_PGBOUNCER_PORT
+    else None
+)
 # Every database this naming scheme creates; ``run`` identifies its pytest run.
 _RUN_DATABASE_PATTERN = re.compile(
     rf"^{re.escape(_TEST_STEM)}_(?P<run>[0-9a-f]{{12}})_(?:tpl|main|gw[0-9]+){_TEST_SUFFIX}$"
@@ -1189,7 +1199,8 @@ def settings(tmp_path: Path) -> Settings:
     """Settings that point at the test database and disable external AI."""
     return Settings(
         _env_file=None,
-        database_url=TEST_DATABASE_URL,
+        database_url=TEST_POOLED_DATABASE_URL or TEST_DATABASE_URL,
+        database_direct_url=TEST_DATABASE_URL,
         data_dir=tmp_path,
         # Never let a developer .env or secret file point tests at object storage.
         storage_backend="local",

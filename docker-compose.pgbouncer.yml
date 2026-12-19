@@ -1,0 +1,54 @@
+# Connection pooling option: PgBouncer in transaction mode between the api and
+# worker and PostgreSQL. Off by default; production uses about 16 of the 50
+# PostgreSQL connections without it.
+#
+# The api and worker send ordinary traffic through `pgbouncer` and keep a
+# direct URL to `db` (APSOR_DATABASE_DIRECT_URL) for the work that needs one
+# server connection for its whole life: startup migrations and HNSW index
+# maintenance, which hold session-level advisory locks.
+#
+# Before the first start, write the PgBouncer user list from the database's
+# stored SCRAM secret (no plaintext password, gitignored):
+#   docker compose exec -T db psql -U apsor -d apsor_archive -Atc \
+#     "SELECT format('\"%s\" \"%s\"', rolname, rolpassword) FROM pg_authid WHERE rolname = 'apsor'" \
+#     > secrets/pgbouncer_userlist.txt
+#   chmod 644 secrets/pgbouncer_userlist.txt
+#
+# Turn it on in .env (keep any embedding override in the list):
+#   COMPOSE_FILE=docker-compose.yml:docker-compose.pgbouncer.yml
+# then `docker compose up -d`. See docs/deployment.md.
+services:
+  pgbouncer:
+    # CloudNativePG's PgBouncer image (Debian, PGDG packages, non-root),
+    # pinned by version and multi-arch index digest.
+    image: ghcr.io/cloudnative-pg/pgbouncer:1.26.2@sha256:8f0205cc5aa3d5ee98a28183f41459a4d47cf83c7fa1a9b93ee19734d5c3e18d
+    command: ["/etc/pgbouncer/apsor.ini"]
+    mem_limit: 64m
+    volumes:
+      - ./docker/pgbouncer/pgbouncer.ini:/etc/pgbouncer/apsor.ini:ro
+      - ./secrets/pgbouncer_userlist.txt:/etc/pgbouncer/userlist.txt:ro
+    expose:
+      - "6432"
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-p", "6432", "-d", "apsor_archive"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  api:
+    environment: &pooled-database-env
+      APSOR_DATABASE_URL: postgresql+psycopg://apsor:apsor@pgbouncer:6432/apsor_archive
+      APSOR_DATABASE_DIRECT_URL: postgresql+psycopg://apsor:apsor@db:5432/apsor_archive
+    depends_on:
+      pgbouncer:
+        condition: service_healthy
+
+  worker:
+    environment: *pooled-database-env
+    depends_on:
+      pgbouncer:
+        condition: service_healthy

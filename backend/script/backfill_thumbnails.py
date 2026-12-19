@@ -69,7 +69,7 @@ def _parse_args(argv: Sequence[str] | None) -> _Arguments:
 
 async def _run(arguments: _Arguments) -> None:
     settings: Settings = get_settings()
-    database = Database(settings.database_url)
+    database = Database(settings.database_url, direct_url=settings.direct_database_url)
     cache = build_cache(settings.cache_url)
     try:
         cipher = SecretCipher.from_settings(settings)
