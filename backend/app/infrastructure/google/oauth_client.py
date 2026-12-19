@@ -42,7 +42,8 @@ from app.module.connector.protocol.connector_protocol import ClientTestOutcome
 logger = logging.getLogger(__name__)
 
 GOOGLE_AUTH_URI = "https://accounts.google.com/o/oauth2/auth"
-GOOGLE_TOKEN_URI = "https://oauth2.googleapis.com/token"  # nosec B105 - a public URL
+# A public endpoint, not a credential.
+GOOGLE_TOKEN_URI = "https://oauth2.googleapis.com/token"  # nosec B105
 GOOGLE_REVOKE_URI = "https://oauth2.googleapis.com/revoke"
 TOKEN_TIMEOUT_SECONDS = 15.0
 CERTS_TIMEOUT_SECONDS = 10.0

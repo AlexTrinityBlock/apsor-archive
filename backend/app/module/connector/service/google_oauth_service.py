@@ -288,10 +288,13 @@ class GoogleOAuthService:
                 token_encrypted = existing.refresh_token_encrypted
             else:
                 raise GoogleNoRefreshTokenError()
+            # Revoking a token ends the whole grant of that Google account, so
+            # the old token is handed back only when another Google account
+            # replaces it; a relink of the same account must keep its new grant.
             if (
                 existing is not None
                 and existing.refresh_token_encrypted
-                and existing.refresh_token_encrypted != token_encrypted
+                and existing.external_account_id != subject
             ):
                 replaced = existing.refresh_token_encrypted
             await repository.save_connection(
