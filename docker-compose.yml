@@ -16,7 +16,6 @@ x-embedding-env: &embedding-env
 # Agent and ingestion tuning shared by the API and the worker; set the values
 # in .env (docs/configuration.md). Empty or unset keeps each default.
 x-agent-env: &agent-env
-  APSOR_AGENT_TOOL_SEARCH_ENABLED: ${APSOR_AGENT_TOOL_SEARCH_ENABLED:-false}
   APSOR_CONTEXTUAL_RETRIEVAL_CONCURRENCY: ${APSOR_CONTEXTUAL_RETRIEVAL_CONCURRENCY:-4}
 
 x-storage-env: &storage-env

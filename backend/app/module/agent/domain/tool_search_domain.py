@@ -1,9 +1,9 @@
-"""Tool search: three meta tools in place of the whole tool list (experimental).
+"""Tool search: three meta tools in place of the whole tool list.
 
-With ``APSOR_AGENT_TOOL_SEARCH_ENABLED`` the provider is sent only
-``search_tools``, ``get_tools``, and ``call_tool``. Every offered built-in tool
-and every usable MCP tool of the account is a searchable entry with an id: a
-built-in tool's id is its name, an MCP tool's is ``mcp.<server>.<tool>``.
+The provider is always sent only ``search_tools``, ``get_tools``, and
+``call_tool``. Every offered built-in tool and every usable MCP tool of the
+account is a searchable entry with an id: a built-in tool's id is its name, an
+MCP tool's is ``mcp.<server>.<tool>``.
 
 Ranking reuses the archive's rule unchanged: the vector order (dot product of
 fp16 unit vectors), BM25 over the pool's index texts with the CJK fallback,

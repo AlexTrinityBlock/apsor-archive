@@ -1,7 +1,9 @@
-"""The offered tool definitions stay small and say only how to call a tool.
+"""The tool definitions stay small and say only how to call a tool.
 
 archive-tools-v41 trimmed the catalog from about 42,800 to about 25,200 JSON
-characters. Every request carries it, so a budget keeps it from creeping back.
+characters. Every request carries only the three tool search meta tools, which
+have their own small budget; the catalog itself is what the model reads through
+get_tools and what search_tools ranks, so a budget keeps it from creeping back.
 A description says when to use the tool, what its arguments mean, and which
 combinations are allowed; error codes, repair hints, and the fields a result
 returns are explained by the result itself when it arrives.
@@ -15,9 +17,15 @@ import pytest
 
 from app.infrastructure.ai.token_counting import tools_text
 from app.module.agent.domain.tool_catalog import TOOLS_VERSION, tool_definitions
+from app.module.agent.domain.tool_search_domain import (
+    SEARCH_TOOLS_LIMIT_MAX,
+    meta_tool_definitions,
+)
 
-# The whole offered catalog, serialized as the token counter reads it.
+# The whole searchable catalog, serialized as the token counter reads it.
 TOOL_DEFINITIONS_MAX_CHARS = 30_000
+# The meta tools every request carries (about 1,600 characters).
+META_TOOL_DEFINITIONS_MAX_CHARS = 2_500
 
 # Error codes and result-only fields a description must never name.
 RESULT_ONLY_TERMS = (
@@ -76,10 +84,15 @@ def _descriptions(value: Any) -> list[str]:
 
 
 @pytest.mark.parametrize("companion", [False, True])
-def test_the_offered_tool_definitions_stay_within_the_budget(companion: bool) -> None:
+def test_the_tool_definitions_stay_within_the_budget(companion: bool) -> None:
     assert TOOLS_VERSION == "archive-tools-v43"
     size = len(tools_text(tool_definitions(companion=companion)))
     assert size < TOOL_DEFINITIONS_MAX_CHARS, size
+
+
+def test_the_meta_tools_every_request_carries_stay_within_their_budget() -> None:
+    size = len(tools_text(meta_tool_definitions(SEARCH_TOOLS_LIMIT_MAX)))
+    assert size < META_TOOL_DEFINITIONS_MAX_CHARS, size
 
 
 @pytest.mark.parametrize("companion", [False, True])
