@@ -6,6 +6,7 @@ import {
   diffLines,
   isDeclined,
   isFileApprovalTool,
+  readDownloadPreview,
   readMovePreview,
   readTrashPreview,
   readWritePreview,
@@ -37,6 +38,7 @@ describe("file approval previews", () => {
     expect(isFileApprovalTool("text_edit")).toBe(true);
     expect(isFileApprovalTool("move_file_directory")).toBe(true);
     expect(isFileApprovalTool("trash")).toBe(true);
+    expect(isFileApprovalTool("download_url")).toBe(true);
     expect(isFileApprovalTool("save_memory")).toBe(false);
     expect(isDeclined("declined_by_user")).toBe(true);
     expect(isDeclined("memory_rejected")).toBe(false);
@@ -158,5 +160,45 @@ describe("file approval previews", () => {
       ),
     );
     expect(restoring).toMatchObject({ action: "restore", ref: "F7", renamedFiles: 2 });
+  });
+});
+
+describe("readDownloadPreview", () => {
+  test("reads the url_download preview", () => {
+    const preview = readDownloadPreview(
+      approval(
+        "download_url",
+        {
+          tool: "download_url",
+          mode: "url_download",
+          url: "https://example.org/a.pdf",
+          host: "example.org",
+          folder_path: "/Downloads",
+          file_name: "a.pdf",
+          target_path: "/Downloads/a.pdf",
+          name_from_server: true,
+          max_bytes: 1073741824,
+        },
+        { url: "https://example.org/a.pdf" },
+      ),
+    );
+    expect(preview).toEqual({
+      url: "https://example.org/a.pdf",
+      host: "example.org",
+      fileName: "a.pdf",
+      targetPath: "/Downloads/a.pdf",
+      nameFromServer: true,
+      maxBytes: 1073741824,
+    });
+  });
+
+  test("falls back to the arguments", () => {
+    const preview = readDownloadPreview(
+      approval("download_url", {}, { url: "https://example.org/x", file_name: "x.bin" }),
+    );
+    expect(preview.url).toBe("https://example.org/x");
+    expect(preview.fileName).toBe("x.bin");
+    expect(preview.nameFromServer).toBe(false);
+    expect(preview.maxBytes).toBeNull();
   });
 });

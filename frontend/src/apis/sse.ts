@@ -39,6 +39,15 @@ export function parseSseFrame(raw: string): SseFrame | null {
   return frame;
 }
 
+/** Optional observers of a stream beyond its events. */
+export interface ReadSseOptions {
+  /**
+   * Called with each comment line (a `: keepalive`, for example), so a caller
+   * can tell a quiet but live stream from a stalled one.
+   */
+  readonly onComment?: (comment: string) => void;
+}
+
 /**
  * Read an SSE response body to its end, calling `onFrame` for each event.
  *
@@ -50,10 +59,11 @@ export function parseSseFrame(raw: string): SseFrame | null {
 export async function readSseStream(
   body: ReadableStream<BufferSource>,
   onFrame: (frame: SseFrame) => void,
+  options: ReadSseOptions = {},
 ): Promise<void> {
   const reader = body
     .pipeThrough(new TextDecoderStream())
-    .pipeThrough(new EventSourceParserStream())
+    .pipeThrough(new EventSourceParserStream({ onComment: options.onComment }))
     .getReader();
   try {
     for (;;) {

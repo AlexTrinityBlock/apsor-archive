@@ -19,6 +19,7 @@ interface ToolCallCardProps {
 const TOOL_ICONS: Readonly<Partial<Record<string, IconName>>> = {
   trash: "paperBasket",
   move_file_directory: "move",
+  download_url: "arrow-down",
 };
 
 function argumentSummary(call: ToolCallMeta, noArguments: string): string {

@@ -3,14 +3,19 @@ import { isRecord, numberValue, stringValue } from "./types";
 
 /**
  * Approval previews of the librarian's library changes (`text_edit`,
- * `move_file_directory`, and `trash` delete/restore). The backend builds each
+ * `move_file_directory`, `trash` delete/restore, and `download_url`). The backend builds each
  * preview from a dry run of the same code that runs after approval, so the
  * card shows exactly what will happen. Paths and text are user content and are
  * never translated.
  */
 
 /** The tools whose approvals use these cards. */
-export const FILE_APPROVAL_TOOLS = ["text_edit", "move_file_directory", "trash"] as const;
+export const FILE_APPROVAL_TOOLS = [
+  "text_edit",
+  "move_file_directory",
+  "trash",
+  "download_url",
+] as const;
 export type FileApprovalTool = (typeof FILE_APPROVAL_TOOLS)[number];
 
 /** The stable error code of a library change the person declined. */
@@ -29,7 +34,7 @@ export const PREVIEW_LINES = 12;
 export const DIFF_MAX_LINES = 400;
 
 export function isFileApprovalTool(name: string | null | undefined): name is FileApprovalTool {
-  return name === "text_edit" || name === "move_file_directory" || name === "trash";
+  return (FILE_APPROVAL_TOOLS as readonly (string | null | undefined)[]).includes(name);
 }
 
 export function isDeclined(errorCode: string | null | undefined): boolean {
@@ -207,6 +212,34 @@ export function readTrashPreview(approval: AgentApprovalSchema): TrashPreview {
     folders: numberValue(preview.folders) ?? 0,
     items,
     itemCount: Math.max(numberValue(preview.item_count) ?? 0, items.length),
+  };
+}
+
+export interface DownloadPreview {
+  readonly url: string;
+  readonly host: string;
+  readonly fileName: string;
+  readonly targetPath: string;
+  /** No name was requested, so the website's name may replace `fileName`. */
+  readonly nameFromServer: boolean;
+  readonly maxBytes: number | null;
+}
+
+/** A `download_url` approval (`mode: "url_download"`): what is fetched, and where it goes. */
+export function readDownloadPreview(approval: AgentApprovalSchema): DownloadPreview {
+  const preview = previewOf(approval);
+  const args = isRecord(approval.arguments) ? approval.arguments : {};
+  const targetPath = stringValue(preview.target_path) ?? "";
+  return {
+    url: stringValue(preview.url) ?? stringValue(args.url) ?? "",
+    host: stringValue(preview.host) ?? "",
+    fileName:
+      stringValue(preview.file_name) ??
+      stringValue(args.file_name) ??
+      (targetPath ? baseName(targetPath) : ""),
+    targetPath,
+    nameFromServer: preview.name_from_server === true,
+    maxBytes: numberValue(preview.max_bytes),
   };
 }
 
