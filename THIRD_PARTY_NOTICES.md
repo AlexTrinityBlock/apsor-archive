@@ -16,7 +16,8 @@ Those paths are generated at image build time and are not tracked in the
 repository. Python packages installed from
 `backend/uv.lock` into the server image are fetched from PyPI at build time and
 carry their own license metadata in the installed distribution, so they are not
-reproduced here. Debian packages installed into the server image (including
+reproduced here; this includes `pydantic-monty` (MIT), the sandboxed Python
+interpreter behind the agent's `run_code` tool, and its `monty` worker binary. Debian packages installed into the server image (including
 `fonts-wqy-microhei`, Apache-2.0 or GPLv3 with the font embedding exception,
 used only to draw file thumbnails) keep
 their copyright files under `/usr/share/doc/` in the image. The server image

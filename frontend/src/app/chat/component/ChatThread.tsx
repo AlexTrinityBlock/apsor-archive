@@ -246,6 +246,7 @@ function CompactionSteps({
               <ToolResultCard
                 entry={result.entry}
                 step={step.step}
+                nested={result.nested}
                 selectedTraceId={selectedTraceId}
                 onSelectTrace={onSelectTrace}
                 onOpenResource={onOpenResource}
@@ -424,6 +425,7 @@ export const ChatThread = memo(function ChatThread({
                   <ToolResultCard
                     entry={result.entry}
                     step={item.step}
+                    nested={result.nested}
                     selectedTraceId={selectedTraceId}
                     onSelectTrace={onSelectTrace}
                     onOpenResource={onOpenResource}

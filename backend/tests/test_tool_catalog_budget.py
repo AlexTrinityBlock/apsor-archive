@@ -1,9 +1,9 @@
 """The tool definitions stay small and say only how to call a tool.
 
 archive-tools-v41 trimmed the catalog from about 42,800 to about 25,200 JSON
-characters. Every request carries only the three tool search meta tools, which
-have their own small budget; the catalog itself is what the model reads through
-get_tools and what search_tools ranks, so a budget keeps it from creeping back.
+characters. Every request carries only ``run_code``, which has its own small
+budget; the catalog itself is what a program reads through get_tools and what
+search_tools ranks, so a budget keeps it from creeping back.
 A description says when to use the tool, what its arguments mean, and which
 combinations are allowed; error codes, repair hints, and the fields a result
 returns are explained by the result itself when it arrives.
@@ -16,18 +16,16 @@ from typing import Any
 import pytest
 
 from app.infrastructure.ai.token_counting import tools_text
+from app.module.agent.domain.run_code_domain import CodeLimits, run_code_definition
 from app.module.agent.domain.tool_catalog import TOOLS_VERSION, tool_definitions
-from app.module.agent.domain.tool_search_domain import (
-    SEARCH_TOOLS_LIMIT_MAX,
-    meta_tool_definitions,
-)
+from app.module.agent.domain.tool_search_domain import SEARCH_TOOLS_LIMIT_MAX
 
 # The whole searchable catalog, serialized as the token counter reads it.
 # archive-tools-v44 added the ten Gmail and Calendar tools (about 6,900
 # characters), so the budget rose from 30,000.
 TOOL_DEFINITIONS_MAX_CHARS = 36_000
-# The meta tools every request carries (about 1,600 characters).
-META_TOOL_DEFINITIONS_MAX_CHARS = 2_500
+# run_code, the one tool every request carries (about 1,600 characters).
+RUN_CODE_DEFINITION_MAX_CHARS = 2_500
 
 # Error codes and result-only fields a description must never name.
 RESULT_ONLY_TERMS = (
@@ -92,9 +90,14 @@ def test_the_tool_definitions_stay_within_the_budget(companion: bool) -> None:
     assert size < TOOL_DEFINITIONS_MAX_CHARS, size
 
 
-def test_the_meta_tools_every_request_carries_stay_within_their_budget() -> None:
-    size = len(tools_text(meta_tool_definitions(SEARCH_TOOLS_LIMIT_MAX)))
-    assert size < META_TOOL_DEFINITIONS_MAX_CHARS, size
+def test_the_one_tool_every_request_carries_stays_within_its_budget() -> None:
+    definition = run_code_definition(CodeLimits(), SEARCH_TOOLS_LIMIT_MAX)
+    size = len(tools_text([definition]))
+    assert size < RUN_CODE_DEFINITION_MAX_CHARS, size
+    for text in _descriptions(definition):
+        for term in RESULT_ONLY_TERMS:
+            assert term not in text, term
+        assert "code_" not in text and "_error" not in text
 
 
 @pytest.mark.parametrize("companion", [False, True])

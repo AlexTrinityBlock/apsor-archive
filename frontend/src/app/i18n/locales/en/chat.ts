@@ -495,6 +495,17 @@ export const chat = {
     badgeLooked: "Looked",
     badgeFailed: "Failed",
   },
+  runCode: {
+    label: "Ran code",
+    code: "Code",
+    output: "Output",
+    result: "Result",
+    error: "Error",
+    noOutput: "The program printed nothing and returned nothing.",
+    outputTruncated: "Output was cut off at the limit.",
+    toolCalls: "Tool calls: {count}",
+    steps: "Steps the program ran",
+  },
   toolSearch: {
     searchLabel: "Searched tools",
     getLabel: "Read tool definitions",

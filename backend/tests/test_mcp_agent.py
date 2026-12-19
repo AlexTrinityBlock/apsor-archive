@@ -133,8 +133,8 @@ def test_list_and_auto_run_a_read_only_tool(client: TestClient) -> None:
         ],
     )
     assert body["run"]["status"] == "completed", body
-    # mcp is reached through tool search; a direct listing call still runs.
-    assert offered(generator.requests[0]) == {"search_tools", "get_tools", "call_tool"}
+    # mcp is reached through run_code; a direct listing call still runs.
+    assert offered(generator.requests[0]) == {"run_code"}
     listing, called = tool_results(body)
     listing_text = result_text(listing)
     assert f'id="{slug}"' in listing_text

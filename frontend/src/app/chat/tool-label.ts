@@ -19,8 +19,9 @@ const GOOGLE_TOOL_LABELS: Readonly<Record<string, TranslationKey>> = {
  * The heading for a tool step in the transcript.
  *
  * Most tools keep their technical name. `trash` reads as "Paper basket",
- * `move_file_directory` as "Move", `download_url` as "Download", `search_tools` and `get_tools` as plain
- * phrases, the Gmail and Google Calendar tools as plain actions ("Search Gmail"), and
+ * `move_file_directory` as "Move", `download_url` as "Download", `run_code`,
+ * `search_tools`, and `get_tools` as plain phrases, the Gmail and Google
+ * Calendar tools as plain actions ("Search Gmail"), and
  * `present_resource` is the other exception:
  * its raw name says nothing about the file or memory the reader just received,
  * so the heading names the presented resource instead.
@@ -46,6 +47,9 @@ export function toolStepLabel(
   }
   if (tool === "download_url") {
     return t("chat.urlDownload.label");
+  }
+  if (tool === "run_code") {
+    return t("chat.runCode.label");
   }
   if (tool === "search_tools") {
     return t("chat.toolSearch.searchLabel");

@@ -7,7 +7,7 @@
 ## 发送消息后会发生什么
 
 1. 你的消息会作为新条目存入只追加的对话记录（记录中的内容永远不会被修改或删除）。
-2. 后端组出模型的上下文：冻结的系统提示词、三个工具搜索工具（`search_tools`、`get_tools`、`call_tool`，模型通过它们获取其他所有工具）、之前的条目，以及附上当前时间的新消息。
+2. 后端组出模型的上下文：冻结的系统提示词、唯一的工具 `run_code`（它的简短 Python 程序通过 `search_tools`、`get_tools` 与 `call_tool` 获取其他所有工具）、之前的条目，以及附上当前时间的新消息。
 3. 模型回复一个答案，或是一个以上的**工具调用**（例如“在档案馆搜索‘护照’”）。
 4. 后端校验每个调用，以你的身份执行（在你账号的数据库上下文中，因此只能看到你自己的档案馆），并追加**工具结果**。
 5. 模型阅读结果后，要么继续调用工具，要么写出最终答案，答案会以流的形式传到你的浏览器。
@@ -65,6 +65,7 @@ stateDiagram-v2
 
 `AgentService._run_loop`（`backend/app/module/agent/service/agent_service.py`）循环执行：调用模型、保存回复、执行其中的工具调用、追加结果，直到模型不再调用工具、直接作答。**没有步数上限、没有工具调用次数上限，也没有每轮累计的 token 上限。** 一轮对话在最终答案、用户取消，或恢复机制无法修复的供应商失败时结束。
 
+- **`run_code`。** 模型唯一的工具在 Monty 沙箱中运行 Python 程序（每次运行使用全新的 worker 子进程，没有文件系统、网络或环境）。程序所做的每个工具调用都走直接调用的路径，并存储为模型永远不会收到的嵌套步骤；模型只看到 `run_code` 调用与它的一个结果。上限与错误请见 [agent-tools.md](./agent-tools.md#run_code-与工具搜索)。
 - **并行工具。** 同一条回复中彼此独立的调用会一起执行（`asyncio.gather` 加信号量）。运行时默认同时执行 6 个（`max_parallel_tools`，范围 1 到 24，位于 `agent_config`），也可以关闭并行模式。无论完成顺序如何，结果的保存与 `tool_end` 事件都按模型调用的顺序。
 - **唯一的上下文上限。** 压缩阈值（账号自己的值，否则取 `agent_config` 默认的 75,000 token）是唯一的上下文上限。当对话记录超过其触发百分比时，会请代理自己写交接笔记；见 [memory-and-context.md](./memory-and-context.md)。
 - **工具结果上限。** 单个工具结果最多只能占用阈值的四分之一放进上下文，且不少于 4,000 字符；同一批并行调用平均分摊这份额度（各自至少 4,000）。较长的结果会被截断，并附上明显的 `<truncated>` 标记。模型通过每次调用末尾的 `<agent_status>` 块得知这些限制（上限、被隐藏的工具，以及上下文预算数字），该块绝不会进入缓存的前缀。
@@ -120,7 +121,7 @@ stateDiagram-v2
 
 ## 工具目录
 
-代理被提供十七个工具（`backend/app/module/agent/domain/tool_catalog.py`）。每个一行；参数、结果与错误码请见 [agent-tools.md](./agent-tools.md)。
+代理通过 `run_code` 获取这些工具（目录位于 `backend/app/module/agent/domain/tool_catalog.py`）。每个一行；参数、结果与错误码请见 [agent-tools.md](./agent-tools.md)。
 
 **读取档案馆**
 
@@ -150,7 +151,7 @@ stateDiagram-v2
 - `web_search`、`web_fetch` - 公开网络研究，需已配置供应商且账号允许。
 - `mcp` - 账号所连接的远程 MCP 服务器上的工具。
 
-已退役的名称（`present_resource`、`recall_my_memories`、`mcp_tools`、`mcp_call`）不再提供给任何人，但对它们的调用仍会执行，因此旧的历史记录与待处理的批准继续有效。
+已退役的名称（`present_resource`、`recall_my_memories`、`mcp_tools`、`mcp_call`，以及先前的提供方工具 `search_tools`、`get_tools` 与 `call_tool`）不再提供给任何人，但对它们的调用仍会执行，因此旧的历史记录与待处理的批准继续有效。
 
 ## 文件寻址
 
@@ -183,6 +184,8 @@ stateDiagram-v2
 | `move_file_directory` | `ask_before_move` 开启，或这次移动会改变谁能看到已共享的文件（一律询问） |
 | `trash` 的 `delete` / `restore` | `ask_before_trash` 开启时（`list` 与 `search` 从不询问） |
 | `mcp` 调用 | MCP Library 未把该工具设为 Allow |
+
+**在 `run_code` 之内。** 程序中需要批准的调用会暂停整个程序。它的解释器转储存储在批准行上（`sandbox_snapshot`，仅所有者，批准被处理或过期时清除），卡片会以平常的预览显示该嵌套调用。批准时会执行该调用，并带着结果在新的沙箱中恢复程序；拒绝时会在程序内以平常的拒绝文本引发 `PermissionError`。接着程序继续运行，直到结束（这会存储它的 `run_code` 结果），或在另一个调用上暂停（该调用会在同一处成为下一个批准）。暂停能在重启后保留。
 
 在为文件修改创建批准行之前，调用会先试运行（会回滚的 SAVEPOINT）。会失败的调用会直接返回其错误，不会来问你。
 

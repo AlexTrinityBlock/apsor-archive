@@ -383,3 +383,49 @@ test("polling stops once the compaction turn has its boundary", () => {
   // A cancelled run is settled too.
   expect(hasUnsettledCompaction(turn, { "1": "cancelled" })).toBe(false);
 });
+
+/** A run_code program's step: never sent to the provider, so its id is data. */
+function programStep(id: number, callId: string, parent: string): AgentEntrySchema {
+  return {
+    ...toolResult(id, callId),
+    data: { tool: "read_file", status: "ok", call_id: callId, parent_call_id: parent },
+    model: [],
+  };
+}
+
+function runCodeResult(id: number, callId: string): AgentEntrySchema {
+  const entry = toolResult(id, callId);
+  return { ...entry, data: { tool: "run_code", status: "ok", code: "1", output: "" } };
+}
+
+test("a run_code result carries its program's steps", () => {
+  const items = buildTimeline([
+    assistant(1, "", [{ id: "rc1", name: "run_code" }]),
+    programStep(2, "rc1#1", "rc1"),
+    programStep(3, "rc1#2", "rc1"),
+    runCodeResult(4, "rc1"),
+  ]);
+  const step = items[0];
+  if (step.kind !== "assistant") {
+    throw new Error("expected an assistant step");
+  }
+  expect(step.results.map((result) => result.info.callId)).toEqual(["rc1"]);
+  expect(step.results[0].call?.name).toBe("run_code");
+  expect(step.results[0].nested?.map((result) => result.info.callId)).toEqual([
+    "rc1#1",
+    "rc1#2",
+  ]);
+});
+
+test("a paused program's steps stay visible before its result exists", () => {
+  const items = buildTimeline([
+    assistant(1, "", [{ id: "rc1", name: "run_code" }]),
+    programStep(2, "rc1#1", "rc1"),
+  ]);
+  const step = items[0];
+  if (step.kind !== "assistant") {
+    throw new Error("expected an assistant step");
+  }
+  expect(step.results.map((result) => result.info.callId)).toEqual(["rc1#1"]);
+  expect(step.results[0].nested).toBeUndefined();
+});

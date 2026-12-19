@@ -271,8 +271,10 @@ The context sent to the model must only ever grow at the end.
   enters the cache prefix.
 - The tool definitions are always the current ones (`TOOLS_VERSION`
   `archive-tools-v38`), reached through tool search: the request carries only
-  `search_tools`, `get_tools`, and `call_tool`, so the cached prefix does not
-  grow with the catalog. The stored snapshot and every stored tool call replay
+  `run_code`, whose programs call `search_tools`, `get_tools`, and
+  `call_tool`, so the cached prefix does not grow with the catalog. A
+  program's own tool calls are stored as nested steps the provider never
+  receives. The stored snapshot and every stored tool call replay
   verbatim; the prefix changes once for an old conversation and then stays
   stable.
 

@@ -303,6 +303,8 @@ class ApprovalDraft:
     arguments: dict[str, Any]
     preview: dict[str, Any]
     resume_state: dict[str, Any]
+    # A paused run_code program's interpreter dump (owner-only row).
+    sandbox_snapshot: bytes | None = None
 
 
 @dataclass(frozen=True)

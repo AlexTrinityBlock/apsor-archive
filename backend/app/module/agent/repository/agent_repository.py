@@ -19,8 +19,9 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import Text, cast, func, select, text, update
+from sqlalchemy import Integer, Text, cast, func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import undefer
 
 from app.infrastructure.database.session import Database
 from app.module.agent.domain.agent_domain import (
@@ -404,7 +405,7 @@ class AgentRepository:
                             AgentApprovalModel.user_id == self.user_id,
                             AgentApprovalModel.status == "pending",
                         )
-                        .values(status="expired", resolved_at=now)
+                        .values(status="expired", resolved_at=now, sandbox_snapshot=None)
                     )
                     await session.execute(
                         update(AgentRunModel)
@@ -456,7 +457,7 @@ class AgentRepository:
                     AgentApprovalModel.user_id == self.user_id,
                     AgentApprovalModel.status == "pending",
                 )
-                .values(status="expired", resolved_at=now)
+                .values(status="expired", resolved_at=now, sandbox_snapshot=None)
             )
             await session.execute(
                 update(AgentRunModel)
@@ -996,6 +997,7 @@ class AgentRepository:
                     arguments=approval_draft.arguments,
                     preview=approval_draft.preview,
                     resume_state=approval_draft.resume_state,
+                    sandbox_snapshot=approval_draft.sandbox_snapshot,
                     requested_at=now,
                     created_at=now,
                 )
@@ -1024,7 +1026,7 @@ class AgentRepository:
             )
             if status is not None:
                 statement = statement.where(AgentApprovalModel.status == status)
-            statement = statement.order_by(AgentApprovalModel.id.asc())
+            statement = statement.order_by(*_APPROVAL_ORDER)
             return list((await session.execute(statement)).scalars().all())
 
     async def get_approval(self, approval_id: int) -> AgentApprovalModel | None:
@@ -1044,7 +1046,7 @@ class AgentRepository:
                     AgentApprovalModel.user_id == self.user_id,
                     AgentApprovalModel.status == "pending",
                 )
-                .order_by(AgentApprovalModel.id.asc())
+                .order_by(*_APPROVAL_ORDER)
             )
             return list((await session.execute(statement)).scalars().all())
 
@@ -1057,13 +1059,16 @@ class AgentRepository:
     ) -> tuple[AgentApprovalModel, AgentRunModel, AgentConversationModel]:
         """Claim one pending approval exactly once.
 
-        Resolution requires the earliest pending approval for the run, so a
-        multi-call batch always appends tool results in source order.
+        Resolution requires the first pending approval of the run in call
+        order (``parallel_index``, then id: a paused program asks again with a
+        new row in its own place), so a batch resolves in source order. The
+        claim loads the paused program's dump, if any.
         """
         async with self._transaction() as session:
             approval = (
                 await session.execute(
                     select(AgentApprovalModel)
+                    .options(undefer(AgentApprovalModel.sandbox_snapshot))
                     .where(
                         AgentApprovalModel.id == approval_id,
                         AgentApprovalModel.user_id == self.user_id,
@@ -1101,11 +1106,14 @@ class AgentRepository:
 
             earliest = (
                 await session.execute(
-                    select(func.min(AgentApprovalModel.id)).where(
+                    select(AgentApprovalModel.id)
+                    .where(
                         AgentApprovalModel.run_id == run.id,
                         AgentApprovalModel.user_id == self.user_id,
                         AgentApprovalModel.status == "pending",
                     )
+                    .order_by(*_APPROVAL_ORDER)
+                    .limit(1)
                 )
             ).scalar_one_or_none()
             if earliest != approval.id:
@@ -1128,6 +1136,37 @@ class AgentRepository:
         list[AgentApprovalModel],
     ]:
         """Append the resolved tool result and resume when no approvals remain."""
+        entries, run, conversation, remaining = await self.record_approval_results(
+            approval_id=approval_id,
+            drafts=[draft],
+            follow_up=None,
+            now=now,
+        )
+        return entries[0], run, conversation, remaining
+
+    async def record_approval_results(
+        self,
+        *,
+        approval_id: int,
+        drafts: list[EntryDraft],
+        follow_up: ApprovalDraft | None,
+        now: datetime,
+    ) -> tuple[
+        list[AgentEntryModel],
+        AgentRunModel,
+        AgentConversationModel,
+        list[AgentApprovalModel],
+    ]:
+        """Append a resolution's results; ask the next approval or resume the run.
+
+        ``drafts`` are stored in order and the approval points at the first
+        (the approved or rejected call's result). A paused program that waits
+        again stores ``follow_up``, its next approval, in the same transaction,
+        so the run stays ``waiting`` without a gap. The resolved row's dump is
+        cleared.
+        """
+        if not drafts:
+            raise ValueError("record_approval_results requires at least one draft")
         async with self._transaction() as session:
             approval = (
                 await session.execute(
@@ -1171,21 +1210,43 @@ class AgentRepository:
                 raise AgentApprovalNotPendingError(run.status)
 
             commit_seq = await self._next_commit_seq(session)
-            entry = AgentEntryModel(
-                user_id=self.user_id,
-                conversation_id=approval.conversation_id,
-                commit_seq=commit_seq,
-                kind=KIND_TOOL_RESULT,
-                model=draft.messages,
-                data=draft.data,
-                by_run_id=run.id,
-                created_at=now,
-            )
-            session.add(entry)
+            entries: list[AgentEntryModel] = []
+            for draft in drafts:
+                entry = AgentEntryModel(
+                    user_id=self.user_id,
+                    conversation_id=approval.conversation_id,
+                    commit_seq=commit_seq,
+                    kind=KIND_TOOL_RESULT,
+                    model=draft.messages,
+                    data=draft.data,
+                    by_run_id=run.id,
+                    created_at=now,
+                )
+                session.add(entry)
+                entries.append(entry)
             await session.flush()
-            approval.resolved_by_entry_id = entry.id
-            run.last_entry_id = entry.id
-            conversation.last_entry_at = entry.created_at
+            approval.resolved_by_entry_id = entries[0].id
+            approval.sandbox_snapshot = None
+            run.last_entry_id = entries[-1].id
+            conversation.last_entry_at = entries[-1].created_at
+            if follow_up is not None:
+                session.add(
+                    AgentApprovalModel(
+                        user_id=self.user_id,
+                        conversation_id=approval.conversation_id,
+                        run_id=run.id,
+                        tool_call_id=follow_up.tool_call_id,
+                        tool_name=follow_up.tool_name,
+                        status="pending",
+                        arguments=follow_up.arguments,
+                        preview=follow_up.preview,
+                        resume_state=follow_up.resume_state,
+                        sandbox_snapshot=follow_up.sandbox_snapshot,
+                        requested_at=now,
+                        created_at=now,
+                    )
+                )
+                await session.flush()
 
             remaining = list(
                 (
@@ -1196,7 +1257,7 @@ class AgentRepository:
                             AgentApprovalModel.user_id == self.user_id,
                             AgentApprovalModel.status == "pending",
                         )
-                        .order_by(AgentApprovalModel.id.asc())
+                        .order_by(*_APPROVAL_ORDER)
                     )
                 )
                 .scalars()
@@ -1208,7 +1269,7 @@ class AgentRepository:
             run.lease_expires_at = None
             if not remaining:
                 run.status = RUN_RUNNING
-            return entry, run, conversation, remaining
+            return entries, run, conversation, remaining
 
     async def complete_run(
         self,
@@ -1612,7 +1673,7 @@ class AgentRepository:
                         AgentApprovalModel.user_id == self.user_id,
                         AgentApprovalModel.status == "pending",
                     )
-                    .values(status="expired", resolved_at=now)
+                    .values(status="expired", resolved_at=now, sandbox_snapshot=None)
                 )
                 run.status = RUN_CANCELLED
                 run.abort_requested = True
@@ -1732,7 +1793,7 @@ class AgentRepository:
                 text(
                     """
                     UPDATE agent_approval AS approval
-                    SET status = 'expired', resolved_at = :now
+                    SET status = 'expired', resolved_at = :now, sandbox_snapshot = NULL
                     WHERE approval.status = 'pending'
                       AND NOT EXISTS (
                           SELECT 1
@@ -1793,6 +1854,14 @@ class AgentRepository:
                 run.finished_at = now
                 orphaned += 1
             return int(getattr(interrupted, "rowcount", 0) or 0) + orphaned
+
+
+# Pending approvals in call order: a run's approvals all belong to one step, so
+# the call's position decides; a paused program asking again keeps its place.
+_APPROVAL_ORDER = (
+    func.coalesce(cast(AgentApprovalModel.resume_state["parallel_index"].astext, Integer), 0),
+    AgentApprovalModel.id.asc(),
+)
 
 
 def _remap_edits(

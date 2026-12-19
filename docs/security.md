@@ -269,6 +269,25 @@
   can still return misleading text, and an allowed read-only tool can still
   receive whatever arguments the model chooses; set tools to Ask or Off when
   that matters.
+- **Model-written code runs in a sandbox with no host access.** The agent's
+  one tool, `run_code`, runs the model's Python in Monty, Pydantic's Rust
+  interpreter (`pydantic-monty`, pinned and hash-locked), in a worker
+  subprocess. Each run gets a fresh worker; nothing is mounted, and the
+  program has no file system, network, environment, subprocess, or clock
+  sleep: such a call is refused inside the program. Its only way out is three
+  host functions (`search_tools`, `get_tools`, `call_tool`), and a
+  `call_tool` takes exactly the path of a direct tool call: argument
+  validation, account switches, approvals, MCP permissions, quotas, and the
+  owner's RLS session. Each run is bounded in execution time, heap, recursion,
+  host calls, and printed output, and at most `APSOR_AGENT_CODE_WORKERS`
+  programs run at once per process; a worker that reaches a limit or crashes
+  is discarded and the run reports an error. A program paused for an approval
+  is stored as a Monty dump on the owner-only `agent_approval` row; the dump
+  is not authenticated, so it is never stored anywhere else, is cleared when
+  the approval is resolved or expires, and is restored only into a fresh
+  sandbox, where it has the same three functions and nothing more. Residual
+  risk: the sandbox is a young project; it is one layer, and the tool paths
+  behind it keep their own checks.
 - **RLS is an application boundary, not a host boundary.** The deployment login
   is a PostgreSQL superuser used for migrations and maintenance; the app
   switches to `apsor_app` for request transactions. Any local OS user, any

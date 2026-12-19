@@ -23,6 +23,7 @@ import {
   readAssistantMeta,
   readToolCalls,
   readToolResultInfo,
+  readToolResultParentId,
   type ToolCallMeta,
   type ToolResultInfo,
 } from "./types";
@@ -34,6 +35,8 @@ export interface TimelineToolResult {
   readonly info: ToolResultInfo;
   /** The matching call in the assistant step, or null for an orphan result. */
   readonly call: ToolCallMeta | null;
+  /** A `run_code` result's program steps, in the order they ran. */
+  readonly nested?: readonly TimelineToolResult[];
 }
 
 export interface TimelineAssistantStep {
@@ -274,6 +277,42 @@ function compactionItem(
   };
 }
 
+/**
+ * Put each `run_code` program's steps under its result. A program's steps are
+ * stored before its own result; while it waits for an approval there is no
+ * result yet, so its steps stay in the list as ordinary steps.
+ */
+export function nestProgramSteps(
+  results: readonly TimelineToolResult[],
+): TimelineToolResult[] {
+  const parents = new Set<string>();
+  for (const result of results) {
+    if (result.info.meta.tool === "run_code" && result.info.callId !== null) {
+      parents.add(result.info.callId);
+    }
+  }
+  if (parents.size === 0) {
+    return [...results];
+  }
+  const nested = new Map<string, TimelineToolResult[]>();
+  const top: TimelineToolResult[] = [];
+  for (const result of results) {
+    const parentId = readToolResultParentId(result.entry);
+    if (parentId !== null && parents.has(parentId)) {
+      const list = nested.get(parentId) ?? [];
+      list.push(result);
+      nested.set(parentId, list);
+    } else {
+      top.push(result);
+    }
+  }
+  return top.map((result) =>
+    result.info.callId !== null && nested.has(result.info.callId)
+      ? { ...result, nested: nested.get(result.info.callId) }
+      : result,
+  );
+}
+
 function groupSteps(entries: readonly AgentEntrySchema[]): TimelineItem[] {
   const items: TimelineItem[] = [];
   let assistantOrdinal = 0;
@@ -291,7 +330,7 @@ function groupSteps(entries: readonly AgentEntrySchema[]): TimelineItem[] {
     const meta = readAssistantMeta(entry);
     const text = assistantText(entry);
     const calls = readToolCalls(entry);
-    const results: TimelineToolResult[] = [];
+    let results: TimelineToolResult[] = [];
     let next = index + 1;
     while (next < entries.length && entries[next].kind === "pi.tool-result") {
       const info = readToolResultInfo(entries[next]);
@@ -300,6 +339,7 @@ function groupSteps(entries: readonly AgentEntrySchema[]): TimelineItem[] {
       results.push({ entry: entries[next], info, call });
       next += 1;
     }
+    results = nestProgramSteps(results);
 
     if (!isEmptyStep(text, calls, results, meta.error !== null)) {
       items.push({

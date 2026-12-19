@@ -424,7 +424,7 @@ agent_conversation 1 --- * agent_entry（不可變日誌）
 - **用途：** 一筆不可變的逐字紀錄事件。
 - **存取：** 僅擁有者。
 - **欄位：** `conversation_id`、`kind`（`pi.user`、`pi.assistant`、`pi.tool-result`、`pi.page-context`、`pi.system`、`pi.reset`、`pi.compaction`、`pi.full-summary`、`pi.compaction-request`、`ui.notice` 之一）、`model`（JSON：供應商所見的原樣內容；訊息類型必填）、`data`（給介面與診斷用的 JSON，絕不傳給供應商）、`head_entry_id` 與 `edits`（更正如何指向被更正之處）、`by_run_id`，以及 `commit_seq`（來自 `agent_commit_seq` 序列；同一交易寫入的條目共用一個值）。頁面快照是同一份日誌中的 `pi.page-context` 條目，不是獨立資料表。
-- **不變式：** `pi.tool-result` 必須帶有 `tool_call_id`。
+- **不變式：** `pi.tool-result` 必須帶有 `tool_call_id`，但 `run_code` 程式的步驟例外：它的 `model` 是空的（提供者永遠不會收到它），而它的 `data` 指出所屬的 `run_code` 呼叫（`parent_call_id`）與它自己的 id（`call_id`，`<parent>#<n>`）。
 - **連結：** 複合 `(conversation_id, user_id)` 指向 `agent_conversation`（`CASCADE`）；`by_run_id` 指向 `agent_run`（`SET NULL`）。`source_kind = 'history'` 的 `chunk` 資料列為其文字建立索引。
 
 ### `agent_run`
@@ -439,8 +439,8 @@ agent_conversation 1 --- * agent_entry（不可變日誌）
 
 - **用途：** 需要確認的工具呼叫所對應的持久人工決定（例如帳號要求「先問我」時的寫入）。執行會等待；核准或拒絕後才繼續。
 - **存取：** 僅擁有者。
-- **欄位：** `conversation_id`、`run_id`、`tool_call_id`、`tool_name`、`status`（`pending`、`approved`、`rejected` 或 `expired`）、`arguments`（已驗證的 JSON）、`preview`（可安全顯示）、`resume_state`（繼續同一個執行所需的迴圈快照）、`resolved_by_entry_id`、`requested_at`、`resolved_at`。
-- **不變式：** 每個 `(run_id, tool_call_id)` 至多一筆待決核准。逐字紀錄維持僅附加：助理的工具呼叫已儲存，真正的工具結果只在核准被處理時才附加。
+- **欄位：** `conversation_id`、`run_id`、`tool_call_id`、`tool_name`、`status`（`pending`、`approved`、`rejected` 或 `expired`）、`arguments`（已驗證的 JSON）、`preview`（可安全顯示）、`resume_state`（繼續同一個執行所需的迴圈快照）、`resolved_by_entry_id`、`requested_at`、`resolved_at`，以及 `sandbox_snapshot`（bytea，可為空）。當呼叫在 `run_code` 程式內等待時，`tool_call_id` 是 `run_code` 呼叫，`tool_name`、`arguments` 與 `preview` 描述巢狀呼叫，`resume_state.run_code` 保存程式的狀態（程式碼、目前為止的輸出、等待中的呼叫、尚待詢問的呼叫），`sandbox_snapshot` 則是 Monty 直譯器傾印（最多 16 MiB）。傾印會在核准被處理或過期時清除（遷移 `d4b8e1f6a2c3`）。
+- **不變式：** 每個 `(run_id, tool_call_id)` 至多一筆待決核准。逐字紀錄維持僅附加：助理的工具呼叫已儲存，真正的工具結果只在核准被處理時才附加。暫停中程式的核准依其在步驟中的位置排序（`resume_state.parallel_index`），因此再次暫停的程式會保有它的順位。傾印未經驗證，因此只存在於這個僅擁有者的資料列中，且只載入新的沙箱；該沙箱除了三個主機函式之外，沒有任何主機存取。
 
 ### `chat_upload_backfill`
 

@@ -690,3 +690,32 @@ describe("compaction progress", () => {
     expect(next.retrying ?? null).toBeNull();
   });
 });
+
+describe("run_code program calls", () => {
+  test("land in the step of their run_code call with its id as parent", () => {
+    const view = play(createStreamView(1, "", [], null), [
+      start,
+      text("Let me look."),
+      {
+        type: "tool_start",
+        data: { entry_id: null, tool_call_id: "rc1", name: "run_code", arguments: {} },
+      },
+      start,
+      text("Another step."),
+      {
+        type: "tool_start",
+        data: {
+          entry_id: 9,
+          tool_call_id: "rc1#1",
+          parent_tool_call_id: "rc1",
+          name: "read_file",
+          arguments: {},
+        },
+      },
+    ]);
+    const first = view.segments[0];
+    expect(first.toolCalls.map((tool) => tool.id)).toEqual(["rc1", "rc1#1"]);
+    expect(first.toolCalls[1].parentId).toBe("rc1");
+    expect(view.segments[1].toolCalls).toEqual([]);
+  });
+});

@@ -14,6 +14,7 @@ from sqlalchemy import (
     Identity,
     Index,
     Integer,
+    LargeBinary,
     Sequence,
     String,
     Text,
@@ -150,8 +151,11 @@ class AgentEntryModel(Base):
             "'pi.page-context', 'pi.system') OR model IS NOT NULL",
             name="model_required",
         ),
+        # A tool result answers a provider call, or is a step of a run_code
+        # program (no provider message; it names its run_code call instead).
         CheckConstraint(
-            "kind <> 'pi.tool-result' OR model->0->>'tool_call_id' IS NOT NULL",
+            "kind <> 'pi.tool-result' OR model->0->>'tool_call_id' IS NOT NULL "
+            "OR (model = '[]'::jsonb AND data->>'parent_call_id' IS NOT NULL)",
             name="tool_result_call_id",
         ),
         CheckConstraint(
@@ -280,6 +284,13 @@ class AgentApprovalModel(Base):
     arguments: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
     preview: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
     resume_state: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False)
+    # A paused run_code program's Monty dump, kept only while the approval is
+    # pending (cleared when it is resolved or expires). Dumps are not
+    # authenticated, so they live only in this owner-only row and are restored
+    # only by its owner's resolution. Deferred: loaded only by the claim.
+    sandbox_snapshot: Mapped[bytes | None] = mapped_column(
+        LargeBinary, nullable=True, deferred=True
+    )
     resolved_by_entry_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     requested_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow
