@@ -13,6 +13,12 @@ x-embedding-env: &embedding-env
   APSOR_EMBEDDING_MODEL: blink-multilingual-64M
   APSOR_EMBEDDING_DIMENSION: "256"
 
+# Agent and ingestion tuning shared by the API and the worker; set the values
+# in .env (docs/configuration.md). Empty or unset keeps each default.
+x-agent-env: &agent-env
+  APSOR_AGENT_TOOL_SEARCH_ENABLED: ${APSOR_AGENT_TOOL_SEARCH_ENABLED:-false}
+  APSOR_CONTEXTUAL_RETRIEVAL_CONCURRENCY: ${APSOR_CONTEXTUAL_RETRIEVAL_CONCURRENCY:-4}
+
 x-storage-env: &storage-env
   APSOR_STORAGE_BACKEND: ${APSOR_STORAGE_BACKEND:-auto}
   # Cloudflare R2. The account endpoint has no default: set
@@ -160,7 +166,7 @@ services:
       # Event-loop tuning; empty keeps the defaults (docs/configuration.md).
       APSOR_CPU_WORKERS: ${APSOR_CPU_WORKERS:-}
       APSOR_EVENT_LOOP_LAG_WARN_MS: ${APSOR_EVENT_LOOP_LAG_WARN_MS:-}
-      <<: [*storage-env, *embedding-env]
+      <<: [*storage-env, *embedding-env, *agent-env]
       # The dedicated worker service owns ingestion; keep the API lifespan
       # fallback off so only one process drains the queue.
       APSOR_INGEST_WORKER_ENABLED: "false"
@@ -233,7 +239,7 @@ services:
       APSOR_ROOT_USERNAME: ${APSOR_ROOT_USERNAME:-root}
       # The CPU pool size; empty keeps the default (docs/configuration.md).
       APSOR_CPU_WORKERS: ${APSOR_CPU_WORKERS:-}
-      <<: [*storage-env, *embedding-env]
+      <<: [*storage-env, *embedding-env, *agent-env]
       # The dedicated worker owns the consumer. PostgreSQL remains the ledger,
       # so a broker outage only delays dispatch until polling catches up.
       APSOR_RABBITMQ_ENABLED: "true"
