@@ -1,5 +1,4 @@
-/* ===================================================================}
-
+/* ==========================================================================
    Chat workspace: slim header, session drawer, stream, resizer, and inspector.
    Tokens and shared controls live in src/styles; this file composes the desk.
    ========================================================================== */
@@ -5663,7 +5662,8 @@ a.chat-file:hover {
 .chat-session__dot--unread {
   width: 6px;
   height: 6px;
-=======
+}
+
 /* Download, Understand content, and Index stacked in the same meter language. */
 .url-download__stages {
   display: flex;
