@@ -8,7 +8,9 @@ manual redirects, and the streaming all run for real without a socket.
 import asyncio
 import ipaddress
 import json
+import time
 from collections.abc import AsyncIterator, Callable
+from itertools import pairwise
 from typing import Any
 
 import httpx2
@@ -32,6 +34,7 @@ from app.module.knowledge.dependencies import (
 )
 from app.module.knowledge.domain.url_download_domain import (
     choose_file_name,
+    ingest_view,
     log_url,
     progress_pct,
     validate_download_url,
@@ -42,6 +45,7 @@ from app.module.knowledge.exception.domain_error import (
     UrlDownloadInvalidUrlError,
     UrlDownloadUnsupportedTypeError,
 )
+from app.module.knowledge.protocol.url_download_protocol import IngestProgress
 from app.module.knowledge.repository.url_download_repository import UrlDownloadRepository
 from app.module.knowledge.schema.url_download_schema import (
     UrlDownloadProgressEventSchema,
@@ -573,6 +577,180 @@ def test_the_event_stream_polls_without_a_bus_until_the_download_ends(
     frames = client.portal.call(watch)
     assert frames[0].startswith("event: snapshot") and '"status":"queued"' in frames[0]
     assert frames[-1].startswith("event: progress") and '"status":"canceled"' in frames[-1]
+
+
+# --- ingest progress -----------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("status", "total", "contextualized", "embedded", "stage", "skipped"),
+    [
+        ("queued", None, None, None, "queued", False),
+        ("parsing", None, None, None, "chunking", False),
+        ("chunking", 549, None, None, "chunking", False),
+        ("chunking", 549, 312, None, "contextualizing", False),
+        ("embedding", 549, 549, 96, "embedding", False),
+        ("embedding", 549, None, 96, "embedding", True),
+        ("summarizing", 549, None, 549, "finishing", True),
+        ("ready", 549, 549, 549, "done", False),
+        ("ready", 549, None, 549, "done", True),
+        ("failed", 549, None, None, "failed", False),
+    ],
+)
+def test_ingest_stage_and_counts_follow_the_job_row(
+    status: str,
+    total: int | None,
+    contextualized: int | None,
+    embedded: int | None,
+    stage: str,
+    skipped: bool,
+) -> None:
+    view = ingest_view(IngestProgress(1, status, total, contextualized, embedded))
+    assert (view.stage, view.context_skipped) == (stage, skipped)
+    assert (view.chunks_total, view.contextualized, view.embedded) == (
+        total,
+        contextualized,
+        embedded,
+    )
+
+
+def _set_job(engine: Engine, job_id: int, **columns: Any) -> None:
+    assignments = ", ".join(f"{name} = :{name}" for name in columns)
+    with engine.begin() as connection:
+        connection.execute(
+            text(f"UPDATE file_ingest_job SET {assignments} WHERE id = :job_id"),
+            {**columns, "job_id": job_id},
+        )
+
+
+def test_the_api_reports_ingest_progress_from_the_job_row(
+    client: TestClient, root_account: UserClient, owner_engine: Engine
+) -> None:
+    worker = _worker(client, lambda request: _text_body(b"Some text.\n" * 30))
+    queued = _queue(client, root_account.user_id, "https://example.com/progress.txt")
+    assert queued.ingest is None
+    assert _get(client, queued.id)["ingest"] is None
+
+    assert _run(client, worker)
+    current = _get(client, queued.id)
+    assert current["ingest"] == {
+        "stage": "queued",
+        "chunks_total": None,
+        "contextualized": None,
+        "embedded": None,
+        "context_skipped": False,
+    }
+
+    job_id = current["ingest_job_id"]
+    _set_job(owner_engine, job_id, status="chunking", chunks_total=549, chunks_contextualized=312)
+    expected = {
+        "stage": "contextualizing",
+        "chunks_total": 549,
+        "contextualized": 312,
+        "embedded": None,
+        "context_skipped": False,
+    }
+    assert _get(client, queued.id)["ingest"] == expected
+    listed = client.get(DOWNLOADS).json()["downloads"]
+    assert [item["ingest"] for item in listed] == [expected]
+    cancelled = client.post(f"{DOWNLOADS}/{queued.id}/cancel").json()
+    assert cancelled["status"] == "ingesting" and cancelled["ingest"] == expected
+
+    _set_job(owner_engine, job_id, status="queued", chunks_total=None, chunks_contextualized=None)
+    _ingest(client, worker)
+    ready = _get(client, queued.id)
+    assert ready["status"] == "ready"
+    assert ready["ingest"]["stage"] == "done"
+    assert ready["ingest"]["chunks_total"] == ready["ingest"]["embedded"]
+
+
+class _IngestHints:
+    """An ingest bus whose every subscription yields a hint per ``fire()``."""
+
+    def __init__(self) -> None:
+        self.queue: asyncio.Queue[None] = asyncio.Queue()
+
+    def fire(self) -> None:
+        self.queue.put_nowait(None)
+
+    def subscribe(self, job_id: int) -> Any:
+        queue = self.queue
+
+        class _Subscription:
+            async def __aenter__(self) -> AsyncIterator[None]:
+                async def events() -> AsyncIterator[None]:
+                    while True:
+                        yield await queue.get()
+
+                return events()
+
+            async def __aexit__(self, *exc: object) -> None:
+                return None
+
+        return _Subscription()
+
+
+def test_the_stream_sends_throttled_ingest_frames_until_the_download_is_ready(
+    client: TestClient, root_account: UserClient, owner_engine: Engine
+) -> None:
+    worker = _worker(client, lambda request: _text_body(b"Some text.\n" * 30))
+    queued = _queue(client, root_account.user_id, "https://example.com/stream.txt")
+    assert _run(client, worker)
+    job_id = _get(client, queued.id)["ingest_job_id"]
+    state = client.app.state  # type: ignore[attr-defined]
+    hints = _IngestHints()
+    service = UrlDownloadProgressService(
+        user_id=root_account.user_id,
+        session_scope=lambda: state.db.user_session(root_account.user_id, "root"),
+        repository=UrlDownloadRepository,
+        progress_bus=None,
+        ingest_bus=hints,  # type: ignore[arg-type]
+        keepalive_seconds=0.3,
+        poll_seconds=0.05,
+        frame_interval_seconds=0.2,
+    )
+    updates = 30
+
+    async def drive() -> None:
+        await asyncio.sleep(0.1)
+        _set_job(owner_engine, job_id, status="chunking", chunks_total=updates)
+        for done in range(1, updates + 1):
+            _set_job(owner_engine, job_id, chunks_contextualized=done)
+            hints.fire()
+            await asyncio.sleep(0.01)
+        _set_job(owner_engine, job_id, status="embedding", chunks_embedded=updates)
+        hints.fire()
+        await asyncio.sleep(1.0)
+        _set_job(owner_engine, job_id, status="ready")
+        hints.fire()
+        await asyncio.to_thread(client.portal.call, worker.maintain)  # type: ignore[union-attr]
+
+    async def watch() -> list[tuple[float, str]]:
+        seen: list[tuple[float, str]] = []
+        task = asyncio.create_task(drive())
+        async with asyncio.timeout(20):
+            async for frame in service.stream(queued.id):
+                seen.append((time.monotonic(), frame))
+        await task
+        return seen
+
+    assert client.portal is not None
+    seen = client.portal.call(watch)
+    frames = [frame for _, frame in seen]
+    assert frames[0].startswith("event: snapshot") and '"stage":"queued"' in frames[0]
+    assert frames[-1].startswith("event: progress") and '"status":"ready"' in frames[-1]
+    assert '"stage":"done"' in frames[-1]
+    progress = [
+        (at, json.loads(f.split("data: ", 1)[1])) for at, f in seen if "event: progress" in f
+    ]
+    counts = [p["ingest"]["contextualized"] for _, p in progress if p["ingest"]["contextualized"]]
+    assert counts == sorted(counts)  # never backwards
+    # Thirty rapid updates collapse to a few frames, spaced by the interval.
+    understand = [p for _, p in progress if p["ingest"]["stage"] == "contextualizing"]
+    assert 1 <= len(understand) <= updates // 3
+    gaps = [b[0] - a[0] for a, b in pairwise(progress)]
+    assert all(gap >= 0.15 for gap in gaps)
+    assert any(f.startswith(": keepalive") for f in frames)
 
 
 # --- the agent tool ------------------------------------------------------------------------

@@ -23,6 +23,11 @@ from app.module.knowledge.exception.domain_error import (
     UrlDownloadInvalidUrlError,
     UrlDownloadUnsupportedTypeError,
 )
+from app.module.knowledge.protocol.url_download_protocol import IngestProgress
+from app.module.knowledge.schema.url_download_schema import (
+    UrlDownloadIngestSchema,
+    UrlDownloadIngestStage,
+)
 from app.shared.net.address_policy import (
     canonical_host,
     ends_in_number,
@@ -264,6 +269,37 @@ def progress_pct(bytes_done: int, bytes_total: int | None) -> int | None:
     if bytes_total <= 0:
         return 100
     return max(0, min(100, bytes_done * 100 // bytes_total))
+
+
+def ingest_view(progress: IngestProgress) -> UrlDownloadIngestSchema:
+    """Map an ingest job's durable counters to the card's stage and counts.
+
+    Parsing and chunking are one ``chunking`` stage. Contextual retrieval
+    reports under the job's ``chunking`` status, so it is told apart by its own
+    counter; a job that reached embedding without ever reporting it skipped it.
+    """
+    status = progress.status
+    contextualized = progress.chunks_contextualized
+    stage: UrlDownloadIngestStage
+    if status == "queued":
+        stage = "queued"
+    elif status in ("parsing", "chunking"):
+        stage = "chunking" if contextualized is None else "contextualizing"
+    elif status == "embedding":
+        stage = "embedding"
+    elif status == "summarizing":
+        stage = "finishing"
+    elif status == "ready":
+        stage = "done"
+    else:
+        stage = "failed"
+    return UrlDownloadIngestSchema(
+        stage=stage,
+        chunks_total=progress.chunks_total,
+        contextualized=contextualized,
+        embedded=progress.chunks_embedded,
+        context_skipped=contextualized is None and status in ("embedding", "summarizing", "ready"),
+    )
 
 
 def is_downgrade(from_url: str, to_url: str) -> bool:

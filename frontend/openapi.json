@@ -13680,6 +13680,70 @@
         "title": "TrashTotalsSchema",
         "type": "object"
       },
+      "UrlDownloadIngestSchema": {
+        "description": "Where the linked ingest job stands, read from its durable row.\n\n``chunks_total`` is ``null`` until the text is split; ``contextualized`` and\n``embedded`` count chunks and are ``null`` until that step reports.\n``context_skipped`` is true once ingestion moved past contextual retrieval\nwithout running it (no auxiliary model, or too many chunks).",
+        "properties": {
+          "chunks_total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chunks Total"
+          },
+          "context_skipped": {
+            "title": "Context Skipped",
+            "type": "boolean"
+          },
+          "contextualized": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Contextualized"
+          },
+          "embedded": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Embedded"
+          },
+          "stage": {
+            "enum": [
+              "queued",
+              "chunking",
+              "contextualizing",
+              "embedding",
+              "finishing",
+              "done",
+              "failed"
+            ],
+            "title": "Stage",
+            "type": "string"
+          }
+        },
+        "required": [
+          "stage",
+          "chunks_total",
+          "contextualized",
+          "embedded",
+          "context_skipped"
+        ],
+        "title": "UrlDownloadIngestSchema",
+        "type": "object"
+      },
       "UrlDownloadListSchema": {
         "description": "The account's downloads, newest first.",
         "properties": {
@@ -13824,6 +13888,17 @@
             "title": "Id",
             "type": "integer"
           },
+          "ingest": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UrlDownloadIngestSchema"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Ingestion progress once the file is stored; null before that."
+          },
           "ingest_job_id": {
             "anyOf": [
               {
@@ -13914,6 +13989,7 @@
           "mime_type",
           "file_id",
           "ingest_job_id",
+          "ingest",
           "error_code",
           "error_detail",
           "cancel_requested",

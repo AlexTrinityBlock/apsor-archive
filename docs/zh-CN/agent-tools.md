@@ -450,6 +450,7 @@
 - **大小与时间。** 一次下载的上限为 `APSOR_URL_DOWNLOAD_MAX_BYTES`（默认 1 GiB），且绝不超过上传上限 `APSOR_MAX_UPLOAD_BYTES`，因为这些字节会成为一次普通上传。声明的 `Content-Length` 超过上限时会在读取前就被拒绝；内容在传输中超过上限时会被中止，且部分字节会被移除。连接、空闲读取与整体下载的超时也都是设置（见[配置](./configuration.md)）。
 - **存放位置。** worker 把内容流式写入存储，再交给 `folder/name` 的一个普通导入任务。已被占用的名称会加上编号（`report (2).pdf`），因此不会覆盖任何东西。索引完成时下载变成 `ready` 并带有新的 `file_id`；若索引失败，下载会以导入任务的错误代码失败。
 - **状态：** `queued` → `downloading` → `ingesting` → `ready`，或 `failed`／`canceled`。用户可在下载排队或进行中时从聊天卡片取消；进行中的下载约在一秒内停止，且不保留任何东西。
+- **进度卡片。** 聊天卡片以三个阶段各一条进度条呈现：**下载**（字节；大小未知时为不确定条）、**理解内容**（上下文检索，`312 / 549 段`）与**建立索引**（嵌入，`96 / 549 段`）。段数未知前，进行中的条会来回滑动；没有辅助模型或文件段数过多时，**理解内容**显示“跳过”。两个导入阶段在下载为 `ingesting` 时显示，并按下方的 `ingest` 字段更新。
 - 下载途中停止的 worker 会留下一个逐渐到期的租约（lease）；该下载会被重新排入队列，总共最多尝试 3 次。
 
 **结果。** 在抓取任何东西之前立刻返回：
@@ -480,8 +481,9 @@
 **API。** 全部位于 `/api/v1` 之下，仅限所有者（其他账号的下载响应 `404 url_download_not_found`）：
 
 - `GET /url-downloads?conversation_id=` 列出账号的下载，最新的在前（最多 100 条），可只列某个对话的：`{ "downloads": [UrlDownload, ...] }`。
-- `GET /url-downloads/{download_id}` 返回一条 `UrlDownload`：`id`、`status`、`url`、`final_url`（重定向之后）、`host`、`conversation_id`、`folder_path`、`file_name`、`target_path`、`bytes_done`、`bytes_total`（大小未知时为 null）、`progress_pct`（大小未知时为 null）、`bytes_per_second`、`mime_type`、`file_id`、`ingest_job_id`、`error_code`、`error_detail`、`cancel_requested`、`attempts`、`created_at`、`updated_at`、`started_at`、`finished_at`。
-- `GET /url-downloads/{download_id}/events` 是 server-sent events 流：一个 `event: snapshot`，接着是 `event: progress` 帧（每个都是完整的 `UrlDownload` JSON），以及 `: keepalive` 注释；在 `ready`、`failed` 或 `canceled` 之后结束。进度大约每秒写入一次。
+- `GET /url-downloads/{download_id}` 返回一条 `UrlDownload`：`id`、`status`、`url`、`final_url`（重定向之后）、`host`、`conversation_id`、`folder_path`、`file_name`、`target_path`、`bytes_done`、`bytes_total`（大小未知时为 null）、`progress_pct`（大小未知时为 null）、`bytes_per_second`、`mime_type`、`file_id`、`ingest_job_id`、`ingest`、`error_code`、`error_detail`、`cancel_requested`、`attempts`、`created_at`、`updated_at`、`started_at`、`finished_at`。
+- `GET /url-downloads/{download_id}/events` 是 server-sent events 流：一个 `event: snapshot`，接着是 `event: progress` 帧（每个都是完整的 `UrlDownload` JSON），以及 `: keepalive` 注释；在 `ready`、`failed` 或 `canceled` 之后结束。进度大约每秒写入一次；下载处于 `ingesting` 时，只要导入任务的进度有变化，流也会发送帧（每秒最多约四次）。
+- `ingest` 在下载有关联的导入任务之前为 `null`，之后为 `{ stage, chunks_total, contextualized, embedded, context_skipped }`。`stage` 为 `queued`、`chunking`、`contextualizing`、`embedding`、`finishing`、`done` 或 `failed`；段数在得知前为 `null`；`context_skipped` 为 true 表示此文件不执行上下文检索。它由任务存储的状态构建，因此重新加载或轮询备援显示相同数字。
 - `POST /url-downloads/{download_id}/cancel` 会立刻取消排队中的下载，并要求进行中的下载停止；它是幂等的，已在 `ingesting` 或已结束的下载会原样返回。
 
 ### `move_file_directory`

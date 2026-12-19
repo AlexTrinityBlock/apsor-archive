@@ -8,6 +8,29 @@ from pydantic import BaseModel, ConfigDict, Field
 UrlDownloadStatus = Literal["queued", "downloading", "ingesting", "ready", "failed", "canceled"]
 
 
+UrlDownloadIngestStage = Literal[
+    "queued", "chunking", "contextualizing", "embedding", "finishing", "done", "failed"
+]
+
+
+class UrlDownloadIngestSchema(BaseModel):
+    """Where the linked ingest job stands, read from its durable row.
+
+    ``chunks_total`` is ``null`` until the text is split; ``contextualized`` and
+    ``embedded`` count chunks and are ``null`` until that step reports.
+    ``context_skipped`` is true once ingestion moved past contextual retrieval
+    without running it (no auxiliary model, or too many chunks).
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    stage: UrlDownloadIngestStage
+    chunks_total: int | None
+    contextualized: int | None
+    embedded: int | None
+    context_skipped: bool
+
+
 class UrlDownloadSchema(BaseModel):
     """One download of a public URL into the owner's File Library.
 
@@ -39,6 +62,9 @@ class UrlDownloadSchema(BaseModel):
     mime_type: str | None
     file_id: int | None
     ingest_job_id: int | None
+    ingest: UrlDownloadIngestSchema | None = Field(
+        description="Ingestion progress once the file is stored; null before that.",
+    )
     error_code: str | None
     error_detail: str | None
     cancel_requested: bool
@@ -91,6 +117,8 @@ class UrlDownloadProgressEventSchema(BaseModel):
 
 
 __all__ = [
+    "UrlDownloadIngestSchema",
+    "UrlDownloadIngestStage",
     "UrlDownloadListSchema",
     "UrlDownloadPlanSchema",
     "UrlDownloadProgressEventSchema",
