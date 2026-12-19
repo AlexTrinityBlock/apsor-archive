@@ -711,7 +711,13 @@ storage_cleanup_run (root only) --run_id--> storage_cleanup_notice, storage_clea
   empty ones, so restore can recreate them), `file_count`, `folder_count`,
   `size_bytes` (what the entry still holds; restoring one file from a folder
   entry lowers these), `deleted_by` (`user` or `agent`), `conversation_id` (the
-  conversation whose agent moved it, agent deletions only), `deleted_at`.
+  conversation whose agent moved it, agent deletions only), `deleted_at`,
+  `modified_at` (required: the "Date modified" the Library showed just before
+  the deletion, the file's `updated_at`, or for a folder the newest `updated_at`
+  among its files; rows that existed before the column carry a backfilled
+  approximation, never later than `deleted_at`).
+- **Indexes:** `(user_id, deleted_at, id)` and `(user_id, lower(name), id)` serve
+  the paper basket table's default and name sorts with the keyset cursor.
 - **Links:** the entry's files point back through `file.trash_entry_id`;
   `(conversation_id, user_id)` to `agent_conversation` (`SET NULL`, added by the
   migration so the knowledge models do not depend on the agent slice).

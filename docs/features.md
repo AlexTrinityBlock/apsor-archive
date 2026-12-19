@@ -674,10 +674,27 @@ subtree, and the same path deleted twice is two entries. An entry records who
 moved it (you, or your librarian and the conversation) and is never purged
 automatically. Items in the basket still count toward storage.
 
-- **Browse.** By original location (the default: locations first, then entries,
-  newest first) or newest first, 50 per page, with totals for the whole basket.
-  A folder entry opens to show its subfolders and files. The name search matches
-  file and folder names (case-insensitive substring), inside deleted folders too.
+- **Browse.** One table, like the Windows Recycle Bin, with the columns Name,
+  Original location, Date deleted, Size, Item type, and Date modified. Click a
+  header to sort by it (click again to reverse); the default is Date deleted,
+  newest first. Rows load 50 at a time with a keyset cursor, and the totals
+  cover the whole basket. **Date modified** is what the Library showed just
+  before the deletion (a folder shows the newest of its files); entries deleted
+  before this column existed carry an approximation (the deleted version's
+  creation time). The name search at the top right matches file and folder
+  names (case-insensitive substring), inside deleted folders too, and shows its
+  results in the same table, sorted within the loaded matches. On a narrow
+  screen (720 px and below) the rows become cards.
+- **Select.** Click selects one row; Ctrl or Cmd plus click toggles one; Shift
+  plus click selects a range; Ctrl/Cmd+A selects all loaded rows; Esc clears the
+  selection; the arrow keys move the focus. The toolbar shows "N items selected"
+  and **Restore selected items** (it appears with a selection; there is no
+  "restore all") beside **Empty paper basket**.
+- **Context menu.** Right-click a row (or the selection), the "⋯" button,
+  Shift+F10, or a long press on touch opens **Restore**, **Delete forever**, and
+  **Properties**. Double-click or Enter on a folder entry opens that entry's
+  page, where one file can still be restored on its own; on a file it opens
+  Properties. The basket never opens a file's content.
 - **Restore.** Restoring clears the delete flags, makes the version current
   again, marks its chunks current, recreates missing parent folders, and bumps
   the search index version. A folder is never a conflict: a restored folder
@@ -690,8 +707,8 @@ automatically. Items in the basket still count toward storage.
   `name (restored)`. A restore that races an upload to the same path moves on to
   the next free name. One file can be restored out of a folder entry; the rest
   of the folder stays in the basket.
-- **Delete forever.** Only the person can do it, per entry or with **Empty paper
-  basket**. It hard-deletes every version of the entry's files with their
+- **Delete forever.** Only the person can do it, for the selected entries (up to
+  200 per call) or with **Empty paper basket**. It hard-deletes every version of the entry's files with their
   chunks, embeddings, summaries, thumbnails, and ingestion jobs, then
   deletes the stored bytes of every version after the transaction commits (a
   storage failure is logged, not shown). A permanent delete never removes an
@@ -707,16 +724,19 @@ automatically. Items in the basket still count toward storage.
 |---|---|---|
 | `POST` | `/api/v1/files/batch-delete` | Move files and folders to the paper basket; returns `trash_entry_ids` |
 | `DELETE` | `/api/v1/files/{file_id}` | Move one file to the paper basket (`204`) |
-| `GET` | `/api/v1/trash` | One page by original location (`view=location&location=`) or newest first (`view=recent`), cursor-paginated |
+| `GET` | `/api/v1/trash` | One page. The app uses `view=table` with `sort` (`deleted_at` default, `name`, `original_location`, `size`, `type`, `modified_at`), `order` (`desc` default, `asc`), `limit` (1-200, default 50), and the opaque `table_cursor` / `next_table_cursor` keyset cursor (it is tied to its `sort` and `order`; a stale or foreign one is `422 invalid_trash_request`). `view=location&location=` and `view=recent` (integer `cursor`) remain for the librarian's `trash` tool and API clients |
 | `GET` | `/api/v1/trash/totals` | Entries, files, bytes, entries moved by the librarian, newest deletion time |
 | `GET` | `/api/v1/trash/search?q=` | Name search, inside deleted folders too |
 | `GET` | `/api/v1/trash/entries/{entry_id}?path=` | One entry and one level inside it |
 | `POST` | `/api/v1/trash/entries/{entry_id}/restore` | Restore an entry |
+| `POST` | `/api/v1/trash/entries/restore` | Restore 1-200 entries (`entry_ids`); one result per unique id: `restored`, `renamed`, `missing`, or `failed` (the others still go through) |
+| `POST` | `/api/v1/trash/entries/delete-forever` | Delete 1-200 entries forever (`entry_ids`); one result per id: `deleted`, `missing`, or `failed` (for example `trash_entry_busy`), plus the entries left in the basket |
 | `POST` | `/api/v1/trash/files/{file_id}/restore` | Restore one file out of a folder entry |
 | `DELETE` | `/api/v1/trash/entries/{entry_id}` | Delete one entry forever |
 | `POST` | `/api/v1/trash/empty` | Delete forever every entry deleted up to `deleted_through`, when no more than `expected_entries` match |
 
-Errors: `404 trash_entry_not_found`, `404 trash_file_not_found`,
+The two batch endpoints answer `400 invalid_request` for zero or more than 200
+ids and ignore duplicate ids. Errors: `404 trash_entry_not_found`, `404 trash_file_not_found`,
 `409 trash_entry_busy` (an ingestion job is still running for it),
 `409 trash_restore_conflict`, `409 trash_changed` (the basket changed while
 the empty confirmation was open), and `422 invalid_trash_request`; moving the

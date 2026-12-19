@@ -361,7 +361,8 @@ storage_cleanup_run（仅 root）--run_id--> storage_cleanup_notice, storage_cle
 
 - **用途：** 纸篓中的一个条目：被删除的文件，或被删除的文件夹连同其中所有内容。同一路径删除两次会产生两个条目。
 - **访问：** 仅所有者。
-- **列：** `kind`（`file` 或 `folder`）、`name`、`original_path`、`parent_path`、`folder_paths`（仅文件夹条目：根目录之下的每个子文件夹，包括空的，让还原时能重建）、`file_count`、`folder_count`、`size_bytes`（条目当前仍包含的量；从文件夹条目还原单个文件会使这些值减少）、`deleted_by`（`user` 或 `agent`）、`conversation_id`（由其代理移动的对话，仅限代理删除）、`deleted_at`。
+- **列：** `kind`（`file` 或 `folder`）、`name`、`original_path`、`parent_path`、`folder_paths`（仅文件夹条目：根目录之下的每个子文件夹，包括空的，让还原时能重建）、`file_count`、`folder_count`、`size_bytes`（条目当前仍包含的量；从文件夹条目还原单个文件会使这些值减少）、`deleted_by`（`user` 或 `agent`）、`conversation_id`（由其代理移动的对话，仅限代理删除）、`deleted_at`、`modified_at`（必填：删除前文件库显示的“修改日期”，即文件的 `updated_at`，文件夹则为其文件中最新的 `updated_at`；此列出现之前就存在的数据行带有回填的近似值，绝不晚于 `deleted_at`）。
+- **索引：** `(user_id, deleted_at, id)` 与 `(user_id, lower(name), id)` 配合键集游标，支持纸篓表格的默认排序与名称排序。
 - **关联：** 条目内的文件通过 `file.trash_entry_id` 指回；`(conversation_id, user_id)` 指向 `agent_conversation`（`SET NULL`，由迁移添加，让知识模型不必依赖代理切片）。
 
 ### `file_share`

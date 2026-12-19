@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 
 import { Button } from "../../component/Button";
 import { ContextMenu, type ContextMenuItem } from "../../component/ContextMenu";
@@ -8,23 +8,11 @@ import type {
   TrashEntrySchema,
   TrashInsideFileSchema,
   TrashInsideFolderSchema,
-  TrashLocationSchema,
 } from "../../generated-apis-types/schemas";
-import { localizeSystemPath, systemRootLabel } from "../../component/system-folder";
 import { useI18n } from "../../i18n";
-import { highlightTerms } from "../../../lib/highlight";
 import { libraryFileUrl } from "../../../lib/library-url";
-import {
-  middleTruncatePath,
-  trashEntryUrl,
-  trashUrl,
-} from "../trash-rules";
+import { trashEntryUrl } from "../trash-rules";
 import { DeleteForeverDialog } from "./DeleteForeverDialog";
-
-/** Highlight the matched part of a name while a search is active. */
-function Name({ name, query }: { readonly name: string; readonly query?: string }) {
-  return <>{query ? highlightTerms(name, query) : name}</>;
-}
 
 function useCountLabel() {
   const { tp } = useI18n();
@@ -34,31 +22,6 @@ function useCountLabel() {
     folders: (count: number) =>
       tp("trash.row.folders", count),
   };
-}
-
-/** A virtual row: an original folder that holds basket entries below it. */
-export function TrashLocationRow({ location }: { readonly location: TrashLocationSchema }) {
-  const { t, formatNumber, tp } = useI18n();
-  const count = formatNumber(location.entry_count);
-  const name = systemRootLabel(location.path, t) ?? location.name;
-  return (
-    <li className="trash-row trash-row--location">
-      <Link
-        to={trashUrl({ view: "location", location: location.path })}
-        className="trash-row__link"
-        aria-label={t("trash.location.open", { name, count })}
-      >
-        <span className="trash-row__mark trash-row__mark--location" aria-hidden="true">
-          <Icon name="folder" size={18} />
-        </span>
-        <span className="trash-row__name">{name}</span>
-        <span className="trash-row__meta">
-          {tp("trash.location.count", location.entry_count)}
-        </span>
-        <Icon name="chevron-right" size={16} className="trash-row__chevron" />
-      </Link>
-    </li>
-  );
 }
 
 /** "Deleted 2 hours ago · by your librarian in “Sorting summer” ↗". */
@@ -153,134 +116,69 @@ function RowError({
 
 interface TrashEntryRowProps {
   readonly entry: TrashEntrySchema;
-  /** Newest-first and search views name the original location on the row. */
-  readonly showLocation?: boolean;
-  readonly query?: string;
-  readonly highlighted?: boolean;
-  readonly hero?: boolean;
   readonly pending: boolean;
   readonly error?: string;
   readonly onRestore: () => void;
   readonly onDeleted?: () => void;
 }
 
-/** One real basket entry: a deleted file, or a deleted folder as one item. */
+/** The deleted folder entry as the summary band of its own page. */
 export function TrashEntryRow({
   entry,
-  showLocation = false,
-  query,
-  highlighted = false,
-  hero = false,
   pending,
   error,
   onRestore,
   onDeleted,
 }: TrashEntryRowProps) {
-  const { t, formatDateTime, formatBytes } = useI18n();
+  const { t, formatBytes } = useI18n();
   const counts = useCountLabel();
-  const navigate = useNavigate();
   const [menuAt, setMenuAt] = useState<{
     x: number;
     y: number;
     trigger: HTMLElement;
   } | null>(null);
   const [confirming, setConfirming] = useState(false);
-  const folder = entry.kind === "folder";
 
-  const items: ContextMenuItem[] = [];
-  if (showLocation) {
-    items.push({
-      id: "show-location",
-      label: t("trash.row.showLocation"),
-      icon: "folder",
-      onSelect: () =>
-        navigate(
-          trashUrl({ view: "location", location: entry.original_parent, focus: entry.id }),
-        ),
-    });
-  }
-  items.push({
-    id: "delete-forever",
-    label: t("trash.row.deleteForever"),
-    icon: "trash",
-    danger: true,
-    onSelect: () => setConfirming(true),
-  });
+  const items: ContextMenuItem[] = [
+    {
+      id: "delete-forever",
+      label: t("trash.row.deleteForever"),
+      icon: "trash",
+      danger: true,
+      onSelect: () => setConfirming(true),
+    },
+  ];
 
-  const metaParts: ReactNode[] = folder
-    ? [
-        hero ? t("trash.entry.deletedFolder") : t("trash.row.folder"),
-        counts.files(entry.file_count),
-        ...(hero && entry.folder_count > 0 ? [counts.folders(entry.folder_count)] : []),
-        formatBytes(entry.size_bytes),
-      ]
-    : [formatBytes(entry.size_bytes)];
-
-  let target: string | null = null;
-  if (!hero && folder) {
-    target = trashEntryUrl(entry.id);
-  } else if (!hero && entry.file_id) {
-    target = libraryFileUrl(entry.file_id);
-  }
-  const by = entry.deleted_by === "agent" ? t("trash.row.byLibrarian") : t("trash.row.byYou");
-  const body = (
-    <>
-      <span className="trash-row__mark" aria-hidden="true">
-        <Icon name={folder ? "folder" : "file"} size={hero ? 22 : 18} />
-      </span>
-      <span className="trash-row__name">
-        <Name name={entry.name} query={query} />
-      </span>
-      <span className="trash-row__meta">
-        {metaParts.map((part, index) => (
-          <span key={index}>{part}</span>
-        ))}
-      </span>
-      {showLocation || hero ? (
-        <span className="trash-row__location" title={entry.original_path}>
-          {hero
-            ? t("trash.row.wasAt", { path: localizeSystemPath(entry.original_path, t) })
-            : middleTruncatePath(localizeSystemPath(entry.original_parent, t))}
-        </span>
-      ) : null}
-    </>
-  );
+  const metaParts: ReactNode[] = [
+    t("trash.entry.deletedFolder"),
+    counts.files(entry.file_count),
+    ...(entry.folder_count > 0 ? [counts.folders(entry.folder_count)] : []),
+    formatBytes(entry.size_bytes),
+  ];
 
   return (
-    <li
-      id={`trash-entry-${entry.id}`}
-      className={[
-        "trash-row",
-        hero ? "trash-row--hero" : null,
-        highlighted ? "is-highlighted" : null,
-      ]
-        .filter(Boolean)
-        .join(" ")}
-    >
+    <li id={`trash-entry-${entry.id}`} className="trash-row trash-row--hero">
       <div className="trash-row__main">
-        {target ? (
-          <Link
-            to={target}
-            className="trash-row__link"
-            aria-label={t("trash.row.openLabel", {
-              name: entry.name,
-              time: formatDateTime(entry.deleted_at),
-              by,
-            })}
-          >
-            {body}
-          </Link>
-        ) : (
-          <div className="trash-row__link is-static">{body}</div>
-        )}
+        <div className="trash-row__link is-static">
+          <span className="trash-row__mark" aria-hidden="true">
+            <Icon name="folder" size={22} />
+          </span>
+          <span className="trash-row__name">{entry.name}</span>
+          <span className="trash-row__meta">
+            {metaParts.map((part, index) => (
+              <span key={index}>{part}</span>
+            ))}
+          </span>
+          <span className="trash-row__location" title={entry.original_path}>
+            {t("trash.row.wasAt", { path: entry.original_path })}
+          </span>
+        </div>
         <DeletedLine entry={entry} />
         <RowError message={error} onRetry={onRestore} />
       </div>
       <div className="trash-row__actions">
         <RestoreButton
-          label={
-            hero ? t("trash.row.restoreFolder") : t("trash.row.restore")
-          }
+          label={t("trash.row.restoreFolder")}
           name={entry.name}
           pending={pending}
           onRestore={onRestore}
@@ -328,36 +226,26 @@ export function TrashEntryRow({
 export function TrashInsideFolderRow({
   entryId,
   folder,
-  query,
-  insideName,
 }: {
   readonly entryId: number;
-  readonly folder: TrashInsideFolderSchema | { name: string; path: string; file_count?: number };
-  readonly query?: string;
-  /** Search hits name the deleted folder entry they sit in. */
-  readonly insideName?: string;
+  readonly folder: TrashInsideFolderSchema;
 }) {
   const { t } = useI18n();
   const counts = useCountLabel();
-  const files = folder.file_count === undefined ? null : counts.files(folder.file_count);
+  const files = counts.files(folder.file_count);
   return (
     <li className="trash-row trash-row--location">
       <Link
         to={trashEntryUrl(entryId, folder.path)}
         className="trash-row__link"
-        aria-label={
-          files ? t("trash.entry.openFolder", { name: folder.name, files }) : folder.name
-        }
+        aria-label={t("trash.entry.openFolder", { name: folder.name, files })}
       >
         <span className="trash-row__mark trash-row__mark--location" aria-hidden="true">
           <Icon name="folder" size={18} />
         </span>
-        <span className="trash-row__name">
-          <Name name={folder.name} query={query} />
-        </span>
+        <span className="trash-row__name">{folder.name}</span>
         <span className="trash-row__meta">
-          {insideName ? <span>{t("trash.row.insideEntry", { name: insideName })}</span> : null}
-          {files ? <span>{files}</span> : null}
+          <span>{files}</span>
         </span>
         <Icon name="chevron-right" size={16} className="trash-row__chevron" />
       </Link>
@@ -368,15 +256,11 @@ export function TrashInsideFolderRow({
 /** A file inside a deleted folder entry: restore it on its own. */
 export function TrashInsideFileRow({
   file,
-  query,
-  insideName,
   pending,
   error,
   onRestore,
 }: {
-  readonly file: Pick<TrashInsideFileSchema, "file_id" | "name" | "size_bytes" | "original_path">;
-  readonly query?: string;
-  readonly insideName?: string;
+  readonly file: Pick<TrashInsideFileSchema, "file_id" | "name" | "size_bytes">;
   readonly pending: boolean;
   readonly error?: string;
   readonly onRestore: () => void;
@@ -389,17 +273,10 @@ export function TrashInsideFileRow({
           <span className="trash-row__mark" aria-hidden="true">
             <Icon name="file" size={18} />
           </span>
-          <span className="trash-row__name">
-            <Name name={file.name} query={query} />
-          </span>
+          <span className="trash-row__name">{file.name}</span>
           <span className="trash-row__meta">
             <span>{formatBytes(file.size_bytes)}</span>
           </span>
-          {insideName ? (
-            <span className="trash-row__location" title={file.original_path}>
-              {t("trash.row.insideEntry", { name: insideName })}
-            </span>
-          ) : null}
         </Link>
         <RowError message={error} onRetry={onRestore} />
       </div>

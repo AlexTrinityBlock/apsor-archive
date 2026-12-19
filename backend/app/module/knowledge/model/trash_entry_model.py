@@ -44,6 +44,9 @@ class TrashEntryModel(Base):
         UniqueConstraint("id", "user_id", name="uq_trash_entry_id_user_id"),
         Index("ix_trash_entry_user_id_id", "user_id", "id"),
         Index("ix_trash_entry_user_id_parent_path", "user_id", "parent_path", "id"),
+        # The paper basket table's default sort and its name sort (keyset pages).
+        Index("ix_trash_entry_user_id_deleted_at", "user_id", "deleted_at", "id"),
+        Index("ix_trash_entry_user_id_lower_name", "user_id", text("lower(name)"), "id"),
         CheckConstraint("kind IN ('file', 'folder')", name="kind_valid"),
         CheckConstraint("deleted_by IN ('user', 'agent')", name="deleted_by_valid"),
         CheckConstraint(
@@ -95,6 +98,10 @@ class TrashEntryModel(Base):
     deleted_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow
     )
+    # "Date modified" as the File Library showed it just before the deletion:
+    # a file's ``updated_at``; for a folder the newest of its files (the
+    # folder's own ``updated_at`` when it held none).
+    modified_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
     )

@@ -46,8 +46,12 @@ from app.module.knowledge.domain.trash_domain import (
     TRASH_PAGE_MAX,
     TRASH_PAGE_SIZE,
     TRASH_SEARCH_LIMIT,
+    InvalidTrashCursorError,
     InvalidTrashRefError,
+    TrashTableCursor,
     child_segment,
+    decode_table_cursor,
+    encode_table_cursor,
     folder_ref,
     is_under,
     join_path,
@@ -61,6 +65,7 @@ from app.module.knowledge.exception.domain_error import (
     FileRecordNotFoundError,
     InvalidPathError,
     InvalidTrashRequestError,
+    KnowledgeError,
     PathNotFoundError,
     TrashChangedError,
     TrashEntryBusyError,
@@ -84,6 +89,10 @@ from app.module.knowledge.protocol.file_storage_protocol import FileStorageProto
 from app.module.knowledge.protocol.folder_repository_protocol import FolderRepositoryProtocol
 from app.module.knowledge.protocol.trash_repository_protocol import TrashRepositoryProtocol
 from app.module.knowledge.schema.trash_schema import (
+    TrashBatchPurgeItemSchema,
+    TrashBatchPurgeResultSchema,
+    TrashBatchRestoreItemSchema,
+    TrashBatchRestoreResultSchema,
     TrashBrowseInsideSchema,
     TrashBrowseSchema,
     TrashEntryDetailSchema,
@@ -92,10 +101,12 @@ from app.module.knowledge.schema.trash_schema import (
     TrashInsideFolderSchema,
     TrashListSchema,
     TrashLocationSchema,
+    TrashOrder,
     TrashPurgeResultSchema,
     TrashRestoreResultSchema,
     TrashSearchHitSchema,
     TrashSearchSchema,
+    TrashSort,
     TrashTotalsSchema,
     TrashView,
 )
@@ -111,6 +122,24 @@ BROWSE_ENTRY_LIMIT = 100
 
 DeletedBy = Literal["user", "agent"]
 _T = TypeVar("_T")
+
+# Machine codes for a batch item that did not go through (the same codes the
+# single-entry routes answer with).
+_BATCH_ERROR_CODES: dict[type[KnowledgeError], str] = {
+    TrashEntryNotFoundError: "trash_entry_not_found",
+    TrashRestoreConflictError: "trash_restore_conflict",
+    TrashEntryBusyError: "trash_entry_busy",
+    InvalidPathError: "invalid_path",
+}
+_BATCH_FAILED = "trash_item_failed"
+
+
+def _batch_error_code(exc: KnowledgeError) -> str:
+    for exc_type in type(exc).__mro__:
+        code = _BATCH_ERROR_CODES.get(exc_type)
+        if code is not None:
+            return code
+    return _BATCH_FAILED
 
 
 @dataclass(frozen=True)
@@ -141,6 +170,14 @@ class TrashPurgePlan:
     purged_file_ids: list[int] = field(default_factory=list)
     # Rows a version prune found but left alone (busy or no longer eligible).
     skipped_files: int = 0
+
+
+@dataclass(frozen=True)
+class TrashBatchPurgePlan:
+    """Per-entry results of a batch purge and the stored objects to delete after commit."""
+
+    result: TrashBatchPurgeResultSchema
+    objects: list[tuple[str, str | None]] = field(default_factory=list)
 
 
 @dataclass
@@ -246,6 +283,10 @@ class TrashService:
 
         fingerprint = _move_fingerprint(files, folders, unique_file_ids, top_level)
         now = utcnow()
+        # "Date modified" as the Library shows it, read before the move below
+        # overwrites each file's ``updated_at``.
+        modified = {file.id: file.updated_at for file in files}
+        folder_modified = {folder.path: folder.updated_at for folder in folders}
         created: list[TrashEntryModel] = []
         claimed: set[int] = set()
         for root in top_level:
@@ -267,6 +308,10 @@ class TrashService:
                     deleted_by=deleted_by,
                     conversation_id=conversation_id,
                     deleted_at=now,
+                    modified_at=max(
+                        (modified[file.id] for file in members),
+                        default=folder_modified.get(root, now),
+                    ),
                     updated_at=now,
                 )
             )
@@ -292,6 +337,7 @@ class TrashService:
                     deleted_by=deleted_by,
                     conversation_id=conversation_id,
                     deleted_at=now,
+                    modified_at=modified[file.id],
                     updated_at=now,
                 )
             )
@@ -409,10 +455,22 @@ class TrashService:
         location: str,
         cursor: int | None,
         limit: int = TRASH_PAGE_SIZE,
+        sort: TrashSort = "deleted_at",
+        order: TrashOrder = "desc",
+        table_cursor: str | None = None,
     ) -> TrashListSchema:
-        """One page: entries at one original location (with deeper locations), or newest first."""
+        """One page: entries at one original location (with deeper locations), newest
+        first, or the sorted table (``view="table"``, paged by ``table_cursor``)."""
         if limit < 1 or limit > TRASH_PAGE_MAX:
             raise InvalidTrashRequestError(f"limit must be between 1 and {TRASH_PAGE_MAX}.")
+        if view == "table":
+            if cursor is not None:
+                raise InvalidTrashRequestError(
+                    "The table view pages with table_cursor, not cursor."
+                )
+            return await self._table_page(sort, order, table_cursor, limit)
+        if table_cursor is not None:
+            raise InvalidTrashRequestError("table_cursor belongs to the table view.")
         directory = self._directory(location)
         parent = directory if view == "location" else None
         rows = await self.trash.list_page(parent_path=parent, before_id=cursor, limit=limit + 1)
@@ -430,6 +488,39 @@ class TrashService:
             locations=locations,
             entries=await self._entry_schemas(rows),
             next_cursor=rows[-1].id if has_more and rows else None,
+            totals=await self.totals(),
+        )
+
+    async def _table_page(
+        self,
+        sort: TrashSort,
+        order: TrashOrder,
+        token: str | None,
+        limit: int,
+    ) -> TrashListSchema:
+        after: TrashTableCursor | None = None
+        if token is not None:
+            try:
+                after = decode_table_cursor(token, sort=sort, order=order)
+            except InvalidTrashCursorError as exc:
+                raise InvalidTrashRequestError(str(exc)) from exc
+        rows = await self.trash.table_page(sort=sort, order=order, after=after, limit=limit + 1)
+        has_more = len(rows) > limit
+        rows = rows[:limit]
+        next_token: str | None = None
+        if has_more and rows:
+            last, values = rows[-1]
+            next_token = encode_table_cursor(
+                TrashTableCursor(sort=sort, order=order, values=values, id=last.id)
+            )
+        return TrashListSchema(
+            view="table",
+            location="/",
+            locations=[],
+            entries=await self._entry_schemas([entry for entry, _values in rows]),
+            next_table_cursor=next_token,
+            sort=sort,
+            order=order,
             totals=await self.totals(),
         )
 
@@ -643,6 +734,7 @@ class TrashService:
                 original_path=entry.original_path,
                 original_parent=entry.parent_path,
                 deleted_at=entry.deleted_at,
+                modified_at=entry.modified_at,
                 deleted_by="agent" if entry.deleted_by == DELETED_BY_AGENT else "user",
                 conversation_id=entry.conversation_id,
                 conversation_title=(
@@ -809,6 +901,56 @@ class TrashService:
             file_id=file_id,
         )
 
+    async def restore_entries(self, entry_ids: Sequence[int]) -> TrashBatchRestoreResultSchema:
+        """Restore several entries; each runs in its own SAVEPOINT.
+
+        One entry that cannot be restored stays in the basket and is reported
+        as ``failed`` (or ``missing``) without undoing the others.
+        """
+        results: list[TrashBatchRestoreItemSchema] = []
+        for entry_id in dict.fromkeys(entry_ids):
+            try:
+                async with self.trash.savepoint():
+                    restored = await self.restore_entry(entry_id)
+            except TrashEntryNotFoundError as exc:
+                # The savepoint undid restore_entry's own cleanup of a file
+                # entry with no file left; remove it here, outside it.
+                await self._drop_empty_file_entry(entry_id)
+                results.append(
+                    TrashBatchRestoreItemSchema(
+                        id=entry_id, status="missing", error=_batch_error_code(exc)
+                    )
+                )
+                continue
+            except KnowledgeError as exc:
+                logger.info("Batch restore of basket entry %s failed: %s", entry_id, exc)
+                results.append(
+                    TrashBatchRestoreItemSchema(
+                        id=entry_id, status="failed", error=_batch_error_code(exc)
+                    )
+                )
+                continue
+            results.append(
+                TrashBatchRestoreItemSchema(
+                    id=entry_id,
+                    status="renamed" if restored.renamed else "restored",
+                    path=restored.restored_path,
+                    renamed_count=restored.renamed_files,
+                )
+            )
+        return TrashBatchRestoreResultSchema(
+            results=results,
+            restored=sum(1 for item in results if item.status in {"restored", "renamed"}),
+        )
+
+    async def _drop_empty_file_entry(self, entry_id: int) -> None:
+        """Remove a file entry whose file row is gone, as :meth:`restore_entry` does."""
+        entry = await self.trash.get(entry_id, for_update=True)
+        if entry is None or entry.kind != TRASH_KIND_FILE:
+            return
+        if not await self.trash.entry_files([entry.id]):
+            await self.trash.delete_entries([entry.id])
+
     async def restore_ref(self, ref: str) -> TrashRestoreResultSchema:
         """Restore by the agent's reference: ``F7`` (a folder entry) or a file id."""
         try:
@@ -853,6 +995,51 @@ class TrashService:
                 key=lambda item: item[0],
             ),
             deleted_bytes=deleted_bytes,
+        )
+
+    async def purge_entries_each(self, entry_ids: Sequence[int]) -> TrashBatchPurgePlan:
+        """Delete several entries forever, each in its own SAVEPOINT (human only).
+
+        Every entry runs the single permanent delete; one that is missing or
+        still being indexed is reported and the others still go.
+        """
+        results: list[TrashBatchPurgeItemSchema] = []
+        objects: set[tuple[str, str | None]] = set()
+        deleted_files = 0
+        for entry_id in dict.fromkeys(entry_ids):
+            try:
+                async with self.trash.savepoint():
+                    plan = await self.purge_entries([entry_id])
+            except TrashEntryNotFoundError as exc:
+                results.append(
+                    TrashBatchPurgeItemSchema(
+                        id=entry_id, status="missing", error=_batch_error_code(exc)
+                    )
+                )
+                continue
+            except KnowledgeError as exc:
+                logger.info("Batch delete of basket entry %s failed: %s", entry_id, exc)
+                results.append(
+                    TrashBatchPurgeItemSchema(
+                        id=entry_id, status="failed", error=_batch_error_code(exc)
+                    )
+                )
+                continue
+            objects.update(plan.objects)
+            deleted_files += plan.deleted_files
+            results.append(
+                TrashBatchPurgeItemSchema(
+                    id=entry_id, status="deleted", deleted_files=plan.deleted_files
+                )
+            )
+        return TrashBatchPurgePlan(
+            result=TrashBatchPurgeResultSchema(
+                results=results,
+                deleted_entries=sum(1 for item in results if item.status == "deleted"),
+                deleted_files=deleted_files,
+                remaining_entries=await self.trash.count_entries(),
+            ),
+            objects=sorted(objects, key=lambda item: (item[0], item[1] or "")),
         )
 
     async def purge_versions(self, file_ids: Sequence[int]) -> TrashPurgePlan:
@@ -955,6 +1142,14 @@ class TrashPurgeService:
     ) -> TrashPurgeResultSchema:
         return await self._run(lambda trash: trash.purge_through(deleted_through, expected_entries))
 
+    async def purge_entries(self, entry_ids: Sequence[int]) -> TrashBatchPurgeResultSchema:
+        """Delete several entries forever with per-entry results, then their bytes."""
+        async with self.session_scope() as session:
+            trash = await self.build_trash(session)
+            plan = await trash.purge_entries_each(entry_ids)
+        await self._delete_objects(plan.objects)
+        return plan.result
+
     async def _run(
         self,
         action: Callable[[TrashService], Awaitable[TrashPurgePlan]],
@@ -962,16 +1157,20 @@ class TrashPurgeService:
         async with self.session_scope() as session:
             trash = await self.build_trash(session)
             plan = await action(trash)
-        for key, backend in plan.objects:
-            try:
-                await self.storage.delete(key, backend=backend)
-            except Exception:
-                logger.warning("Could not delete stored object %s from %s", key, backend)
+        await self._delete_objects(plan.objects)
         return TrashPurgeResultSchema(
             deleted_entries=plan.deleted_entries,
             deleted_files=plan.deleted_files,
             remaining_entries=plan.remaining_entries,
         )
+
+    async def _delete_objects(self, objects: Sequence[tuple[str, str | None]]) -> None:
+        """Delete stored originals after the rows are gone; a failure is only logged."""
+        for key, backend in objects:
+            try:
+                await self.storage.delete(key, backend=backend)
+            except Exception:
+                logger.warning("Could not delete stored object %s from %s", key, backend)
 
 
 def _move_fingerprint(

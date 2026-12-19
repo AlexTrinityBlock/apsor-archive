@@ -801,7 +801,7 @@ def test_the_migration_moves_chat_upload_folders_to_their_canonical_path(
     y = create_text(bob.client, "/Chat uploads/y.md", "Ordinary too.")
 
     module = _load_system_folders_migration()
-    assert module.down_revision == "c5e1a8f3d7b4"
+    assert module.down_revision == "f2a7c4e9b1d3"
     with owner_engine.connect() as connection:
         transaction = connection.begin()
         try:

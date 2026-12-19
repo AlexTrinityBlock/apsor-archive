@@ -1,7 +1,7 @@
 """system folders: canonical chat-uploads path, a downloads role, and the lock
 
 Revision ID: a4d8f2c6e1b3
-Revises: c5e1a8f3d7b4
+Revises: f2a7c4e9b1d3
 Create Date: 2026-12-19 18:00:00.000000
 
 Each account has at most one folder per system role, found by
@@ -46,7 +46,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "a4d8f2c6e1b3"
-down_revision: str | None = "c5e1a8f3d7b4"
+down_revision: str | None = "f2a7c4e9b1d3"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

@@ -361,7 +361,8 @@ storage_cleanup_run（僅 root）--run_id--> storage_cleanup_notice, storage_cle
 
 - **用途：** 紙簍中的一個項目：被刪除的檔案，或被刪除的資料夾連同其中所有內容。同一路徑刪除兩次會產生兩個項目。
 - **存取：** 僅擁有者。
-- **欄位：** `kind`（`file` 或 `folder`）、`name`、`original_path`、`parent_path`、`folder_paths`（僅資料夾項目：根目錄之下的每個子資料夾，包括空的，讓還原時能重建）、`file_count`、`folder_count`、`size_bytes`（項目目前仍包含的量；從資料夾項目還原單一檔案會使這些值減少）、`deleted_by`（`user` 或 `agent`）、`conversation_id`（由其代理人搬移的對話，僅限代理人刪除）、`deleted_at`。
+- **欄位：** `kind`（`file` 或 `folder`）、`name`、`original_path`、`parent_path`、`folder_paths`（僅資料夾項目：根目錄之下的每個子資料夾，包括空的，讓還原時能重建）、`file_count`、`folder_count`、`size_bytes`（項目目前仍包含的量；從資料夾項目還原單一檔案會使這些值減少）、`deleted_by`（`user` 或 `agent`）、`conversation_id`（由其代理人搬移的對話，僅限代理人刪除）、`deleted_at`、`modified_at`（必填：刪除前檔案庫顯示的「修改日期」，即檔案的 `updated_at`，資料夾則為其檔案中最新的 `updated_at`；此欄出現之前就存在的資料列帶有回填的近似值，絕不晚於 `deleted_at`）。
+- **索引：** `(user_id, deleted_at, id)` 與 `(user_id, lower(name), id)` 配合鍵集游標，支援紙簍表格的預設排序與名稱排序。
 - **連結：** 項目內的檔案透過 `file.trash_entry_id` 指回；`(conversation_id, user_id)` 指向 `agent_conversation`（`SET NULL`，由遷移新增，讓知識模型不必依賴代理人切片）。
 
 ### `file_share`

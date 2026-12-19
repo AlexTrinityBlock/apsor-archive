@@ -1,97 +1,206 @@
-import { useEffect, useMemo, useState } from "react";
-import { useInfiniteQuery } from "@tanstack/react-query";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { useCallback, useMemo, useState } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
 
-import { Button } from "../component/Button";
 import { EmptyState } from "../component/EmptyState";
 import { Icon } from "../component/Icon";
 import { PageHeader } from "../component/PageHeader";
 import { QueryState } from "../component/QueryState";
-import { SearchField } from "../component/SearchField";
-import {
-  getListTrashQueryKey,
-  listTrash,
-  useGetTrashTotals,
-  useSearchTrash,
-} from "../generated-apis-types/trash/trash";
-import type { TrashSearchHitSchema } from "../generated-apis-types/schemas";
+import { Button } from "../component/Button";
+import { useGetTrashTotals } from "../generated-apis-types/trash/trash";
 import { useI18n } from "../i18n";
 import { CleanupNotices } from "./component/CleanupNotices";
 import { EmptyBasketDialog } from "./component/EmptyBasketDialog";
-import {
-  TrashEntryRow,
-  TrashInsideFileRow,
-  TrashInsideFolderRow,
-  TrashLocationRow,
-} from "./component/TrashRows";
-import { TrashCrumbTrail } from "./component/TrashCrumbTrail";
+import { TrashDialogs } from "./component/TrashDialogs";
+import { TrashTable, type TrashTableActions } from "./component/TrashTable";
+import { TrashToolbar } from "./component/TrashToolbar";
 import { useFocusEntry, useSearchDraft } from "./hook/useTrashPageUrl";
-import { restoreKey, useTrashRestore, type TrashRestoreState } from "./hook/useTrashRestore";
+import { restoreKey, useTrashRestore } from "./hook/useTrashRestore";
 import {
-  parentPath,
+  useInfiniteSentinel,
+  useLoadUntilFocused,
+  useTrashTableData,
+} from "./hook/useTrashTableData";
+import { clickRow, EMPTY_SELECTION, pruneSelection, type Selection } from "./selection";
+import { insideOpenPath, type TrashTableRow } from "./table-rows";
+import {
+  DEFAULT_TRASH_SORT,
+  formatStoredSort,
+  nextSort,
+  parseStoredSort,
   readTrashUrl,
-  TRASH_VIEW_STORAGE_KEY,
-  trashCrumbs,
+  trashEntryUrl,
   trashUrl,
-  type TrashUrlState,
-  type TrashView,
+  TRASH_SORT_STORAGE_KEY,
+  type TrashSort,
+  type TrashSortState,
 } from "./trash-rules";
 import "./trash.css";
 
-/** How many pages "Show where it was" loads while looking for its entry. */
-const FOCUS_PAGE_LIMIT = 40;
-
-function storedView(): TrashView {
+function storedSort(): TrashSortState {
   try {
-    return window.localStorage.getItem(TRASH_VIEW_STORAGE_KEY) === "recent"
-      ? "recent"
-      : "location";
+    return parseStoredSort(window.localStorage.getItem(TRASH_SORT_STORAGE_KEY)) ?? DEFAULT_TRASH_SORT;
   } catch {
-    return "location";
+    return DEFAULT_TRASH_SORT;
   }
 }
 
-function rememberView(view: TrashView): void {
+function rememberSort(sort: TrashSortState): void {
   try {
-    window.localStorage.setItem(TRASH_VIEW_STORAGE_KEY, view);
+    window.localStorage.setItem(TRASH_SORT_STORAGE_KEY, formatStoredSort(sort));
   } catch {
     // Storage may be unavailable; the URL still carries the choice.
   }
 }
 
+interface StatusInput {
+  readonly selected: number;
+  readonly searching: boolean;
+  readonly searched: boolean;
+  readonly matches: number;
+  readonly basketTotals: { readonly entries: number; readonly size_bytes: number } | null;
+  readonly t: ReturnType<typeof useI18n>["t"];
+  readonly tp: ReturnType<typeof useI18n>["tp"];
+  readonly formatNumber: (value: number) => string;
+  readonly formatBytes: (value: number) => string;
+}
+
+/** The toolbar's status text: the selection, else the match count, else the whole basket. */
+function statusLine(input: StatusInput): string | null {
+  const { t, tp, formatNumber, formatBytes } = input;
+  if (input.selected > 0) {
+    return tp("trash.toolbar.selected", input.selected);
+  }
+  if (input.searching) {
+    return input.searched ? t("trash.search.count", { count: formatNumber(input.matches) }) : null;
+  }
+  if (input.basketTotals) {
+    return t("trash.page.totals", {
+      count: formatNumber(input.basketTotals.entries),
+      size: formatBytes(input.basketTotals.size_bytes),
+    });
+  }
+  return null;
+}
+
 /**
- * The paper basket: everything set aside from the File library, by original
- * location or newest first, with a name search. Nothing here is ever erased
- * automatically; Delete forever and Empty are the person's own steps.
+ * The paper basket: everything set aside from the File library as one
+ * sortable details table (the Windows Recycle Bin), with a name search.
+ * Nothing here is ever deleted automatically; Delete forever and Empty are the
+ * person's own steps.
  */
 export function TrashPage() {
-  const { t, formatNumber, formatBytes } = useI18n();
+  const { t, tp, formatNumber, formatBytes } = useI18n();
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
-  const state = useMemo(() => readTrashUrl(params, storedView()), [params]);
+  const [remembered] = useState(storedSort);
+  const state = useMemo(() => readTrashUrl(params, remembered), [params, remembered]);
   const [draft, setDraft] = useSearchDraft(state.query, setParams);
   const [emptying, setEmptying] = useState(false);
+  const [rawSelection, setSelection] = useState<Selection>(EMPTY_SELECTION);
+  const [properties, setProperties] = useState<TrashTableRow | null>(null);
+  const [erasing, setErasing] = useState<readonly TrashTableRow[] | null>(null);
+  const restore = useTrashRestore();
   const totals = useGetTrashTotals();
   const basketTotals = totals.data ?? null;
   const basketEmpty = basketTotals !== null && basketTotals.entries === 0;
-  const totalsLine = basketTotals
-    ? t("trash.page.totals", {
-        count: formatNumber(basketTotals.entries),
-        size: formatBytes(basketTotals.size_bytes),
-      })
-    : null;
-  const emptyButton = (
-    <Button
-      variant="ghost"
-      size="sm"
-      className="trash-empty-button"
-      onClick={() => setEmptying(true)}
-    >
-      <Icon name="trash" size={14} />
-      {t("trash.emptyAll.button")}
-    </Button>
+  const searching = state.query.length > 0;
+
+  const data = useTrashTableData(state, searching);
+  const { rows } = data;
+  const order = useMemo(() => rows.filter((row) => row.selectable).map((row) => row.key), [rows]);
+
+  // Rows leave the table when restored, erased, or filtered out: so does their selection.
+  const selection = useMemo(() => pruneSelection(rawSelection, order), [rawSelection, order]);
+  const selectedRows = useMemo(
+    () => rows.filter((row) => selection.keys.has(row.key) && row.selectable),
+    [rows, selection],
   );
-  const showBasket = !basketEmpty || state.query.length > 0;
+
+  const changeSort = useCallback(
+    (next: TrashSortState) => {
+      rememberSort(next);
+      setParams(
+        (current) => {
+          const updated = new URLSearchParams(current);
+          updated.set("sort", next.sort);
+          updated.set("order", next.order);
+          return updated;
+        },
+        { replace: true },
+      );
+    },
+    [setParams],
+  );
+
+  const focus = searching ? null : state.focus;
+  const focusLoaded = focus !== null && rows.some((row) => row.key === String(focus));
+  const onFound = useCallback(
+    (id: number) => {
+      setSelection(clickRow(EMPTY_SELECTION, order, String(id)));
+      document.getElementById(`trash-entry-${id}`)?.focus({ preventScroll: true });
+    },
+    [order],
+  );
+  useFocusEntry(focus, focusLoaded, setParams, onFound);
+  useLoadUntilFocused(data, focus, focusLoaded);
+  const sentinel = useInfiniteSentinel(data, rows.length);
+
+  const restoreRows = useCallback(
+    (targets: readonly TrashTableRow[]) => {
+      const entries = targets.filter((row) => row.selectable);
+      if (entries.length === 1) {
+        const [only] = entries;
+        void restore.restore({ kind: "entry", id: only.entry.id, name: only.name });
+      } else if (entries.length > 1) {
+        void restore.restoreMany(entries.map((row) => ({ id: row.entry.id, name: row.name })));
+      }
+    },
+    [restore],
+  );
+
+  const actions: TrashTableActions = {
+    onOpen: (row) => {
+      if (row.inside) {
+        navigate(trashEntryUrl(row.entry.id, insideOpenPath(row)));
+      } else if (row.kind === "folder") {
+        navigate(trashEntryUrl(row.entry.id));
+      } else {
+        setProperties(row);
+      }
+    },
+    onRestore: restoreRows,
+    onDeleteForever: (targets) => {
+      const entries = targets.filter((row) => row.selectable);
+      if (entries.length > 0) {
+        setErasing(entries);
+      }
+    },
+    onProperties: setProperties,
+    onShowInTable: (row) => navigate(trashUrl({ focus: row.entry.id })),
+    onRetry: (row) => restoreRows([row]),
+  };
+
+  const busy = selectedRows.some((row) =>
+    restore.pendingKeys.has(restoreKey({ kind: "entry", id: row.entry.id })),
+  );
+
+  const status = statusLine({
+    selected: selectedRows.length,
+    searching,
+    searched: data.isSuccess,
+    matches: rows.length,
+    basketTotals,
+    t,
+    tp,
+    formatNumber,
+    formatBytes,
+  });
+
+  const current: TrashSortState = { sort: state.sort, order: state.order };
+  const showBasket = !basketEmpty || searching;
+  const searchNote = data.truncated
+    ? `${t("trash.search.truncated", { count: formatNumber(rows.length) })} `
+    : "";
 
   return (
     <div className="content-container trash-page">
@@ -99,38 +208,93 @@ export function TrashPage() {
         eyebrow={t("trash.page.eyebrow")}
         title={t("trash.page.title")}
         description={t("trash.page.description")}
-        actions={
-          basketTotals && !basketEmpty ? (
-            <span className="trash-header-action">{emptyButton}</span>
-          ) : undefined
-        }
       />
 
       <CleanupNotices />
 
       {showBasket ? (
         <>
-          <TrashToolbar
-            state={state}
-            draft={draft}
-            onDraft={setDraft}
-            totalsLine={totalsLine}
-            onView={(view) => {
-              rememberView(view);
-              navigate(trashUrl({ view, location: state.location }));
-            }}
-          />
-          {state.query ? (
-            <SearchResults query={state.query} onClear={() => setDraft("")} />
-          ) : (
-            <BasketList state={state} />
-          )}
-          {totalsLine ? <p className="trash-totals trash-totals--below">{totalsLine}</p> : null}
           <p className="trash-note">
             <Icon name="info" size={14} />
             <span>{t("trash.page.note")}</span>
           </p>
-          {basketEmpty ? null : <div className="trash-footer-action">{emptyButton}</div>}
+          <TrashToolbar
+            selectedCount={selectedRows.length}
+            restoreDisabled={selectedRows.length === 0 || busy}
+            emptyDisabled={basketEmpty}
+            status={status}
+            draft={draft}
+            onDraft={setDraft}
+            onRestoreSelected={() => restoreRows(selectedRows)}
+            onEmpty={() => setEmptying(true)}
+          />
+          {searching ? (
+            <p className="trash-note" role="status">
+              <Icon name="info" size={14} />
+              <span>
+                {searchNote}
+                {t("trash.search.sortNote")}
+              </span>
+            </p>
+          ) : null}
+          <QueryState loading={false} error={data.error} loadingLabel={t("trash.page.loading")}>
+            <TrashTable
+              rows={rows}
+              loading={data.isPending}
+              searching={searching}
+              query={state.query}
+              sort={current}
+              onSort={(chosen: TrashSort) => changeSort(nextSort(current, chosen))}
+              onReverse={() =>
+                changeSort({ sort: state.sort, order: state.order === "asc" ? "desc" : "asc" })
+              }
+              selection={selection}
+              onSelection={setSelection}
+              highlightedKey={focusLoaded ? String(focus) : null}
+              rowState={(row) => {
+                const key = restoreKey({ kind: "entry", id: row.entry.id });
+                return {
+                  busy: row.selectable && restore.pendingKeys.has(key),
+                  error: row.selectable ? restore.errors[key] : undefined,
+                };
+              }}
+              hasMore={data.hasNextPage}
+              onNeedMore={data.fetchNextPage}
+              empty={
+                searching ? (
+                  <div className="trash-no-match">
+                    <p>{t("trash.search.none", { q: state.query })}</p>
+                    <p className="trash-muted">{t("trash.search.hint")}</p>
+                    <button
+                      type="button"
+                      className="trash-text-button"
+                      onClick={() => setDraft("")}
+                    >
+                      {t("trash.search.clear")}
+                    </button>
+                  </div>
+                ) : null
+              }
+              actions={actions}
+            />
+          </QueryState>
+          {data.hasNextPage ? (
+            <div className="trash-more" ref={sentinel}>
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={data.fetchNextPage}
+                disabled={data.isFetchingNextPage}
+              >
+                {data.isFetchingNextPage ? t("trash.more.loading") : t("trash.more.show")}
+              </Button>
+              {data.isFetchNextPageError ? (
+                <p className="trash-row__error" role="alert">
+                  {t("trash.more.error")}
+                </p>
+              ) : null}
+            </div>
+          ) : null}
         </>
       ) : (
         <EmptyState
@@ -145,284 +309,17 @@ export function TrashPage() {
           onClose={() => setEmptying(false)}
           onEmptied={() => {
             setEmptying(false);
-            navigate(trashUrl({ view: state.view }), { replace: true });
+            setSelection(EMPTY_SELECTION);
+            navigate(trashUrl(), { replace: true });
           }}
         />
       ) : null}
+      <TrashDialogs
+        properties={properties}
+        erasing={erasing}
+        onCloseProperties={() => setProperties(null)}
+        onCloseErasing={() => setErasing(null)}
+      />
     </div>
-  );
-}
-
-function TrashToolbar({
-  state,
-  draft,
-  onDraft,
-  totalsLine,
-  onView,
-}: {
-  readonly state: TrashUrlState;
-  readonly draft: string;
-  readonly onDraft: (value: string) => void;
-  readonly totalsLine: string | null;
-  readonly onView: (view: TrashView) => void;
-}) {
-  const { t } = useI18n();
-  return (
-    <div className="trash-toolbar">
-      <SearchField
-        value={draft}
-        onChange={onDraft}
-        onSubmit={onDraft}
-        label={t("trash.search.label")}
-        placeholder={t("trash.search.placeholder")}
-        submitLabel={t("trash.search.submit")}
-      />
-      {state.query ? null : (
-        <div className="trash-toolbar__row">
-          <div className="tabs" role="group" aria-label={t("trash.view.label")}>
-            {(["location", "recent"] as const).map((view) => (
-              <button
-                key={view}
-                type="button"
-                className={state.view === view ? "tab is-active" : "tab"}
-                aria-pressed={state.view === view}
-                onClick={() => onView(view)}
-              >
-                {t(view === "location" ? "trash.view.location" : "trash.view.recent")}
-              </button>
-            ))}
-          </div>
-          {totalsLine ? <span className="trash-totals">{totalsLine}</span> : null}
-        </div>
-      )}
-      {!state.query && state.view === "location" ? (
-        <TrashCrumbsNav location={state.location} />
-      ) : null}
-    </div>
-  );
-}
-
-/** By location (locations first, then entries) or newest first, 50 at a time. */
-function BasketList({ state }: { readonly state: TrashUrlState }) {
-  const { t } = useI18n();
-  const navigate = useNavigate();
-  const [, setParams] = useSearchParams();
-  const restore = useTrashRestore();
-  const listParams = {
-    view: state.view,
-    location: state.view === "location" ? state.location : "/",
-  };
-  const list = useInfiniteQuery({
-    queryKey: [...getListTrashQueryKey(listParams), "pages"],
-    queryFn: ({ pageParam }) => listTrash({ ...listParams, cursor: pageParam ?? undefined }),
-    initialPageParam: null as number | null,
-    getNextPageParam: (page) => page.next_cursor ?? null,
-  });
-  const pages = list.data?.pages ?? [];
-  const locations = state.view === "location" ? (pages[0]?.locations ?? []) : [];
-  const entries = pages.flatMap((page) => page.entries);
-  const levelEmpty = list.isSuccess && locations.length === 0 && entries.length === 0;
-
-  const focusLoaded = entries.some((entry) => entry.id === state.focus);
-  useFocusEntry(state.focus, focusLoaded, setParams);
-
-  // "Show where it was" may point past the first 50: load pages until the
-  // entry is there (or the list ends), so it can be scrolled to and marked.
-  const { fetchNextPage, hasNextPage, isFetchingNextPage, isFetchNextPageError } = list;
-  useEffect(() => {
-    if (
-      state.focus !== null &&
-      !focusLoaded &&
-      hasNextPage &&
-      !isFetchingNextPage &&
-      !isFetchNextPageError &&
-      pages.length < FOCUS_PAGE_LIMIT
-    ) {
-      void fetchNextPage();
-    }
-  }, [
-    fetchNextPage,
-    focusLoaded,
-    hasNextPage,
-    isFetchNextPageError,
-    isFetchingNextPage,
-    pages.length,
-    state.focus,
-  ]);
-
-  // After the last item at a level is restored, step up one level.
-  useEffect(() => {
-    if (state.view === "location" && state.location !== "/" && levelEmpty && !list.isFetching) {
-      navigate(trashUrl({ view: "location", location: parentPath(state.location) }), {
-        replace: true,
-      });
-    }
-  }, [levelEmpty, list.isFetching, navigate, state.location, state.view]);
-
-  return (
-    <QueryState loading={list.isPending} error={list.error} loadingLabel={t("trash.page.loading")}>
-      <ul className="trash-list" aria-label={t("trash.page.listLabel")}>
-        {locations.map((location) => (
-          <TrashLocationRow key={location.path} location={location} />
-        ))}
-        {entries.map((entry) => {
-          const key = restoreKey({ kind: "entry", id: entry.id });
-          return (
-            <TrashEntryRow
-              key={entry.id}
-              entry={entry}
-              showLocation={state.view === "recent"}
-              highlighted={state.focus === entry.id}
-              pending={restore.pendingKeys.has(key)}
-              error={restore.errors[key]}
-              onRestore={() =>
-                void restore.restore({ kind: "entry", id: entry.id, name: entry.name })
-              }
-            />
-          );
-        })}
-      </ul>
-      {list.hasNextPage ? (
-        <div className="trash-more">
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => void list.fetchNextPage()}
-            disabled={list.isFetchingNextPage}
-          >
-            {list.isFetchingNextPage ? t("trash.more.loading") : t("trash.more.show")}
-          </Button>
-          {list.isFetchNextPageError ? (
-            <p className="trash-row__error" role="alert">
-              {t("trash.more.error")}
-            </p>
-          ) : null}
-        </div>
-      ) : null}
-    </QueryState>
-  );
-}
-
-function TrashCrumbsNav({ location }: { readonly location: string }) {
-  const { t } = useI18n();
-  const crumbs = trashCrumbs(location);
-  return (
-    <TrashCrumbTrail
-      root={
-        crumbs.length === 0 ? (
-          <span aria-current="page">{t("trash.crumb.root")}</span>
-        ) : (
-          <Link to={trashUrl({ view: "location" })}>{t("trash.crumb.root")}</Link>
-        )
-      }
-      crumbs={crumbs}
-      href={(path) => trashUrl({ view: "location", location: path })}
-    />
-  );
-}
-
-function SearchHitRow({
-  hit,
-  query,
-  restore,
-}: {
-  readonly hit: TrashSearchHitSchema;
-  readonly query: string;
-  readonly restore: TrashRestoreState;
-}) {
-  if (hit.kind === "entry") {
-    const key = restoreKey({ kind: "entry", id: hit.entry.id });
-    return (
-      <TrashEntryRow
-        entry={hit.entry}
-        showLocation
-        query={query}
-        pending={restore.pendingKeys.has(key)}
-        error={restore.errors[key]}
-        onRestore={() =>
-          void restore.restore({ kind: "entry", id: hit.entry.id, name: hit.entry.name })
-        }
-      />
-    );
-  }
-  if (hit.kind === "file" && hit.file_id) {
-    const fileId = hit.file_id;
-    const key = restoreKey({ kind: "file", id: fileId });
-    return (
-      <TrashInsideFileRow
-        file={{
-          file_id: fileId,
-          name: hit.name,
-          size_bytes: hit.size_bytes ?? 0,
-          original_path: hit.original_path,
-        }}
-        query={query}
-        insideName={hit.entry.name}
-        pending={restore.pendingKeys.has(key)}
-        error={restore.errors[key]}
-        onRestore={() => void restore.restore({ kind: "file", id: fileId, name: hit.name })}
-      />
-    );
-  }
-  return (
-    <TrashInsideFolderRow
-      entryId={hit.entry.id}
-      folder={{ name: hit.name, path: hit.path ?? "/" }}
-      query={query}
-      insideName={hit.entry.name}
-    />
-  );
-}
-
-/** Name matches across the basket, inside deleted folders included. */
-function SearchResults({
-  query,
-  onClear,
-}: {
-  readonly query: string;
-  readonly onClear: () => void;
-}) {
-  const { t, formatNumber } = useI18n();
-  const restore = useTrashRestore();
-  const search = useSearchTrash({ q: query, path: "/" });
-  const hits = search.data?.hits ?? [];
-  return (
-    <QueryState
-      loading={search.isPending}
-      error={search.error}
-      loadingLabel={t("trash.page.loading")}
-    >
-      <p className="visually-hidden" aria-live="polite">
-        {t("trash.search.count", { count: formatNumber(hits.length) })}
-      </p>
-      {search.data?.truncated ? (
-        <p className="trash-note" role="status">
-          <Icon name="info" size={14} />
-          <span>
-            {t("trash.search.truncated", { count: formatNumber(hits.length) })}
-          </span>
-        </p>
-      ) : null}
-      {hits.length === 0 ? (
-        <div className="trash-no-match">
-          <p>{t("trash.search.none", { q: query })}</p>
-          <p className="trash-muted">{t("trash.search.hint")}</p>
-          <button type="button" className="trash-text-button" onClick={onClear}>
-            {t("trash.search.clear")}
-          </button>
-        </div>
-      ) : (
-        <ul className="trash-list" aria-label={t("trash.page.listLabel")}>
-          {hits.map((hit) => (
-            <SearchHitRow
-              key={`${hit.kind}-${hit.entry.id}-${hit.file_id ?? hit.path ?? ""}`}
-              hit={hit}
-              query={query}
-              restore={restore}
-            />
-          ))}
-        </ul>
-      )}
-    </QueryState>
   );
 }
