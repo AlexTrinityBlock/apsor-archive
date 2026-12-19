@@ -22,15 +22,22 @@ from app.module.knowledge.protocol.progress_bus_protocol import (
     ProgressBusUnavailable,
 )
 from app.module.knowledge.schema.file_schema import IngestProgressEventSchema
+from app.module.knowledge.schema.url_download_schema import UrlDownloadProgressEventSchema
 
 logger = logging.getLogger(__name__)
 
 CHANNEL_PREFIX = "apsor:ingest:progress:"
+DOWNLOAD_CHANNEL_PREFIX = "apsor:url-download:progress:"
 
 
 def progress_channel(job_id: int) -> str:
     """Return the one channel name for a durable job."""
     return f"{CHANNEL_PREFIX}{job_id}"
+
+
+def download_channel(download_id: int) -> str:
+    """Return the one channel name for a URL download."""
+    return f"{DOWNLOAD_CHANNEL_PREFIX}{download_id}"
 
 
 class ValkeyProgressBus:
@@ -68,6 +75,56 @@ class ValkeyProgressBus:
             yield self._events(pubsub)
         finally:
             await self._close_pubsub(pubsub)
+
+    async def publish_download(self, event: UrlDownloadProgressEventSchema) -> None:
+        """Publish one download event without ever failing the download."""
+        try:
+            await self._client.publish(download_channel(event.id), event.model_dump_json())
+        except Exception as exc:
+            logger.warning(
+                "Could not publish download progress for download %d (%s)",
+                event.id,
+                type(exc).__name__,
+            )
+
+    @asynccontextmanager
+    async def subscribe_download(
+        self,
+        download_id: int,
+    ) -> AsyncIterator[AsyncIterator[UrlDownloadProgressEventSchema]]:
+        """Open one dedicated pub/sub connection for one download's subscriber."""
+        pubsub = self._client.pubsub()
+        try:
+            await pubsub.subscribe(download_channel(download_id))
+        except Exception as exc:
+            await self._close_pubsub(pubsub)
+            raise ProgressBusUnavailable("Could not subscribe to download progress.") from exc
+        try:
+            yield self._download_events(pubsub)
+        finally:
+            await self._close_pubsub(pubsub)
+
+    async def _download_events(
+        self,
+        pubsub: PubSub,
+    ) -> AsyncIterator[UrlDownloadProgressEventSchema]:
+        """Decode only real download message frames; malformed payloads are ignored."""
+        try:
+            async for message in pubsub.listen():
+                if message.get("type") != "message":
+                    continue
+                data = message.get("data")
+                if not isinstance(data, (str, bytes)):
+                    continue
+                try:
+                    yield UrlDownloadProgressEventSchema.model_validate_json(data)
+                except Exception as exc:
+                    logger.warning(
+                        "Ignoring malformed download progress event (%s)",
+                        type(exc).__name__,
+                    )
+        except Exception as exc:
+            logger.warning("Download progress subscription ended (%s)", type(exc).__name__)
 
     async def _events(
         self,
@@ -113,7 +170,9 @@ def build_progress_bus(cache_url: str) -> ProgressBusProtocol:
 
 __all__ = [
     "CHANNEL_PREFIX",
+    "DOWNLOAD_CHANNEL_PREFIX",
     "ValkeyProgressBus",
     "build_progress_bus",
+    "download_channel",
     "progress_channel",
 ]

@@ -78,7 +78,15 @@ async def run_worker(settings: Settings, *, once: bool = False) -> None:
             if once:
                 moved = sum((await services.chat_upload_backfill.run_once()).values())
                 history_batch = await services.history_indexer.run_once()
+                # Downloads first, so their ingest jobs are drained below.
+                downloads = (
+                    await services.url_downloads.drain()
+                    if services.url_downloads is not None
+                    else 0
+                )
                 processed = await services.worker.run_once()
+                if services.url_downloads is not None:
+                    await services.url_downloads.maintain()
                 thumbnails = (
                     (await services.thumbnail_backfill.run_once()).processed
                     if services.thumbnail_backfill is not None
@@ -111,7 +119,8 @@ async def run_worker(settings: Settings, *, once: bool = False) -> None:
                 logger.info(
                     "Worker --once finished; rebuild_jobs=%s processed=%s "
                     "chat_uploads_backfilled=%s history_examined=%s history_indexed=%s "
-                    "thumbnails=%s life_stories=%s embeddings_backfilled=%s storage_cleanups=%s",
+                    "thumbnails=%s life_stories=%s embeddings_backfilled=%s storage_cleanups=%s "
+                    "url_downloads=%s",
                     rebuilds,
                     processed,
                     moved,
@@ -121,6 +130,7 @@ async def run_worker(settings: Settings, *, once: bool = False) -> None:
                     life_stories,
                     embeddings,
                     cleanups,
+                    downloads,
                 )
             else:
                 services.start_side_loops(settings, stop_event)
@@ -130,6 +140,7 @@ async def run_worker(settings: Settings, *, once: bool = False) -> None:
                 services.start_file_index_rebuild(stop_event)
                 services.start_window_reindex(stop_event)
                 services.start_storage_cleanup(stop_event)
+                services.start_url_downloads(stop_event)
                 services.start_chunk_range_backfill(stop_event)
                 services.start_vector_maintenance(stop_event)
                 await services.worker.run_forever(stop_event)

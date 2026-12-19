@@ -143,6 +143,7 @@ worker 用 `SELECT ... FOR UPDATE SKIP LOCKED` 領取最舊的排隊工作：已
 | 人生故事 | `companion-life-stories` | 依設定輪詢，至少 5 秒 | 僅 worker |
 | Chunk 範圍補齊 | `chunk-range-backfill` | 每批 20 個連續處理；閒置時 300 秒 | 僅 worker |
 | 向量維護 | `vector-maintenance` | 重新嵌入時連續處理；閒置或暫停時 30 秒 | 僅 worker |
+| 網址下載 | `url-downloads` | 每 1 秒輪詢；同時最多 2 個下載 | worker；API 開發模式 |
 
 某個週期失敗時會記錄日誌（只含 id 與數量，絕不含內容），迴圈繼續；一個壞項目絕不會讓迴圈停下。
 
@@ -191,6 +192,10 @@ worker 用 `SELECT ... FOR UPDATE SKIP LOCKED` 領取最舊的排隊工作：已
 ### 4.11 向量維護
 
 *做什麼*（`backend/app/module/knowledge/service/vector_maintenance_worker.py`）。讓儲存的向量與 HNSW 索引跟上目前的嵌入模型與 root 的向量搜尋設定。每個週期都會重新整理供應商快照，所以設定頁的變更或改用另一個 Compose 嵌入服務（blink 256、a8m 384 或外部 API）不需重新啟動就會被察覺。**重新嵌入。** `embedding_model` 與目前模型不同、或向量維度不同的 chunk 都是過時的；迴圈透過 `EmbeddingReindexer` 重新嵌入它們，這與 root 的 **重新嵌入檔案庫** 是同一條批次路徑：每批 64 個 chunk，每個帳號每週期最多 8 批，讓每個帳號都有進度；批次在擁有者的工作階段中讀取，呼叫供應商時不持有任何工作階段，而每列只有在 `updated_at` 未變時才寫入（期間被編輯的 chunk 保留較新的狀態）。供應商拒絕的文字（HTTP 400、413、422）或回傳格式錯誤向量的文字會逐一重試；仍被拒絕的 chunk 變成待處理（NULL 嵌入，`embedding_failures` 加一），交給嵌入補齊，所以單一壞文字永遠不會卡住整個流程。向量維度與嵌入器回報的不同代表模型設定錯誤：迴圈會暫停，而不是無止境地重新嵌入。**索引。** 沒有過時列且模式為 `hnsw` 時，它在 autocommit 連線上以 `CREATE INDEX CONCURRENTLY` 為目前模型與維度建立 pgvector 的 HNSW 索引（`maintenance_work_mem = 512MB`，不使用平行建置程序，因為 Docker 預設 64 MB 的 `/dev/shm` 放不下平行建置的共享記憶體），並以 PostgreSQL advisory lock 保護，兩個 worker 永遠不會同時建置。接著刪除其他所有受管理的索引（舊模型的、舊 `m` / `ef_construction` 的，或在 `exact` 模式下全部）。模型變更會立刻刪除舊索引，並在重新嵌入完成後建立新索引。*期間的搜尋。* 召回只為目前模型的列評分，因為舊模型的查詢向量已無法產生；重新嵌入期間，搜尋涵蓋已重新嵌入的列，並隨迴圈推進而擴大。規劃器在索引有效之前會忽略它，所以建置完成前搜尋以精確掃描執行，永遠不必等待。*失敗處理。* 供應商失敗會開啟嵌入補齊的斷路器（30 秒起倍增至 30 分鐘）並暫停迴圈；模型變更會立刻關閉它。建置失敗會刪除無效索引，並在相同的退避後重試；建置途中被終止的 worker 會留下無效索引，下一個週期會刪除並重建。*狀態。* 迴圈將其狀態（`idle`、`reembedding`、`building`、`paused`、`disabled`）、最後的錯誤代碼與最後一次建置時間發佈到 Valkey（24 小時 TTL）；`GET /api/v1/settings/vector-search`（root）再從 PostgreSQL 加上過時與目前 chunk 的數量以及索引清單。*RLS。* 擁有者 ID 與數量來自維護工作階段；每次 chunk 讀寫都在擁有者的工作階段中（無擁有者的故事 chunk 在 root 系統工作階段中）。DDL 不碰觸任何列內容。*當機。* 無害：過時的列就是重新嵌入的待辦清單，系統目錄就是索引的待辦清單。`apsor-archive worker --once` 會把它處理完。
+
+### 4.12 網址下載
+
+*做什麼*（`backend/app/module/knowledge/service/url_download_service.py`）。執行 agent 的 `download_url` 工具排入的下載。工具只插入一筆 `url_download` 資料列；HTTP 連線由這個迴圈持有。*節奏。* 每 `APSOR_URL_DOWNLOAD_POLL_SECONDS`（1 秒）輪詢一次，同時最多執行 `APSOR_URL_DOWNLOAD_CONCURRENCY`（2）個下載；沒有 RabbitMQ 訊息。*方式。* 在維護工作階段中認領時只回傳 id 與新的 `attempt_token`（`FOR UPDATE SKIP LOCKED`）；其餘一切都在擁有者的 `user_session` 中執行。跨越網路 I/O 時不會開著任何資料庫交易：受防護的抓取器（只限公開位址、固定連線、手動重新導向且每一跳都重新審核）開啟網址，內容在位元組上限內串流進儲存空間，進度則以簡短的擁有者交易寫入，大約每秒最多一次。每次進度寫入都會更新租約、讀取 `cancel_requested`，並發佈到 Valkey（`apsor:url-download:progress:<id>`）供聊天的 SSE 串流使用。儲存好的位元組接著交給一個位於可用路徑的普通上傳匯入工作（已被占用的名稱會加上編號），資料列變成 `ingesting`；每個週期都會結算匯入工作已結束的資料列（`ready` 並帶檔案 id，或以該工作的錯誤代碼 `failed`）。被拒絕、失敗或已取消的下載會刪除其部分物件。*當機。* 租約到期（至少 120 秒，且為閒置讀取逾時的兩倍加 30 秒）的下載會重新排入佇列並重設位元組，總共最多認領 `APSOR_URL_DOWNLOAD_MAX_ATTEMPTS`（3）次；之後以 `url_download_failed` 失敗。`apsor-archive worker --once` 會在匯入處理之前先把佇列處理完。細節：[agent 工具](./agent-tools.md#download_url)。
 
 ## 5. 明確的維護指令
 

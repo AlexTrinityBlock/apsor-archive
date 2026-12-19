@@ -22,6 +22,18 @@ async function collect(chunks: readonly string[]): Promise<SseFrame[]> {
 }
 
 describe("readSseStream", () => {
+  test("reports comment lines to onComment without dispatching them", async () => {
+    const frames: SseFrame[] = [];
+    const comments: string[] = [];
+    await readSseStream(
+      streamOf([": keepalive\n\n", "event: progress\ndata: 1\n\n"]),
+      (frame) => frames.push(frame),
+      { onComment: (comment) => comments.push(comment) },
+    );
+    expect(frames).toEqual([{ event: "progress", data: "1" }]);
+    expect(comments.map((comment) => comment.trim())).toEqual(["keepalive"]);
+  });
+
   test("strips a leading BOM and defaults the event name", async () => {
     expect(await collect(["﻿data: {\"a\":1}\n\n"])).toEqual([
       { event: "message", data: '{"a":1}' },

@@ -125,6 +125,7 @@ import {
   type CitationToken,
   type ResourceMeta,
 } from "./types";
+import { ChatArchivedContext } from "./archived-context";
 import { titleFromMessage } from "./format";
 import {
   mergeWebSources,
@@ -1746,6 +1747,7 @@ export function ChatPage() {
 
   return (
     <WebSourcesContext value={webSources}>
+    <ChatArchivedContext value={archived}>
     <div className="chat-page">
       <ChatHeader
         conversation={conversation}
@@ -1876,6 +1878,7 @@ export function ChatPage() {
       />
       <ChatCompanion stream={stream} draft={draft} conversationKey={String(conversationId ?? "new")} />
     </div>
+    </ChatArchivedContext>
     </WebSourcesContext>
   );
 }

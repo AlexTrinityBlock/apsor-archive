@@ -13680,6 +13680,252 @@
         "title": "TrashTotalsSchema",
         "type": "object"
       },
+      "UrlDownloadListSchema": {
+        "description": "The account's downloads, newest first.",
+        "properties": {
+          "downloads": {
+            "items": {
+              "$ref": "#/components/schemas/UrlDownloadSchema"
+            },
+            "title": "Downloads",
+            "type": "array"
+          }
+        },
+        "required": [
+          "downloads"
+        ],
+        "title": "UrlDownloadListSchema",
+        "type": "object"
+      },
+      "UrlDownloadSchema": {
+        "description": "One download of a public URL into the owner's File Library.\n\n``bytes_total`` is ``null`` while the server has not said how large the\nfile is; ``progress_pct`` is then ``null`` too (an indeterminate bar),\nwhile ``bytes_done`` keeps counting. ``file_id`` is the file the download\nbecomes; it opens once ``status`` is ``ready``.",
+        "properties": {
+          "attempts": {
+            "title": "Attempts",
+            "type": "integer"
+          },
+          "bytes_done": {
+            "title": "Bytes Done",
+            "type": "integer"
+          },
+          "bytes_per_second": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bytes Per Second"
+          },
+          "bytes_total": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bytes Total"
+          },
+          "cancel_requested": {
+            "title": "Cancel Requested",
+            "type": "boolean"
+          },
+          "conversation_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conversation Id"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "error_detail": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Detail"
+          },
+          "file_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "File Id"
+          },
+          "file_name": {
+            "title": "File Name",
+            "type": "string"
+          },
+          "final_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The URL after redirects, once known.",
+            "title": "Final Url"
+          },
+          "finished_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Finished At"
+          },
+          "folder_path": {
+            "title": "Folder Path",
+            "type": "string"
+          },
+          "host": {
+            "description": "The URL's host, for display.",
+            "title": "Host",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "ingest_job_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ingest Job Id"
+          },
+          "mime_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mime Type"
+          },
+          "progress_pct": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Whole percent done; null while the size is unknown.",
+            "title": "Progress Pct"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "downloading",
+              "ingesting",
+              "ready",
+              "failed",
+              "canceled"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "target_path": {
+            "description": "Where the file is saved; settled when the download finishes.",
+            "title": "Target Path",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "url",
+          "final_url",
+          "host",
+          "conversation_id",
+          "folder_path",
+          "file_name",
+          "target_path",
+          "bytes_done",
+          "bytes_total",
+          "progress_pct",
+          "bytes_per_second",
+          "mime_type",
+          "file_id",
+          "ingest_job_id",
+          "error_code",
+          "error_detail",
+          "cancel_requested",
+          "attempts",
+          "created_at",
+          "updated_at",
+          "started_at",
+          "finished_at"
+        ],
+        "title": "UrlDownloadSchema",
+        "type": "object"
+      },
       "UserAvatarSchema": {
         "description": "The signed-in account's avatar version after an upload.",
         "properties": {
@@ -25575,6 +25821,188 @@
         "summary": "Get Trash Totals",
         "tags": [
           "trash"
+        ]
+      }
+    },
+    "/api/v1/url-downloads": {
+      "get": {
+        "description": "The account's downloads, newest first, optionally of one conversation.",
+        "operationId": "listUrlDownloads",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "conversation_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Conversation Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UrlDownloadListSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Url Downloads",
+        "tags": [
+          "url-downloads"
+        ]
+      }
+    },
+    "/api/v1/url-downloads/{download_id}": {
+      "get": {
+        "operationId": "getUrlDownload",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "download_id",
+            "required": true,
+            "schema": {
+              "title": "Download Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UrlDownloadSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Url Download",
+        "tags": [
+          "url-downloads"
+        ]
+      }
+    },
+    "/api/v1/url-downloads/{download_id}/cancel": {
+      "post": {
+        "description": "Cancel a queued or running download; a finished one is returned unchanged.",
+        "operationId": "cancelUrlDownload",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "download_id",
+            "required": true,
+            "schema": {
+              "title": "Download Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UrlDownloadSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Cancel Url Download",
+        "tags": [
+          "url-downloads"
+        ]
+      }
+    },
+    "/api/v1/url-downloads/{download_id}/events": {
+      "get": {
+        "description": "Stream one download until it is ready, failed, or canceled.\n\nA missing or another account's download is a 404 before the stream starts.",
+        "operationId": "streamUrlDownloadEvents",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "download_id",
+            "required": true,
+            "schema": {
+              "title": "Download Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              },
+              "text/event-stream": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Server-sent download progress: one `snapshot`, then `progress` frames (each a whole UrlDownloadSchema) and `: keepalive` comments, ending after a terminal status (ready, failed, canceled)."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Stream Url Download Events",
+        "tags": [
+          "url-downloads"
         ]
       }
     },

@@ -36,7 +36,7 @@
 
 這一切都標有你的 `user_id`，因此其他帳號完全看不到。
 
-**資料表如何分組。** 56 張應用程式資料表分成十組，即下方的編號章節。第 57 張資料表 `alembic_version` 屬於遷移工具。
+**資料表如何分組。** 57 張應用程式資料表分成十組，即下方的編號章節。第 58 張資料表 `alembic_version` 屬於遷移工具。
 
 | # | 群組 | 資料表 |
 |---|------|--------|
@@ -44,7 +44,7 @@
 | 2 | 檔案庫的檔案與資料夾 | `file`、`folder`、`file_thumbnail` |
 | 3 | 檢索索引 | `chunk` |
 | 4 | 記憶與摘要 | `memory`、`memory_summary` |
-| 5 | 匯入與維護工作 | `file_ingest_job`、`file_index_rebuild_job` |
+| 5 | 匯入與維護工作 | `file_ingest_job`、`file_index_rebuild_job`、`url_download` |
 | 6 | 紙簍、分享與清理 | `trash_entry`、`file_share`、`storage_cleanup_run`、`storage_cleanup_notice`、`storage_cleanup_tombstone` |
 | 7 | 代理人對話 | `agent_conversation`、`agent_entry`、`agent_run`、`agent_approval`、`chat_upload_backfill`、`agent_web_source`、`saved_question` |
 | 8 | 代理人工具與整合 | `mcp_server`、`mcp_server_tool`、`mcp_lan_host` |
@@ -321,6 +321,27 @@ file_index_rebuild_job <--rebuild_job_id-- chunk（暫存片段，非目前）
 - **欄位：** `status`（`queued`、`running`、`paused`、`cancelling`、`cancelled`、`completed`、`failed`）、`scope`（`outdated` 或 `all`）、`cancel_requested`、`cursor_file_id`（續行位置）、計數器（`files_total`、`files_done`、`files_skipped`、`chunks_written`、`contexts_generated`、`contexts_missing`）、`estimate`（JSON）、`error_code`、`attempts`、`lease_until` 與時間戳記。
 - **不變式：** 每個帳號只能有一個進行中的重建（`queued`、`running`、`paused` 或 `cancelling`）。執行期間，新片段以 `is_current = false` 與此工作的 id 暫存，讓搜尋忽略它們。
 - **連結：** 透過 `(rebuild_job_id, user_id)` 成為暫存 `chunk` 資料列的父表。
+
+### `url_download`
+
+- **用途：** agent 的 `download_url` 工具排入的一次下載：worker 抓取一個公開網址、
+  將它串流進儲存空間，再交給一個普通的上傳匯入工作。
+- **存取：** 僅限擁有者（`url_download_owner`）。worker 在維護工作階段中認領與
+  回收資料列（只有 id 與一個防護權杖），其餘工作都在擁有者的工作階段中進行。
+- **欄位：** `url`（原本要求的網址，最多 2,048 個字元）、`final_url`（重新導向之後）、
+  `folder_path`、`requested_file_name`、`file_name`、`target_path`、`status`
+  （`queued`、`downloading`、`ingesting`、`ready`、`failed`、`canceled`）、
+  `bytes_done`、`bytes_total`（大小未知時為 NULL）、`bytes_per_second`、
+  `mime_type`、`storage_key`／`storage_backend`（一起設定，只在有部分物件時存在；
+  匯入工作接手位元組後清除）、`ingest_job_id` 與 `file_id`（匯入工作與保留檔案的
+  單純 id，沒有外鍵，所以之後的刪除不會被擋住）、`error_code`／`error_detail`、
+  `cancel_requested`、`attempts`、`attempt_token` 與 `lease_expires_at`
+  （進行中嘗試的防護），以及時間戳記。
+- **不變式：** 進行中嘗試的每次寫入都帶著它的 `attempt_token`；租約到期會重新排入
+  佇列，總共最多認領三次，之後即失敗。失敗或已取消的下載不保留任何儲存物件。
+- **關聯：** `user_id` 指向 `app_user`，`(conversation_id, user_id)` 指向
+  `agent_conversation`，兩者都是 `ON DELETE CASCADE`。刪除帳號時會把 `storage_key`
+  與其他儲存物件一起列出，並在某個下載仍持有有效租約時等待。
 
 ---
 

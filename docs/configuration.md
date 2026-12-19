@@ -1312,3 +1312,21 @@ the previous version remains current and readable until then. The original
 bytes are shared, never copied or deleted by the job. If the path changes or a
 newer upload becomes current first, the job fails with `409
 ingest_source_stale` and the newer file stays current.
+
+#### URL downloads
+
+The agent's `download_url` tool queues a download; the dedicated worker fetches
+it, streams it into storage, and hands it to an ordinary upload ingest job
+([agent tools](./agent-tools.md#download_url)). Only public internet addresses
+are reachable: there is no home-network allowlist for downloads, and proxy
+environment variables are ignored.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `APSOR_URL_DOWNLOAD_MAX_BYTES` | `1073741824` (1 GiB) | Largest download. The effective limit is never above `APSOR_MAX_UPLOAD_BYTES`, because the ingest job refuses larger files. |
+| `APSOR_URL_DOWNLOAD_CONNECT_TIMEOUT_SECONDS` | `15` | Connecting to the server (each redirect hop). |
+| `APSOR_URL_DOWNLOAD_READ_TIMEOUT_SECONDS` | `60` | The longest silence between two received chunks. |
+| `APSOR_URL_DOWNLOAD_TOTAL_TIMEOUT_SECONDS` | `3600` | The whole download, redirects and body included. |
+| `APSOR_URL_DOWNLOAD_MAX_ATTEMPTS` | `3` | Claims of one download before a lost worker fails it. |
+| `APSOR_URL_DOWNLOAD_POLL_SECONDS` | `1` | How often the worker looks for queued downloads. |
+| `APSOR_URL_DOWNLOAD_CONCURRENCY` | `2` | Downloads one worker runs at once. |

@@ -13,6 +13,7 @@ import {
   diffLines,
   LIBRARIAN_ACCESS_LINK,
   PREVIEW_LINES,
+  readDownloadPreview,
   readMovePreview,
   readTrashPreview,
   readWritePreview,
@@ -422,8 +423,55 @@ function TrashApprovalCard(props: FileApprovalCardProps) {
 }
 
 /**
+ * A download from the web: the full URL (plain text, nothing is opened before
+ * approval) and the path it will be saved at.
+ */
+function DownloadApprovalCard(props: FileApprovalCardProps) {
+  const { t, formatBytes } = useI18n();
+  const preview = readDownloadPreview(props.approval);
+  return (
+    <FileApprovalShell
+      {...props}
+      icon="arrow-down"
+      eyebrow={t("chat.urlDownload.approval.eyebrow")}
+      title={t("chat.urlDownload.approval.title", {
+        name: preview.fileName || t("chat.urlDownload.untitled"),
+      })}
+      risk={t("chat.urlDownload.approval.risk")}
+      approveLabel={t("chat.urlDownload.approval.approve")}
+      approveIcon="arrow-down"
+    >
+      <dl className="chat-file-approval__facts chat-file-approval__route">
+        <div>
+          <dt>{t("chat.urlDownload.from")}</dt>
+          <dd>
+            <bdi>
+              <code className="chat-file-approval__path">{preview.url}</code>
+            </bdi>
+          </dd>
+        </div>
+        <div>
+          <dt>{t("chat.urlDownload.to")}</dt>
+          <dd>
+            <PathText path={preview.targetPath} />
+          </dd>
+        </div>
+      </dl>
+      {preview.nameFromServer ? (
+        <p className="chat-file-approval__line">{t("chat.urlDownload.approval.nameFromServer")}</p>
+      ) : null}
+      {preview.maxBytes !== null && preview.maxBytes > 0 ? (
+        <p className="chat-file-approval__line">
+          {t("chat.urlDownload.approval.limit", { limit: formatBytes(preview.maxBytes) })}
+        </p>
+      ) : null}
+    </FileApprovalShell>
+  );
+}
+
+/**
  * A library change waiting for the person, chosen by tool: a text write, a
- * move, or a paper-basket change. Asked only when the person's Librarian
+ * move, a paper-basket change, or a download from the web. Asked only when the person's Librarian
  * access says so; the preview comes from a dry run on the server.
  */
 export function FileApprovalCard(props: FileApprovalCardProps) {
@@ -432,6 +480,9 @@ export function FileApprovalCard(props: FileApprovalCardProps) {
   }
   if (props.approval.tool_name === "move_file_directory") {
     return <MoveApprovalCard {...props} />;
+  }
+  if (props.approval.tool_name === "download_url") {
+    return <DownloadApprovalCard {...props} />;
   }
   return <TrashApprovalCard {...props} />;
 }

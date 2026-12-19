@@ -9,6 +9,7 @@
  */
 import { ApiError } from "./fetch-client";
 import { readSseStream, type SseFrame } from "./sse";
+import { isAbortError, networkError, readStreamFailure } from "./stream-http";
 import { getActiveLocale, translate } from "../app/i18n/translate";
 import type { IngestJobSchema } from "../app/generated-apis-types/schemas";
 
@@ -65,46 +66,6 @@ function numberValue(value: unknown): number | null {
 
 function isIngestStatus(value: string): value is IngestJobSchema["status"] {
   return (INGEST_STATUSES as readonly string[]).includes(value);
-}
-
-function isAbortError(error: unknown): boolean {
-  return (
-    (typeof DOMException !== "undefined" &&
-      error instanceof DOMException &&
-      error.name === "AbortError") ||
-    (error instanceof Error && error.name === "AbortError")
-  );
-}
-
-/** Read enough of a failed response to keep FastAPI's stable error shape. */
-async function readFailure(response: Response): Promise<ApiError> {
-  let payload: unknown = null;
-  try {
-    const text = await response.text();
-    if (text.length > 0) {
-      payload = JSON.parse(text) as unknown;
-    }
-  } catch {
-    payload = null;
-  }
-
-  const code = (isRecord(payload) ? stringValue(payload.error) : null) ?? "http_error";
-  const sessionFailure =
-    response.status === 401 &&
-    (code === "authentication_required" || code === "unauthorized");
-  if (
-    typeof window !== "undefined" &&
-    (sessionFailure || code === "account_disabled")
-  ) {
-    window.dispatchEvent(new Event("apsor-archive:unauthorized"));
-  }
-
-  const detail =
-    (isRecord(payload) ? stringValue(payload.detail) : null) ??
-    (isRecord(payload) ? stringValue(payload.error) : null) ??
-    (response.statusText ||
-      translate(getActiveLocale(), "core.errors.generic"));
-  return new ApiError(response.status, code, detail, payload);
 }
 
 /** Normalize one compact progress frame, ignoring unknown or malformed data. */
@@ -240,16 +201,11 @@ export async function streamIngestJobProgress({
     if (isAbortError(error)) {
       throw error;
     }
-    throw new ApiError(
-      0,
-      "network_error",
-      translate(getActiveLocale(), "core.errors.network_error"),
-      null,
-    );
+    throw networkError();
   }
 
   if (!response.ok) {
-    throw await readFailure(response);
+    throw await readStreamFailure(response);
   }
   await readProgressStream(response, onEvent);
 }

@@ -45,6 +45,15 @@ export function invalidateAfterTrashChange(queryClient: QueryClient): void {
  * A move never changes the paper basket.
  */
 export function invalidateAfterMove(queryClient: QueryClient): void {
+  invalidateArchiveViews(queryClient);
+}
+
+/**
+ * Refresh every Library view (tree, folder listings, stats, search, timeline,
+ * any open file). The chat's `download_url` card calls it when a new file was
+ * saved and again when it finished indexing.
+ */
+export function invalidateArchiveViews(queryClient: QueryClient): void {
   void queryClient.invalidateQueries({
     predicate: (query) => isArchiveViewQueryKey(query.queryKey),
   });

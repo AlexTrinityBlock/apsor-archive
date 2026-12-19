@@ -20,5 +20,6 @@ export * from './timeline/timeline';
 export * from './tools/tools';
 export * from './trash/trash';
 export * from './tree/tree';
+export * from './url-downloads/url-downloads';
 export * from './users/users';
 export * from './vector-search/vector-search';

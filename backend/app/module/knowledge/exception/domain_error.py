@@ -1068,3 +1068,93 @@ class IngestLeaseLostError(KnowledgeError):
     def __init__(self, job_id: int) -> None:
         super().__init__(f"Ingestion job {job_id} is no longer held by this attempt.")
         self.job_id = job_id
+
+
+class UrlDownloadError(KnowledgeError):
+    """A URL download failure; ``code`` is the stable code stored on the row."""
+
+    code = "url_download_failed"
+
+    def __init__(self, detail: str) -> None:
+        super().__init__(detail)
+
+
+class UrlDownloadNotFoundError(UrlDownloadError):
+    code = "url_download_not_found"
+
+    def __init__(self, download_id: int) -> None:
+        super().__init__(f"Download {download_id} was not found.")
+        self.download_id = download_id
+
+
+class UrlDownloadInvalidUrlError(UrlDownloadError):
+    """The URL text is not a public http(s) URL the archive may download."""
+
+    code = "url_download_invalid_url"
+
+
+class UrlDownloadBlockedAddressError(UrlDownloadError):
+    """The host resolves to (or is) an address outside the public internet."""
+
+    code = "url_download_blocked_address"
+
+    def __init__(self, detail: str | None = None) -> None:
+        super().__init__(
+            detail
+            or "The server's address is not on the public internet, so the archive "
+            "does not connect to it."
+        )
+
+
+class UrlDownloadTooLargeError(UrlDownloadError):
+    code = "url_download_too_large"
+
+    def __init__(self, limit: int, size: int | None = None) -> None:
+        stated = f" ({size:,} bytes)" if size is not None else ""
+        super().__init__(
+            f"The file{stated} is larger than the download limit of {limit:,} bytes, "
+            "so nothing was saved."
+        )
+        self.limit = limit
+        self.size = size
+
+
+class UrlDownloadHttpError(UrlDownloadError):
+    code = "url_download_http_error"
+
+    def __init__(self, detail: str, status_code: int | None = None) -> None:
+        super().__init__(detail)
+        self.status_code = status_code
+
+
+class UrlDownloadTimeoutError(UrlDownloadError):
+    code = "url_download_timeout"
+
+    def __init__(self, detail: str | None = None) -> None:
+        super().__init__(detail or "The server stopped answering, so the download was stopped.")
+
+
+class UrlDownloadFailedError(UrlDownloadError):
+    code = "url_download_failed"
+
+
+class UrlDownloadCanceledError(UrlDownloadError):
+    code = "url_download_canceled"
+
+    def __init__(self) -> None:
+        super().__init__("The download was canceled; nothing was saved.")
+
+
+class UrlDownloadUnsupportedTypeError(UrlDownloadError):
+    """The file type cannot be stored in the File Library."""
+
+    code = "url_download_unsupported_type"
+
+    def __init__(self, suffix: str) -> None:
+        shown = suffix or "(none)"
+        super().__init__(
+            f"The File Library cannot store this file type ({shown}), so it was not "
+            "downloaded. Name the file with a supported extension if it really is "
+            "one, such as .pdf."
+        )
+        self.suffix = suffix

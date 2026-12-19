@@ -55,6 +55,7 @@ from app.module.knowledge.dependencies import (
     build_provider_refresh,
     build_storage_cleanup_worker,
     build_thumbnail_backfill,
+    build_url_download_worker,
     build_vector_maintenance_worker,
     build_window_reindex_worker,
     ingest_runtime_defaults,
@@ -70,6 +71,7 @@ from app.module.knowledge.service.provider_error_notice_service import (
 )
 from app.module.knowledge.service.storage_cleanup_service import StorageCleanupWorker
 from app.module.knowledge.service.thumbnail_backfill import FileThumbnailBackfill
+from app.module.knowledge.service.url_download_service import UrlDownloadWorker
 from app.module.knowledge.service.vector_maintenance_worker import VectorMaintenanceWorker
 from app.module.knowledge.service.window_reindex_worker import WindowReindexWorker
 from app.secret_rotation import (
@@ -260,6 +262,8 @@ class BackgroundServices:
     # Re-cuts memories and queues file rebuilds indexed before the windows.
     window_reindex: WindowReindexWorker | None = None
     storage_cleanup: StorageCleanupWorker | None = None
+    # Runs the agent's download_url downloads and hands the bytes to ingestion.
+    url_downloads: UrlDownloadWorker | None = None
     # Fills chunk.char_start/char_end of files indexed before ranges existed.
     chunk_range_backfill: ChunkRangeBackfill | None = None
     # Re-embeds after an embedding model change and keeps the HNSW index in step.
@@ -338,6 +342,11 @@ class BackgroundServices:
         if self.storage_cleanup is not None:
             self._spawn(self.storage_cleanup.run_forever(stop_event), "storage-cleanup")
 
+    def start_url_downloads(self, stop_event: asyncio.Event | None) -> None:
+        """Start the URL download loop (worker, or the API dev mode)."""
+        if self.url_downloads is not None:
+            self._spawn(self.url_downloads.run_forever(stop_event), "url-downloads")
+
     def start_worker_loop(self) -> None:
         """Run the ingestion poller as a background task (API dev mode)."""
         self._spawn(self.worker.run_forever(), "ingest-worker")
@@ -382,6 +391,7 @@ async def build_background_services(state: State, settings: Settings) -> Backgro
         file_index_rebuild=build_file_index_rebuild_worker(state, database),
         window_reindex=build_window_reindex_worker(state, database),
         storage_cleanup=build_storage_cleanup_worker(state, database),
+        url_downloads=build_url_download_worker(state, database),
         chunk_range_backfill=build_chunk_range_backfill(state, database),
         vector_maintenance=build_vector_maintenance_worker(state, database),
         embedding_backfill=(
