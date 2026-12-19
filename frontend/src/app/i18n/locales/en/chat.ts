@@ -114,7 +114,7 @@ export const chat = {
     noteUploading: "Waiting for image uploads to finish…",
     noteProcessing: "Waiting for attachments to finish processing…",
     sendWaiting: "Waiting for attachments to finish processing",
-    noteAttachmentError: "Remove failed images before sending.",
+    noteAttachmentError: "Remove failed attachments before sending.",
     stop: "Stop",
     send: "Send",
     opening: "Opening…",

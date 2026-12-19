@@ -109,7 +109,7 @@ export const chat = {
     noteUploading: "正在等待图片上传完成…",
     noteProcessing: "正在等待附件解析完成…",
     sendWaiting: "正在等待附件解析完成",
-    noteAttachmentError: "请先移除上传失败的图片再发送。",
+    noteAttachmentError: "请先移除失败的附件再发送。",
     stop: "停止",
     send: "发送",
     opening: "打开中…",
