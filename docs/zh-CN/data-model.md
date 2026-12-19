@@ -308,7 +308,7 @@ file_index_rebuild_job <--rebuild_job_id-- chunk（暂存片段，非当前）
 - **重要列：**
   - `source_kind`：`upload`、`text`（由代理或 API 直接写入的文本）或 `reingest`（重新提取既有文件）；`reingest_mode`（`vision` 或 `pages`，仅限重新摄取任务；NULL 视为 `vision`）。
   - `path`、`file_name`、`mime_type`、`size_bytes`、`storage_key` 与 `storage_backend`（重新摄取时皆为 NULL）、`occurred_at`。
-  - `status`：`queued`、`parsing`、`chunking`、`embedding`、`summarizing`、`ready` 或 `failed`；`stage`（显示在进度条旁的句子）、`progress_pct`（0 到 100）、`stage_done`/`stage_total`/`stage_unit`、`chunks_total`、`chunks_embedded`、有长度限制的 `error_code`/`error_detail`。
+  - `status`：`queued`、`parsing`、`chunking`、`embedding`、`summarizing`、`ready` 或 `failed`；`stage`（显示在进度条旁的句子）、`progress_pct`（0 到 100）、`stage_done`/`stage_total`/`stage_unit`、`chunks_total`、`chunks_contextualized`（上下文检索未运行时为 NULL）、`chunks_embedded`、有长度限制的 `error_code`/`error_detail`。
   - `attempts`（每次被认领就加一，所以重试次数有上限）、`started_at`、`finished_at`。
   - 隔离机制：`attempt_token`（每次认领生成的新值；运行中尝试的每一次写入都必须仍带有它，因此失去租约的 worker 无法更改任务或其文件）、`base_file_id` 与 `base_known`（任务排入队列时该路径的当前文件；只有它仍然成立时，任务才会发布）、`target_file_id`（文本任务预留的文件 id，让代理在 worker 创建数据行之前就能读取新文件）。
 - **不变式：** 每个 `(user_id, path)` 只能有**一个进行中的任务**（针对五种进行中状态的部分唯一索引）；每个来源文件至多一个进行中的重新摄取；重新摄取任务必须有来源文件且没有存储 key。

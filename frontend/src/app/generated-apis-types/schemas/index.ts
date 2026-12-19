@@ -501,6 +501,8 @@ export * from './updateCompanionWorldDocAdminLocale';
 export * from './updateCompanionWorldDocAdminParams';
 export * from './updateMemoryParams';
 export * from './updateMemorySubject';
+export * from './urlDownloadIngestSchema';
+export * from './urlDownloadIngestSchemaStage';
 export * from './urlDownloadListSchema';
 export * from './urlDownloadSchema';
 export * from './urlDownloadSchemaStatus';

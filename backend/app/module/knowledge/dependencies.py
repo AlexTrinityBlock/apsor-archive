@@ -2053,6 +2053,7 @@ def get_url_download_progress_service(
         session_scope=lambda: database.user_session(user.user_id, user.role),
         repository=UrlDownloadRepository,
         progress_bus=_download_progress_bus(request.app.state),
+        ingest_bus=get_progress_bus(request.app.state),
     )
 
 

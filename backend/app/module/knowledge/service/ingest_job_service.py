@@ -584,6 +584,7 @@ class IngestJobService:
         job.stage_unit = None
         job.chunks_total = None
         job.chunks_embedded = None
+        job.chunks_contextualized = None
         job.error_code = None
         job.error_detail = None
         job.finished_at = None
@@ -683,6 +684,7 @@ class _JobProgress(IngestProgressProtocol):
                 stage_done=done if total > 0 else None,
                 stage_total=total if total > 0 else None,
                 stage_unit="chunk" if total > 0 else None,
+                chunks_contextualized=done,
             )
 
     async def embedded(self, done: int, total: int) -> None:

@@ -27,7 +27,7 @@ import asyncio
 import logging
 import mimetypes
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from contextlib import AbstractAsyncContextManager, suppress
 from dataclasses import dataclass
 from datetime import timedelta
@@ -41,6 +41,7 @@ from app.module.knowledge.domain.url_download_domain import (
     DEFAULT_DOWNLOAD_FOLDER,
     choose_file_name,
     clean_file_name,
+    ingest_view,
     log_url,
     media_type,
     name_suffix,
@@ -75,6 +76,7 @@ from app.module.knowledge.model.url_download_model import (
 )
 from app.module.knowledge.protocol.file_storage_protocol import FileStorageProtocol
 from app.module.knowledge.protocol.progress_bus_protocol import (
+    ProgressBusProtocol,
     ProgressBusUnavailable,
     UrlDownloadProgressBusProtocol,
 )
@@ -86,6 +88,7 @@ from app.module.knowledge.protocol.url_download_protocol import (
 )
 from app.module.knowledge.protocol.url_fetcher_protocol import UrlFetcherProtocol
 from app.module.knowledge.schema.url_download_schema import (
+    UrlDownloadIngestSchema,
     UrlDownloadListSchema,
     UrlDownloadPlanSchema,
     UrlDownloadProgressEventSchema,
@@ -105,6 +108,8 @@ logger = logging.getLogger(__name__)
 _WORKER_ROLE = "user"
 # A progress write (and the lease renewal it carries) at most this often.
 PROGRESS_INTERVAL_SECONDS = 1.0
+# Ingest frames of one stream are at least this far apart (about four a second).
+INGEST_FRAME_INTERVAL_SECONDS = 0.25
 # Downloads listed at most per request.
 LIST_LIMIT = 100
 # Owners whose finished ingest jobs are looked at per worker cycle.
@@ -118,7 +123,9 @@ IngestJobsFactory = Callable[[AsyncSession, int], Awaitable[IngestJobService]]
 Clock = Callable[[], float]
 
 
-def to_schema(row: UrlDownloadModel) -> UrlDownloadSchema:
+def to_schema(
+    row: UrlDownloadModel, ingest: UrlDownloadIngestSchema | None = None
+) -> UrlDownloadSchema:
     return UrlDownloadSchema(
         id=row.id,
         status=cast(UrlDownloadStatus, row.status),
@@ -136,6 +143,7 @@ def to_schema(row: UrlDownloadModel) -> UrlDownloadSchema:
         mime_type=row.mime_type,
         file_id=row.file_id,
         ingest_job_id=row.ingest_job_id,
+        ingest=ingest,
         error_code=row.error_code,
         error_detail=row.error_detail,
         cancel_requested=row.cancel_requested,
@@ -145,6 +153,25 @@ def to_schema(row: UrlDownloadModel) -> UrlDownloadSchema:
         started_at=row.started_at,
         finished_at=row.finished_at,
     )
+
+
+async def _ingest_views(
+    repository: UrlDownloadRepositoryProtocol, rows: Sequence[UrlDownloadModel]
+) -> dict[int, UrlDownloadIngestSchema]:
+    """Ingest progress, by job id, of the rows that were handed to an ingest job."""
+    job_ids = [row.ingest_job_id for row in rows if row.ingest_job_id is not None]
+    progress = await repository.ingest_progress(job_ids)
+    return {job_id: ingest_view(value) for job_id, value in progress.items()}
+
+
+async def _to_schemas(
+    repository: UrlDownloadRepositoryProtocol, rows: Sequence[UrlDownloadModel]
+) -> list[UrlDownloadSchema]:
+    views = await _ingest_views(repository, rows)
+    return [
+        to_schema(row, views.get(row.ingest_job_id) if row.ingest_job_id is not None else None)
+        for row in rows
+    ]
 
 
 def to_event(row: UrlDownloadModel) -> UrlDownloadProgressEventSchema:
@@ -265,17 +292,17 @@ class UrlDownloadService:
 
     async def get(self, download_id: int) -> UrlDownloadSchema:
         async with self.session_scope() as session:
-            row = await self.repository(session, self.user_id).get(download_id)
+            repository = self.repository(session, self.user_id)
+            row = await repository.get(download_id)
             if row is None:
                 raise UrlDownloadNotFoundError(download_id)
-            return to_schema(row)
+            return (await _to_schemas(repository, [row]))[0]
 
     async def list(self, *, conversation_id: int | None) -> UrlDownloadListSchema:
         async with self.session_scope() as session:
-            rows = await self.repository(session, self.user_id).list_recent(
-                conversation_id=conversation_id, limit=LIST_LIMIT
-            )
-            return UrlDownloadListSchema(downloads=[to_schema(row) for row in rows])
+            repository = self.repository(session, self.user_id)
+            rows = await repository.list_recent(conversation_id=conversation_id, limit=LIST_LIMIT)
+            return UrlDownloadListSchema(downloads=await _to_schemas(repository, rows))
 
     async def cancel(self, download_id: int) -> UrlDownloadSchema:
         """Stop a download; idempotent.
@@ -285,7 +312,8 @@ class UrlDownloadService:
         (``ingesting``) or finished is returned unchanged.
         """
         async with self.session_scope() as session:
-            row = await self.repository(session, self.user_id).get(download_id, for_update=True)
+            repository = self.repository(session, self.user_id)
+            row = await repository.get(download_id, for_update=True)
             if row is None:
                 raise UrlDownloadNotFoundError(download_id)
             now = utcnow()
@@ -304,7 +332,7 @@ class UrlDownloadService:
                 changed = True
             if changed:
                 await session.flush()
-            schema = to_schema(row)
+            schema = (await _to_schemas(repository, [row]))[0]
             event = to_event(row)
         if changed:
             await _publish(self.progress_bus, event)
@@ -316,7 +344,8 @@ class UrlDownloadProgressService:
 
     The row is authoritative. Every frame carries the whole download: a bus
     event updates the counters of the last snapshot, and a new status is read
-    again from the row in a short owner transaction.
+    again from the row in a short owner transaction. From ``ingesting`` on the
+    frames follow the linked ingest job's durable progress instead.
     """
 
     def __init__(
@@ -326,20 +355,27 @@ class UrlDownloadProgressService:
         session_scope: SessionScope,
         repository: UrlDownloadRepositoryFactory,
         progress_bus: UrlDownloadProgressBusProtocol | None,
+        ingest_bus: ProgressBusProtocol | None = None,
         keepalive_seconds: float = 15.0,
         poll_seconds: float = 1.0,
+        frame_interval_seconds: float = INGEST_FRAME_INTERVAL_SECONDS,
     ) -> None:
         self.user_id = user_id
         self.session_scope = session_scope
         self.repository = repository
         self.progress_bus = progress_bus
+        self.ingest_bus = ingest_bus
+        self.frame_interval_seconds = max(0.0, frame_interval_seconds)
         self.keepalive_seconds = max(0.01, keepalive_seconds)
         self.poll_seconds = max(0.01, poll_seconds)
 
     async def _read(self, download_id: int) -> UrlDownloadSchema | None:
         async with self.session_scope() as session:
-            row = await self.repository(session, self.user_id).get(download_id)
-            return to_schema(row) if row is not None else None
+            repository = self.repository(session, self.user_id)
+            row = await repository.get(download_id)
+            if row is None:
+                return None
+            return (await _to_schemas(repository, [row]))[0]
 
     async def snapshot(self, download_id: int) -> UrlDownloadSchema:
         current = await self._read(download_id)
@@ -353,10 +389,26 @@ class UrlDownloadProgressService:
         *,
         initial: UrlDownloadSchema | None = None,
     ) -> AsyncIterator[str]:
-        """Yield ``snapshot`` and then ``progress`` frames until a terminal status."""
+        """Yield ``snapshot`` and then ``progress`` frames until a terminal status.
+
+        While the file is being downloaded the frames follow the download's own
+        events; once it is ``ingesting`` they follow the linked ingest job.
+        """
         current = initial or await self.snapshot(download_id)
         yield _frame("snapshot", current)
         if current.status in URL_DOWNLOAD_TERMINAL_STATUSES:
+            return
+        state = _StreamState(current)
+        async for frame in self._download_phase(download_id, state):
+            yield frame
+        if state.current.status == URL_DOWNLOAD_STATUS_INGESTING:
+            async for frame in self._ingest_phase(download_id, state):
+                yield frame
+
+    async def _download_phase(self, download_id: int, state: "_StreamState") -> AsyncIterator[str]:
+        """Frames from the download's events; ends at ``ingesting`` or a terminal status."""
+        current = state.current
+        if current.status == URL_DOWNLOAD_STATUS_INGESTING:
             return
         try:
             if self.progress_bus is None:
@@ -364,9 +416,9 @@ class UrlDownloadProgressService:
             async with self.progress_bus.subscribe_download(download_id) as events:
                 reconciled = await self._read(download_id)
                 if reconciled is not None and reconciled.updated_at > current.updated_at:
-                    current = reconciled
+                    current = state.current = reconciled
                     yield _frame("progress", current)
-                    if current.status in URL_DOWNLOAD_TERMINAL_STATUSES:
+                    if _download_phase_over(current):
                         return
                 async for event in _with_keepalive(events, self.keepalive_seconds):
                     if event is None:
@@ -377,6 +429,7 @@ class UrlDownloadProgressService:
                     if event.status != current.status:
                         fresh = await self._read(download_id)
                         if fresh is None:
+                            state.current = current
                             return
                         current = fresh
                     else:
@@ -390,8 +443,9 @@ class UrlDownloadProgressService:
                                 "updated_at": event.updated_at,
                             }
                         )
+                    state.current = current
                     yield _frame("progress", current)
-                    if current.status in URL_DOWNLOAD_TERMINAL_STATUSES:
+                    if _download_phase_over(current):
                         return
         except ProgressBusUnavailable:
             logger.debug("download progress bus unavailable for %d; polling", download_id)
@@ -416,10 +470,91 @@ class UrlDownloadProgressService:
                 return
             if fresh.updated_at <= current.updated_at:
                 continue
-            current = fresh
+            current = state.current = fresh
             yield _frame("progress", current)
-            if current.status in URL_DOWNLOAD_TERMINAL_STATUSES:
+            if _download_phase_over(current):
                 return
+
+    async def _ingest_phase(self, download_id: int, state: "_StreamState") -> AsyncIterator[str]:
+        """Frames while the stored file is ingested, until a terminal status.
+
+        The ingest bus only wakes the loop; every frame is a fresh read of the
+        download and its job (PostgreSQL is the truth), sent when it differs
+        from the last one and at most once per ``frame_interval_seconds``. The
+        loop also wakes every ``poll_seconds`` so a lost hint, a missing bus,
+        or the worker settling the download costs a delay and never a hang.
+        """
+        current = state.current
+        wake = asyncio.Event()
+        wake.set()  # read once at once: closes the gap since the last read
+
+        async def listen(job_id: int) -> None:
+            if self.ingest_bus is None:
+                return
+            try:
+                async with self.ingest_bus.subscribe(job_id) as events:
+                    async for _ in events:
+                        wake.set()
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                logger.debug("ingest hints stopped for download %d (%s)", download_id, exc)
+
+        listener = (
+            asyncio.create_task(listen(current.ingest_job_id))
+            if current.ingest_job_id is not None
+            else None
+        )
+        loop = asyncio.get_running_loop()
+        last_sent = loop.time()
+        wait = min(self.poll_seconds, self.keepalive_seconds)
+        try:
+            while True:
+                with suppress(TimeoutError):
+                    await asyncio.wait_for(wake.wait(), timeout=wait)
+                remaining = last_sent + self.frame_interval_seconds - loop.time()
+                if remaining > 0:
+                    await asyncio.sleep(remaining)
+                wake.clear()
+                try:
+                    fresh = await self._read(download_id)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    logger.warning(
+                        "could not read download %d (%s)", download_id, type(exc).__name__
+                    )
+                    continue
+                if fresh is None:
+                    return
+                if fresh != current:
+                    current = state.current = fresh
+                    last_sent = loop.time()
+                    yield _frame("progress", current)
+                    if current.status in URL_DOWNLOAD_TERMINAL_STATUSES:
+                        return
+                elif loop.time() - last_sent >= self.keepalive_seconds:
+                    last_sent = loop.time()
+                    yield ": keepalive\n\n"
+        finally:
+            if listener is not None:
+                listener.cancel()
+                with suppress(asyncio.CancelledError):
+                    await listener
+
+
+@dataclass
+class _StreamState:
+    """The last full download a stream sent, shared between its two phases."""
+
+    current: UrlDownloadSchema
+
+
+def _download_phase_over(download: UrlDownloadSchema) -> bool:
+    return (
+        download.status in URL_DOWNLOAD_TERMINAL_STATUSES
+        or download.status == URL_DOWNLOAD_STATUS_INGESTING
+    )
 
 
 def _frame(name: str, download: UrlDownloadSchema) -> str:

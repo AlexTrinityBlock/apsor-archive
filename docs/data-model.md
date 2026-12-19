@@ -622,7 +622,7 @@ file_index_rebuild_job <--rebuild_job_id-- chunk (staged chunks, not current)
   - `status`: `queued`, `parsing`, `chunking`, `embedding`, `summarizing`, `ready`,
     or `failed`; `stage` (the sentence shown beside the progress bar),
     `progress_pct` (0 to 100), `stage_done`/`stage_total`/`stage_unit`,
-    `chunks_total`, `chunks_embedded`, bounded `error_code`/`error_detail`.
+    `chunks_total`, `chunks_contextualized` (NULL when contextual retrieval never runs), `chunks_embedded`, bounded `error_code`/`error_detail`.
   - `attempts` (incremented per claim, so retries stay bounded), `started_at`,
     `finished_at`.
   - Fences: `attempt_token` (a fresh value per claim; every write of a running

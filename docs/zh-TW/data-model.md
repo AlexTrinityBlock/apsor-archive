@@ -308,7 +308,7 @@ file_index_rebuild_job <--rebuild_job_id-- chunk（暫存片段，非目前）
 - **重要欄位：**
   - `source_kind`：`upload`、`text`（由代理人或 API 直接寫入的文字）或 `reingest`（重新擷取既有檔案）；`reingest_mode`（`vision` 或 `pages`，僅限重新匯入工作；NULL 視為 `vision`）。
   - `path`、`file_name`、`mime_type`、`size_bytes`、`storage_key` 與 `storage_backend`（重新匯入時皆為 NULL）、`occurred_at`。
-  - `status`：`queued`、`parsing`、`chunking`、`embedding`、`summarizing`、`ready` 或 `failed`；`stage`（顯示在進度列旁的句子）、`progress_pct`（0 到 100）、`stage_done`/`stage_total`/`stage_unit`、`chunks_total`、`chunks_embedded`、有長度限制的 `error_code`/`error_detail`。
+  - `status`：`queued`、`parsing`、`chunking`、`embedding`、`summarizing`、`ready` 或 `failed`；`stage`（顯示在進度列旁的句子）、`progress_pct`（0 到 100）、`stage_done`/`stage_total`/`stage_unit`、`chunks_total`、`chunks_contextualized`（脈絡檢索未執行時為 NULL）、`chunks_embedded`、有長度限制的 `error_code`/`error_detail`。
   - `attempts`（每次被認領就加一，所以重試次數有上限）、`started_at`、`finished_at`。
   - 隔離機制：`attempt_token`（每次認領產生的新值；執行中嘗試的每一次寫入都必須仍帶有它，因此失去租約的 worker 無法更動工作或其檔案）、`base_file_id` 與 `base_known`（工作排入佇列時該路徑的目前檔案；只有它仍然成立時，工作才會發布）、`target_file_id`（文字工作預留的檔案 id，讓代理人在 worker 建立資料列之前就能讀取新檔案）。
 - **不變式：** 每個 `(user_id, path)` 只能有**一個進行中的工作**（針對五種進行中狀態的部分唯一索引）；每個來源檔案至多一個進行中的重新匯入；重新匯入工作必須有來源檔案且沒有儲存金鑰。
