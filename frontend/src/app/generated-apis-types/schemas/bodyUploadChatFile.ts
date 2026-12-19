@@ -7,5 +7,4 @@
 
 export interface BodyUploadChatFile {
   file: Blob | File;
-  folder_name?: string | null;
 }

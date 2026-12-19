@@ -89,6 +89,7 @@ from app.module.knowledge.domain.spreadsheet_domain import (
     SPREADSHEET_EXTENSIONS,
     SPREADSHEET_MAX_TEXT_CHARS,
 )
+from app.module.knowledge.domain.system_folder_domain import refuse_system_folders
 from app.module.knowledge.domain.text_decode_domain import decode_text_bytes
 from app.module.knowledge.domain.thumbnail_domain import (
     GENERATOR_VERSION as THUMBNAIL_GENERATOR_VERSION,
@@ -188,6 +189,7 @@ from app.module.knowledge.schema.file_schema import (
     FolderMutationSchema,
     PathFileSchema,
     PathListingSchema,
+    SystemFolderRole,
 )
 from app.module.knowledge.service.cache_keys import user_version_scope
 from app.module.knowledge.service.card_preview import (
@@ -345,6 +347,17 @@ class FileOriginal:
     updated_at: datetime
     storage_key: str
     storage_backend: str | None
+
+
+def directory_schema(folder: FolderModel) -> DirectorySchema:
+    """One folder as the Library, the pickers, and the agent see it."""
+    return DirectorySchema(
+        id=folder.id,
+        path=folder.path,
+        name=folder.name,
+        depth=folder.depth,
+        system_role=cast(SystemFolderRole | None, folder.system_role),
+    )
 
 
 def _grep_hit_schema(
@@ -798,7 +811,7 @@ class FileService:
 
     @staticmethod
     def _directory_schema(folder: FolderModel) -> DirectorySchema:
-        return DirectorySchema(id=folder.id, path=folder.path, name=folder.name, depth=folder.depth)
+        return directory_schema(folder)
 
     def _new_storage_key(self, suffix: str) -> str:
         return self.new_storage_key(self.user_id, suffix)
@@ -2418,6 +2431,8 @@ class FileService:
         source = await self.folder_repository.get_by_path(source_path)
         if source is None:
             raise PathNotFoundError(source_path)
+        # A system folder keeps its canonical path: never renamed or moved.
+        refuse_system_folders([(source.path, source.system_role)])
         if target_path == source_path:
             return FolderMutationSchema(
                 folder=self._directory_schema(source),
@@ -2440,6 +2455,7 @@ class FileService:
         folders = await self.folder_repository.list_for_update([source_path])
         if not any(folder.id == source.id for folder in folders):
             raise PathNotFoundError(source_path)
+        refuse_system_folders((folder.path, folder.system_role) for folder in folders)
 
         target_parent = await self._ensure_folder_chain(parent_directory(target_path))
 

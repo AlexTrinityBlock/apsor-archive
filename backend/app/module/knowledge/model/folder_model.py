@@ -23,11 +23,11 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.infrastructure.database.base import Base
+from app.module.knowledge.domain.system_folder_domain import (
+    FOLDER_ROLE_CHAT_UPLOAD,
+    FOLDER_ROLE_DOWNLOADS,
+)
 from app.shared.time import utcnow
-
-# The one system folder each account may have: where chat uploads are saved.
-# It is found by this role, never by its (renamable, localized) name.
-FOLDER_ROLE_CHAT_UPLOAD = "chat_upload"
 
 
 class FolderModel(Base):
@@ -49,7 +49,8 @@ class FolderModel(Base):
         Index("ix_folder_user_id_depth", "user_id", "depth"),
         CheckConstraint("depth >= 1", name="depth_positive"),
         CheckConstraint(
-            f"system_role IS NULL OR system_role IN ('{FOLDER_ROLE_CHAT_UPLOAD}')",
+            "system_role IS NULL OR system_role IN "
+            f"('{FOLDER_ROLE_CHAT_UPLOAD}', '{FOLDER_ROLE_DOWNLOADS}')",
             name="system_role_valid",
         ),
         Index(
@@ -75,9 +76,9 @@ class FolderModel(Base):
     path: Mapped[str] = mapped_column(Text, nullable=False)
     name: Mapped[str] = mapped_column(Text, nullable=False)
     depth: Mapped[int] = mapped_column(Integer, nullable=False)
-    # ``chat_upload`` marks the account's chat-upload folder. The flag lives on
-    # the row: renaming or moving keeps it, deleting the folder removes it, and
-    # a folder restored from the paper basket comes back as an ordinary folder.
+    # ``chat_upload`` or ``downloads`` marks one of the account's system
+    # folders. A system folder is locked: it is never renamed, moved, or
+    # deleted, so its path stays canonical; a copy of it is an ordinary folder.
     system_role: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow

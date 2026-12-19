@@ -7,6 +7,7 @@ import {
   streamIngestJobProgress,
 } from "../../../apis/ingest-stream";
 import { basename } from "../../../lib/format";
+import { systemFolderRank } from "../../component/system-folder";
 import {
   getActiveLocale,
   translate,
@@ -668,14 +669,12 @@ export function operationTargetFromPathFile(file: PathFileSchema): FileOperation
 
 const COLLATOR = new Intl.Collator("en", { numeric: true, sensitivity: "base" });
 
-function sortFolders(
-  folders: readonly DirectorySchema[],
-  pinnedFolderId: number | null,
-): DirectorySchema[] {
+function sortFolders(folders: readonly DirectorySchema[]): DirectorySchema[] {
   // Path listings do not expose folder size or timestamps; name stays honest.
-  // The chat-upload folder, when given, always comes first.
+  // System folders come first in their fixed order (Chat uploads, Downloads),
+  // whatever the sort column or direction.
   return [...folders].sort((left, right) => {
-    const pinned = Number(right.id === pinnedFolderId) - Number(left.id === pinnedFolderId);
+    const pinned = systemFolderRank(left) - systemFolderRank(right);
     return pinned !== 0 ? pinned : COLLATOR.compare(left.name, right.name);
   });
 }
@@ -713,16 +712,15 @@ function sortFiles(
 
 /**
  * Orders one listing in the browser; the API has no sort parameter.
- * `pinnedFolderId` (the account's chat-upload folder) is listed before every other folder.
+ * System folders (`system_role`) are listed before every other folder.
  */
 export function sortListing(
   listing: PathListingSchema,
   sort: LibrarySort,
-  pinnedFolderId: number | null = null,
 ): PathListingSchema {
   return {
     ...listing,
-    directories: sortFolders(listing.directories, pinnedFolderId),
+    directories: sortFolders(listing.directories),
     files: sortFiles(listing.files, sort),
   };
 }

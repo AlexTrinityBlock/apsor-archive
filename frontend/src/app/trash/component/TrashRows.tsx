@@ -10,6 +10,7 @@ import type {
   TrashInsideFolderSchema,
   TrashLocationSchema,
 } from "../../generated-apis-types/schemas";
+import { localizeSystemPath, systemRootLabel } from "../../component/system-folder";
 import { useI18n } from "../../i18n";
 import { highlightTerms } from "../../../lib/highlight";
 import { libraryFileUrl } from "../../../lib/library-url";
@@ -39,17 +40,18 @@ function useCountLabel() {
 export function TrashLocationRow({ location }: { readonly location: TrashLocationSchema }) {
   const { t, formatNumber, tp } = useI18n();
   const count = formatNumber(location.entry_count);
+  const name = systemRootLabel(location.path, t) ?? location.name;
   return (
     <li className="trash-row trash-row--location">
       <Link
         to={trashUrl({ view: "location", location: location.path })}
         className="trash-row__link"
-        aria-label={t("trash.location.open", { name: location.name, count })}
+        aria-label={t("trash.location.open", { name, count })}
       >
         <span className="trash-row__mark trash-row__mark--location" aria-hidden="true">
           <Icon name="folder" size={18} />
         </span>
-        <span className="trash-row__name">{location.name}</span>
+        <span className="trash-row__name">{name}</span>
         <span className="trash-row__meta">
           {tp("trash.location.count", location.entry_count)}
         </span>
@@ -237,8 +239,8 @@ export function TrashEntryRow({
       {showLocation || hero ? (
         <span className="trash-row__location" title={entry.original_path}>
           {hero
-            ? t("trash.row.wasAt", { path: entry.original_path })
-            : middleTruncatePath(entry.original_parent)}
+            ? t("trash.row.wasAt", { path: localizeSystemPath(entry.original_path, t) })
+            : middleTruncatePath(localizeSystemPath(entry.original_parent, t))}
         </span>
       ) : null}
     </>

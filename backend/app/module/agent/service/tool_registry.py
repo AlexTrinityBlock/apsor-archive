@@ -166,6 +166,7 @@ from app.module.knowledge.exception.domain_error import (
     LifeStoryReadOnlyError,
     MemoryNotFoundError,
     StoryMemoryReadOnlyError,
+    SystemFolderLockedError,
     TextEditAmbiguousMatchError,
     TextEditNoMatchError,
     TextEditSpan,
@@ -3702,6 +3703,9 @@ def _exception_code(exc: Exception) -> str:
     if isinstance(exc, UrlDownloadError):
         # The download codes are the stable API codes (url_download_*).
         return exc.code
+    if isinstance(exc, SystemFolderLockedError):
+        # The same stable code as the File Library's 409.
+        return "system_folder_locked"
     return re.sub(r"(?<!^)(?=[A-Z])", "_", type(exc).__name__).lower()
 
 

@@ -4,6 +4,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import { I18nProvider } from "../../i18n";
+import { selectionBarVisible } from "./LibraryDialogSlots";
 import { LibrarySelectionBar } from "./LibrarySelectionBar";
 
 const noop = () => undefined;
@@ -17,7 +18,7 @@ if (typeof navigator !== "undefined" && navigator.language === undefined) {
 function renderBar(
   files: number,
   folders: number,
-  options: { visible?: number; floating?: boolean } = {},
+  options: { visible?: number; selecting?: boolean; system?: number } = {},
 ): string {
   return renderToStaticMarkup(
     createElement(
@@ -27,7 +28,8 @@ function renderBar(
         selectedFileCount: files,
         selectedFolderCount: folders,
         visibleCount: options.visible ?? 7,
-        floating: options.floating ?? true,
+        selecting: options.selecting ?? false,
+        selectedSystemFolderCount: options.system ?? 0,
         onSelectAll: noop,
         onClear: noop,
         onCopySelected: noop,
@@ -51,16 +53,20 @@ function buttonFor(markup: string, label: string): string {
 }
 
 describe("LibrarySelectionBar", () => {
-  test("summarises the selection in one status line", () => {
+  test("shows the count only, with no files or folders breakdown", () => {
     const markup = renderBar(0, 2);
-    expect(markup).toContain("2 selected");
-    expect(markup).toContain("(2 folders)");
+    expect(markup).toContain("2 items selected");
+    expect(markup).not.toContain("folders)");
     expect(markup).not.toContain("0 files");
     expect(markup).toContain('title="7 visible in this folder"');
+    expect(renderBar(1, 3)).toContain("4 items selected");
+    expect(renderBar(1, 0)).toContain("1 item selected");
   });
 
-  test("lists both kinds for a mixed selection", () => {
-    expect(renderBar(1, 3)).toContain("(1 file, 3 folders)");
+  test("has a single, top placement", () => {
+    const markup = renderBar(1, 0);
+    expect(markup).not.toContain("floating");
+    expect(markup).toContain('class="library-selection-bar"');
   });
 
   test("has no explanatory paragraph or Done button", () => {
@@ -89,12 +95,23 @@ describe("LibrarySelectionBar", () => {
     expect(markup).toContain('title="Folders move by drag, or by Cut and Paste."');
   });
 
+  test("disables Cut, Move and trash with the lock hint for a system folder", () => {
+    const hint = "System folder: it can&#x27;t be renamed, moved, or deleted";
+    const markup = renderBar(0, 1, { system: 1 });
+    for (const label of ["Cut", "Move", "Move to paper basket"]) {
+      const button = buttonFor(markup, label);
+      expect(button).toContain("disabled");
+      expect(button).toContain(hint);
+    }
+    expect(buttonFor(markup, "Copy")).not.toContain("disabled");
+  });
+
   test("enables Move for a file-only selection", () => {
     expect(buttonFor(renderBar(2, 0), "Move")).not.toContain("disabled");
   });
 
   test("leaves Select mode from the close control", () => {
-    const markup = renderBar(1, 0, { floating: false });
+    const markup = renderBar(1, 0, { selecting: true });
     expect(markup).toContain('aria-label="Done selecting"');
     expect(markup).not.toContain('aria-label="Clear selection"');
   });
@@ -103,5 +120,14 @@ describe("LibrarySelectionBar", () => {
     const more = buttonFor(renderBar(1, 0), "More actions");
     expect(more).toContain('aria-haspopup="menu"');
     expect(more).toContain('aria-expanded="false"');
+  });
+});
+
+describe("selectionBarVisible", () => {
+  test("shows in Select mode or while anything is selected", () => {
+    expect(selectionBarVisible(true, 0, 0)).toBe(true);
+    expect(selectionBarVisible(false, 1, 0)).toBe(true);
+    expect(selectionBarVisible(false, 0, 2)).toBe(true);
+    expect(selectionBarVisible(false, 0, 0)).toBe(false);
   });
 });

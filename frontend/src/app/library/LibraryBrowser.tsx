@@ -22,7 +22,6 @@ import type {
 import { getDownloadFolderUrl } from "../generated-apis-types/folders/folders";
 import { useAuth } from "../auth/AuthProvider";
 import { useReadPath } from "../generated-apis-types/tree/tree";
-import { useGetChatUploadFolder } from "../generated-apis-types/files/files";
 import { basename, parentPath, pathSegments } from "../../lib/format";
 import {
   libraryFileUrl,
@@ -39,6 +38,7 @@ import { isContextMenuKey as isMenuKey } from "../component/context-menu";
 import { Panel } from "../component/Panel";
 import { QueryState } from "../component/QueryState";
 import { writeClipboard } from "../component/CopyButton";
+import { isSystemFolder } from "../component/system-folder";
 import { useToast } from "../component/Toast";
 import { useI18n, type TranslatePlural } from "../i18n";
 import { useDebouncedValue } from "../hook/useDebouncedValue";
@@ -69,6 +69,7 @@ import {
   dragItemsFrom,
   fileItemRef,
   folderItemRef,
+  isLockedItem,
   planDrop,
   sameItem,
   type LibraryItemRef,
@@ -131,6 +132,7 @@ import {
   FolderDialogSlots,
   LibrarySelectionBarSlot,
   RenameRequestDialog,
+  selectionBarVisible,
   type DeleteSelectionRequest,
   type FolderMoveCopyRequest,
 } from "./component/LibraryDialogSlots";
@@ -865,12 +867,10 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
     [navigateLibrary, path, previewFileId],
   );
 
-  const chatUploadFolderQuery = useGetChatUploadFolder();
-  const chatUploadFolderId = chatUploadFolderQuery.data?.folder?.id ?? null;
   const listing = browseQuery.data;
   const sortedListing = useMemo(
-    () => (listing ? sortListing(listing, sort, chatUploadFolderId) : undefined),
-    [chatUploadFolderId, listing, sort],
+    () => (listing ? sortListing(listing, sort) : undefined),
+    [listing, sort],
   );
   const visibleFiles = useMemo(() => sortedListing?.files ?? [], [sortedListing]);
   const visibleFolders = useMemo(
@@ -900,6 +900,10 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
   const selectedFolders = useMemo(
     () => visibleFolders.filter((folder) => selectedKeys.has(folderKey(folder.path))),
     [selectedKeys, visibleFolders],
+  );
+  const selectedSystemFolderCount = useMemo(
+    () => selectedFolders.filter(isSystemFolder).length,
+    [selectedFolders],
   );
   const selectedItems = useMemo<readonly LibraryItemRef[]>(
     () => [...selectedFolders.map(folderItemRef), ...selectedFiles.map(fileItemRef)],
@@ -1033,11 +1037,11 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
 
   const requestDeleteSelected = useCallback(() => {
     const selectedCount = selectedFiles.length + selectedFolders.length;
-    if (selectedCount === 0) {
+    if (selectedCount === 0 || selectedSystemFolderCount > 0) {
       return;
     }
     setDeleteSelectionRequest({ files: selectedFiles, folders: selectedFolders });
-  }, [selectedFiles, selectedFolders]);
+  }, [selectedFiles, selectedFolders, selectedSystemFolderCount]);
 
   const requestDeleteCurrentFolder = useCallback(() => {
     if (path === "/") {
@@ -1051,6 +1055,7 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
           depth: segments.length,
           name: basename(path),
           path,
+          system_role: null,
         },
       ],
       afterDeletePath: parentPath(path),
@@ -1163,6 +1168,9 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
   const putOnClipboard = useCallback(
     (items: readonly ClipboardItem[], mode: ClipboardMode) => {
       if (!user || items.length === 0) {
+        return;
+      }
+      if (mode === "cut" && items.some(isLockedItem)) {
         return;
       }
       setLibraryClipboard(user.user_id, items, mode);
@@ -1726,6 +1734,8 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
     }
 
     const folder = contextMenu.target.folder;
+    const locked = isSystemFolder(folder);
+    const lockHint = locked ? t("library.systemFolder.lockedHint") : undefined;
     return [
       {
         id: "open",
@@ -1743,6 +1753,8 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
         id: "renameFolder",
         label: t("library.contextMenu.renameFolder"),
         icon: "pencil",
+        disabled: locked,
+        hint: lockHint,
         onSelect: () => handleRequestRenameFolder(folder),
       },
       {
@@ -1755,6 +1767,8 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
         id: "cutItem",
         label: t("library.contextMenu.cutItem"),
         icon: "scissors",
+        disabled: locked,
+        hint: lockHint,
         onSelect: () => putOnClipboard(itemsForAction(folderItemRef(folder)), "cut"),
       },
       {
@@ -1780,6 +1794,8 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
         id: "moveFolder",
         label: t("library.contextMenu.moveFolder"),
         icon: "branch",
+        disabled: locked,
+        hint: lockHint,
         onSelect: () => handleRequestMoveCopyFolder(folder, "move"),
       },
       {
@@ -1793,6 +1809,8 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
         label: t("library.contextMenu.deleteFolder"),
         icon: "paperBasket",
         danger: true,
+        disabled: locked,
+        hint: lockHint,
         onSelect: () => handleRequestDeleteFolder(folder),
       },
       {
@@ -1853,6 +1871,7 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
 
   const selectionBarProps = {
     selecting,
+    selectedSystemFolderCount,
     selectedFileCount: selectedFiles.length,
     selectedFolderCount: selectedFolders.length,
     visibleCount: visibleFiles.length + visibleFolders.length,
@@ -1935,6 +1954,11 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
         onNewFolder={() => setNewFolderOpen(true)}
         onDeleteFolder={requestDeleteCurrentFolder}
         onNewMarkdown={() => openNewMarkdown(path)}
+        selectionBar={
+          selectionBarVisible(selecting, selectedFiles.length, selectedFolders.length) ? (
+            <LibrarySelectionBarSlot {...selectionBarProps} />
+          ) : null
+        }
         onDropItems={(items, targetFolder, mode) => {
           void handleDropItems(items, targetFolder, mode);
         }}
@@ -1961,8 +1985,6 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
           onDismiss={dismissUploads}
         />
 
-        <LibrarySelectionBarSlot placement="top" {...selectionBarProps} />
-
         {browseQuery.error && isNotFoundError(browseQuery.error) ? (
           <Panel tone="plain" className="library-not-found">
             <p className="eyebrow">{t("library.page.pathNotFoundEyebrow")}</p>
@@ -1987,8 +2009,6 @@ export function LibraryBrowser({ route }: { readonly route: LibraryRoute }) {
             {panelContent}
           </QueryState>
         )}
-
-        <LibrarySelectionBarSlot placement="bottom" {...selectionBarProps} />
 
         {marquee.band ? (
           <div

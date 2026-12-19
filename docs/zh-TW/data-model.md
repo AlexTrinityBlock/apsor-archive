@@ -217,8 +217,8 @@ folder（樹狀，parent_id）         file（每個版本一列）
 
 - **用途：** 明確的資料夾紀錄，讓空資料夾、資料夾身分與資料夾移動不必依賴檔案存在。檔案葉節點不存在這裡；它們的位置是 `file.raw_file_path`。
 - **存取：** 僅擁有者，另有給資料夾分享收件者的 `folder_share_read`。
-- **欄位：** `parent_id`、`path`、`name`、`depth`（至少 1）、`system_role`（NULL，或代表帳號聊天上傳資料夾的 `chat_upload`）。
-- **不變式：** `(user_id, path)` 唯一。父連結是複合的 `(parent_id, user_id)`，刪除時連鎖刪除。每個帳號具有特定 `system_role` 的資料夾至多一個（部分唯一索引）；聊天上傳資料夾依此旗標尋找，絕不依其名稱。
+- **欄位：** `parent_id`、`path`、`name`、`depth`（至少 1）、`system_role`（NULL、代表帳號聊天上傳資料夾的 `chat_upload`，或代表其下載資料夾的 `downloads`）。
+- **不變式：** `(user_id, path)` 唯一。父連結是複合的 `(parent_id, user_id)`，刪除時連鎖刪除。每個帳號具有特定 `system_role` 的資料夾至多一個（部分唯一索引）；系統資料夾依其角色尋找，絕不依名稱。兩者都位於根目錄，具有固定的標準 `path`（`/Chat uploads`、`/Downloads`），無法重新命名、移動或刪除（`409 system_folder_locked`）；介面以讀者的語言顯示其名稱。
 
 ### `file_thumbnail`
 

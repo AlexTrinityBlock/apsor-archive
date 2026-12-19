@@ -139,12 +139,24 @@ describe("sortListing", () => {
     expect(sorted.directories.map((item) => item.name)).toEqual(["alpha", "Beta", "Zeta"]);
   });
 
-  test("lists the chat-upload folder first", () => {
-    const sorted = sortListing(
-      listing([[1, "Alpha"], [7, "聊天上傳"], [3, "Beta"]]),
-      "modified",
-      7,
-    );
-    expect(sorted.directories.map((item) => item.id)).toEqual([7, 1, 3]);
+  test("pins system folders first in role order, whatever the sort", () => {
+    const withRole = (id: number, name: string, role: string | null) => ({
+      ...folder(id, name),
+      system_role: role,
+    });
+    const input = {
+      path: "/",
+      directories: [
+        withRole(1, "Alpha", null),
+        withRole(2, "Downloads", "downloads"),
+        withRole(3, "Beta", null),
+        withRole(4, "Chat uploads", "chat_upload"),
+      ],
+      files: [],
+    } as never;
+    for (const sort of ["modified", "name", "size", "type"] as const) {
+      const sorted = sortListing(input, sort);
+      expect(sorted.directories.map((item) => item.id)).toEqual([4, 2, 1, 3]);
+    }
   });
 });

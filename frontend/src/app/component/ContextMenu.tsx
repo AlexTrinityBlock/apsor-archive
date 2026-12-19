@@ -19,6 +19,8 @@ export interface ContextMenuItem {
   readonly shortcut?: string;
   readonly danger?: boolean;
   readonly disabled?: boolean;
+  /** Explains why the item is disabled; shown as its tooltip. */
+  readonly hint?: string;
   readonly onSelect: () => void;
 }
 
@@ -229,6 +231,7 @@ export function ContextMenu({
             .filter(Boolean)
             .join(" ")}
           disabled={item.disabled}
+          title={item.disabled ? item.hint : undefined}
           aria-disabled={item.disabled || undefined}
           onClick={() => selectItem(item)}
         >
