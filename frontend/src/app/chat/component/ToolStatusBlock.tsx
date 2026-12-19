@@ -7,6 +7,7 @@ const GROUP_KEYS: Readonly<Record<string, TranslationKey>> = {
   web_access: "chat.toolStatus.group.web_access",
   librarian_memory: "chat.toolStatus.group.librarian_memory",
   other_tools: "chat.toolStatus.group.other_tools",
+  google_workspace: "chat.toolStatus.group.google_workspace",
 };
 
 const REASON_KEYS: Readonly<Record<string, TranslationKey>> = {
@@ -16,11 +17,18 @@ const REASON_KEYS: Readonly<Record<string, TranslationKey>> = {
   not_allowed: "chat.toolStatus.reason.not_allowed",
   no_librarian: "chat.toolStatus.reason.no_librarian",
   no_mcp_server: "chat.toolStatus.reason.no_mcp_server",
+  google_not_configured: "chat.toolStatus.reason.google_not_configured",
+  no_google_connection: "chat.toolStatus.reason.no_google_connection",
+  google_reconnect_needed: "chat.toolStatus.reason.google_reconnect_needed",
+  google_scope_missing: "chat.toolStatus.reason.google_scope_missing",
 };
 
 function groupLabel(line: ToolStatusLine, t: Translate): string {
   if (line.group === "web_access" && line.partial) {
     return t("chat.toolStatus.group.web_access_partial");
+  }
+  if (line.group === "google_workspace" && line.partial) {
+    return t("chat.toolStatus.group.google_workspace_partial");
   }
   const key = GROUP_KEYS[line.group];
   return key ? t(key) : t("chat.toolStatus.group.other_tools");

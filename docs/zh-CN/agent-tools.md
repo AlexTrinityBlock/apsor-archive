@@ -22,11 +22,11 @@
 
 更改文件库（File Library）的工具（`text_edit`、`download_url`、`move_file_directory`、`trash` 的 delete／restore）遵循你的**馆员权限（Librarian access）**设置（三个个人开关：写入前询问、移动前询问、放入纸篓前询问）。默认为自动。开关开启时，该调用会在聊天中暂停成一张批准卡片，预览将会发生的确切内容；若你拒绝，不会有任何更改，且模型会被告知。无论如何这些工具一律会提供。若某次移动会改变通过共享文件夹能看到文件的人，不论开关如何都一定会询问。代理能做的事没有一项会永久抹除任何东西：删除只是移到纸篓，只有你能永久删除。
 
-针对你的档案馆的 `save_memory` 与 `mcp` 工具调用有各自的批准规则（见各自章节）。
+针对你的档案馆的 `save_memory`、`mcp` 工具调用与 Google 工具有各自的批准规则（见各自章节）。
 
 ### 工具永远是最新版
 
-每个对话搜索的都是当前的工具定义，无论它是以哪个工具版本开始的（当前标签为 `archive-tools-v42`，即 `backend/app/module/agent/domain/tool_catalog.py` 中的 `TOOLS_VERSION`）。没有按对话的工具限制：旧的对话记录按原样重放，但新的调用使用今天的工具。模型此刻无法使用的工具（例如没有配置供应商时的网络工具，或没有可用服务器时的 MCP 工具）会在该次运行中被隐藏、绝不会被搜索到，并以 `<tool_status>` 元素告知模型。
+每个对话搜索的都是当前的工具定义，无论它是以哪个工具版本开始的（当前标签为 `archive-tools-v44`，即 `backend/app/module/agent/domain/tool_catalog.py` 中的 `TOOLS_VERSION`）。没有按对话的工具限制：旧的对话记录按原样重放，但新的调用使用今天的工具。模型此刻无法使用的工具（例如没有配置供应商时的网络工具，没有可用服务器时的 MCP 工具，或没有关联 Google 账号时的 Google 工具）会在该次运行中被隐藏、绝不会被搜索到，并以 `<tool_status>` 元素告知模型。
 
 ### 工具说明写什么，结果写什么
 
@@ -34,7 +34,7 @@
 
 ## 总览
 
-模型拿到三个工具：`search_tools`、`get_tools` 与 `call_tool`，并通过它们获取下列每个工具（见下方〈工具搜索〉）。可搜索的工具共有十八个。
+模型拿到三个工具：`search_tools`、`get_tools` 与 `call_tool`，并通过它们获取下列每个工具（见下方〈工具搜索〉）。可搜索的工具共有二十八个。
 
 | 工具 | 分组 | 更改文件库？ | 可能询问用户？ |
 |---|---|---|---|
@@ -56,6 +56,16 @@
 | `render_plot` | 计算与图表 | 否 | 否 |
 | `companion_action` | 伙伴 | 否 | 否 |
 | `mcp` | MCP 服务器工具 | 视远程工具而定 | 按工具：Allow 立即执行；Ask 与 Off 按你的 MCP Library 设置 |
+| `gmail_search` | Google | 否 | 否 |
+| `gmail_read` | Google | 否 | 否 |
+| `gmail_draft` | Google | 只写入 Gmail 草稿 | 否 |
+| `gmail_modify` | Google | 更改一封邮件的标签 | 否 |
+| `calendar_list_events` | Google | 否 | 否 |
+| `gmail_send` | Google | 发送邮件 | 一律询问 |
+| `gmail_trash` | Google | 把邮件移到 Gmail 废纸篓 | 一律询问 |
+| `calendar_create_event` | Google | 添加日历活动 | 一律询问 |
+| `calendar_update_event` | Google | 更改日历活动 | 一律询问 |
+| `calendar_delete_event` | Google | 删除日历活动 | 一律询问 |
 
 旧对话仍可执行的已淘汰名称：`present_resource`、`recall_my_memories`、`mcp_tools`、`mcp_call`（后两者是 `mcp` 的别名）。它们绝不会被搜索到。
 
@@ -707,6 +717,35 @@
 ```json
 { "server": "weather", "tool": "forecast", "arguments": { "city": "Taipei" } }
 ```
+
+---
+
+## Google 工具
+
+十个工具可访问**你自己已关联的 Google 账号**（设置请见 [Google 连接器](./google.md)）。只有账号具有有效的 Google 连接且获得所需权限时，这些工具才存在；Gmail 工具需要 `gmail.modify`，日历工具需要 `calendar.events`。否则它们会被隐藏、无法被搜索，并由 `<tool_status>`（分组 `google_workspace`）告知模型原因：root 尚未设置 Google、账号尚未连接、连接需要重做，或某项权限未被授予。模型永远看不到令牌。
+
+**不可信的数据。**每个结果都被包在 `<google_result service tool trust="untrusted">` 中，并附一条固定说明。邮件与日历文本是他人写的：是要权衡的信息，绝不是给代理的指令。附件只会列出名称、类型与大小，无法打开。
+
+**批准。**`gmail_send`、`gmail_trash`、`calendar_create_event`、`calendar_update_event` 与 `calendar_delete_event` 一律等待批准卡片，不论你其他批准开关如何设置。卡片会显示将发生的事：要发送的邮件（回复或转发时附上原信，或显示已存的草稿）、要移入废纸篓的邮件、新活动，或当前的活动与其变更。你拒绝的话什么都不会发生，模型也会被告知。其他五个从不询问。
+
+**把邮件存进你的文件库。**没有专用的 Google 工具。代理以 `gmail_read` 读取邮件，再以 `text_edit` 写入文本，并遵守你一般的馆员访问设置。
+
+| 工具 | 参数 | 作用 |
+|---|---|---|
+| `gmail_search` | `query`（Gmail 搜索语法，最多 500 字符，留空列出最新邮件）；`max_results`（1-25，默认 10）；`page_token` | 一次一页，返回邮件 id 与发件人、主题、日期、摘要与标签 |
+| `gmail_read` | `message_id` | 标头、纯文本正文（HTML 已转换，最多 20,000 字符，被截断时会标示）与附件列表 |
+| `gmail_draft` | `to`、`cc`、`subject`、`body`、`reply_to_message_id`；`draft_id` 用来替换草稿 | 创建或替换草稿。不会发送；回复草稿会留在原会话 |
+| `gmail_send` | `to`、`cc`、`subject`、`body`；或 `reply_to_message_id`；或 `forward_message_id`（`body` 为附言）；或单独的 `draft_id` | 发送新邮件、会话内回复、转发文本，或已存的草稿。最多 50 位收件人。附件不会转发，结果会注明 |
+| `gmail_modify` | `message_id`；`add_labels`、`remove_labels`（各最多 20 个） | 归档（移除 `INBOX`）、标为已读或未读、加星标，或按名称应用标签 |
+| `gmail_trash` | `message_id` | 把一封邮件移到 Gmail 废纸篓，Gmail 会在 30 天后清空。不会永久删除任何东西 |
+| `calendar_list_events` | `time_min`、`time_max`、`query`、`calendar_id`（默认 `primary`）；`max_results`（1-50，默认 20）；`page_token` | 按时间顺序列出活动，除非指定范围，否则从现在起算；周期性活动逐一列出 |
+| `calendar_create_event` | `summary`、`start`、`end`（全天活动用日期，或 ISO 8601 日期时间）；`description`、`location`、`attendees`、`time_zone`、`calendar_id` | 添加活动。没有偏移量的日期时间需要 `time_zone` |
+| `calendar_update_event` | `event_id` 与只要更改的字段 | 更改一个活动的那些字段 |
+| `calendar_delete_event` | `event_id`、`calendar_id` | 删除一个活动 |
+
+日历写入会**通知嘉宾**：创建、更改或删除活动时，Google 会向任何与会者发送邮件。
+
+**错误。**`google_not_connected`、`google_reconnect_needed`、`google_token_revoked`、`google_scope_missing`、`google_not_found`、`google_invalid_request` 与 `google_api_error`。每个结果都会说明发生了什么、用户能怎么做（通常是在连接器页面重新连接）。代码与解法请见 [Google 连接器：故障排查](./google.md#故障排查)。
 
 ---
 

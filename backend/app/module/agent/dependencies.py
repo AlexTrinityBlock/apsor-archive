@@ -142,6 +142,7 @@ from app.module.companion.service.companion_context_contributor import (
     CompanionContextContributor,
 )
 from app.module.companion.service.lore_recall import CompanionLoreRecall
+from app.module.connector.dependencies import build_google_agent_service
 from app.module.knowledge.dependencies import (
     build_agent_memory_pool_service,
     build_chat_upload_service,
@@ -1308,6 +1309,9 @@ def build_agent_service(
         # The account's own "ask before" switches, read when a file change is
         # about to run, so a change in Settings applies to the next call.
         librarian_access=_LibrarianAccessReader(database, user_id=user_id, role=role),
+        # The account's own linked Google account (Gmail and Calendar); it
+        # opens its own short owner-scoped sessions like the MCP Library.
+        google=build_google_agent_service(state, user_id=user_id, role=role),
     )
     companion_observer = _CompanionRunObserver(
         database,

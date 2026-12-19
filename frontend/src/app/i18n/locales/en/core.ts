@@ -33,6 +33,7 @@ export const core = {
     library: "File library",
     paperBasket: "Paper basket",
     mcpLibrary: "MCP Library",
+    connectors: "Connectors",
     timeline: "Timeline",
     memory: "Memory",
     search: "Search",
@@ -582,6 +583,7 @@ export const core = {
   },
   settingsNav: {
     mcpLan: "MCP network",
+    google: "Google",
     aria: "Settings sections",
     title: "Settings",
     sectionCount: "{count} sections",

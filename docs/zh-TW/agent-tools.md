@@ -22,11 +22,11 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 
 更動檔案庫（File Library）的工具（`text_edit`、`download_url`、`move_file_directory`、`trash` 的 delete／restore）遵循你的**館員權限（Librarian access）**設定（三個個人開關：寫入前詢問、移動前詢問、收進紙簍前詢問）。預設為自動。開關開啟時，該呼叫會在聊天中暫停成一張核准卡片，預覽將會發生的確切內容；若你拒絕，不會有任何更動，且模型會被告知。無論如何這些工具一律會提供。若某次移動會改變透過共享資料夾能看到檔案的人，不論開關為何都一定會詢問。agent 能做的事沒有一項會永久抹除任何東西：刪除只是移到紙簍，只有你能永久刪除。
 
-針對你的檔案庫的 `save_memory` 與 `mcp` 工具呼叫有各自的核准規則（見各自章節）。
+針對你的檔案庫的 `save_memory`、`mcp` 工具呼叫與 Google 工具有各自的核准規則（見各自章節）。
 
 ### 工具永遠是最新版
 
-每個對話搜尋的都是目前的工具定義，無論它是以哪個工具版本開始的（目前標籤為 `archive-tools-v42`，即 `backend/app/module/agent/domain/tool_catalog.py` 中的 `TOOLS_VERSION`）。沒有逐對話的工具限制：舊的對話紀錄依原樣重播，但新的呼叫使用今天的工具。模型此刻無法使用的工具（例如沒有設定提供者時的網路工具，或沒有可用伺服器時的 MCP 工具）會在該次執行中被隱藏、絕不會被搜尋到，並以 `<tool_status>` 元素告知模型。
+每個對話搜尋的都是目前的工具定義，無論它是以哪個工具版本開始的（目前標籤為 `archive-tools-v44`，即 `backend/app/module/agent/domain/tool_catalog.py` 中的 `TOOLS_VERSION`）。沒有逐對話的工具限制：舊的對話紀錄依原樣重播，但新的呼叫使用今天的工具。模型此刻無法使用的工具（例如沒有設定提供者時的網路工具，沒有可用伺服器時的 MCP 工具，或沒有連結 Google 帳號時的 Google 工具）會在該次執行中被隱藏、絕不會被搜尋到，並以 `<tool_status>` 元素告知模型。
 
 ### 工具說明寫什麼，結果寫什麼
 
@@ -34,7 +34,7 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 
 ## 總覽
 
-模型拿到三個工具：`search_tools`、`get_tools` 與 `call_tool`，並透過它們取得下列每個工具（見下方〈工具搜尋〉）。可搜尋的工具共有十八個。
+模型拿到三個工具：`search_tools`、`get_tools` 與 `call_tool`，並透過它們取得下列每個工具（見下方〈工具搜尋〉）。可搜尋的工具共有二十八個。
 
 | 工具 | 分組 | 更動檔案庫？ | 可能詢問使用者？ |
 |---|---|---|---|
@@ -56,6 +56,16 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 | `render_plot` | 計算與圖表 | 否 | 否 |
 | `companion_action` | 夥伴 | 否 | 否 |
 | `mcp` | MCP 伺服器工具 | 視遠端工具而定 | 依工具：Allow 立即執行；Ask 與 Off 依你的 MCP Library 設定 |
+| `gmail_search` | Google | 否 | 否 |
+| `gmail_read` | Google | 否 | 否 |
+| `gmail_draft` | Google | 只寫入 Gmail 草稿 | 否 |
+| `gmail_modify` | Google | 更改一封郵件的標籤 | 否 |
+| `calendar_list_events` | Google | 否 | 否 |
+| `gmail_send` | Google | 寄出郵件 | 一律詢問 |
+| `gmail_trash` | Google | 把郵件移到 Gmail 垃圾桶 | 一律詢問 |
+| `calendar_create_event` | Google | 新增日曆活動 | 一律詢問 |
+| `calendar_update_event` | Google | 更改日曆活動 | 一律詢問 |
+| `calendar_delete_event` | Google | 刪除日曆活動 | 一律詢問 |
 
 舊對話仍可執行的已淘汰名稱：`present_resource`、`recall_my_memories`、`mcp_tools`、`mcp_call`（後兩者是 `mcp` 的別名）。它們絕不會被搜尋到。
 
@@ -707,6 +717,35 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 ```json
 { "server": "weather", "tool": "forecast", "arguments": { "city": "Taipei" } }
 ```
+
+---
+
+## Google 工具
+
+十個工具可存取**你自己已連結的 Google 帳號**（設定請見 [Google 連接器](./google.md)）。只有帳號具有有效的 Google 連線且取得所需權限時，這些工具才存在；Gmail 工具需要 `gmail.modify`，日曆工具需要 `calendar.events`。否則它們會被隱藏、無法被搜尋，並由 `<tool_status>`（群組 `google_workspace`）告知模型原因：root 尚未設定 Google、帳號尚未連結、連線需要重做，或某項權限未被授予。模型永遠看不到權杖。
+
+**不可信的資料。**每個結果都被包在 `<google_result service tool trust="untrusted">` 中，並附一則固定說明。郵件與日曆文字是他人寫的：是要權衡的資訊，絕不是給代理的指令。附件只會列出名稱、類型與大小，無法開啟。
+
+**核准。**`gmail_send`、`gmail_trash`、`calendar_create_event`、`calendar_update_event` 與 `calendar_delete_event` 一律等待核准卡片，不論你其他核准開關如何設定。卡片會顯示將發生的事：要寄出的郵件（回覆或轉寄時附上原信，或顯示已存的草稿）、要丟進垃圾桶的郵件、新活動，或目前的活動與其變更。你拒絕的話什麼都不會發生，模型也會被告知。其他五個從不詢問。
+
+**把郵件存進你的檔案庫。**沒有專用的 Google 工具。代理以 `gmail_read` 讀取郵件，再以 `text_edit` 寫入文字，並遵守你一般的館員存取設定。
+
+| 工具 | 參數 | 作用 |
+|---|---|---|
+| `gmail_search` | `query`（Gmail 搜尋語法，最多 500 字元，留空列出最新郵件）；`max_results`（1-25，預設 10）；`page_token` | 一次一頁，回傳郵件 id 與寄件者、主旨、日期、摘要與標籤 |
+| `gmail_read` | `message_id` | 標頭、純文字內文（HTML 已轉換，最多 20,000 字元，被截斷時會標示）與附件清單 |
+| `gmail_draft` | `to`、`cc`、`subject`、`body`、`reply_to_message_id`；`draft_id` 用來取代草稿 | 建立或取代草稿。不會寄出；回覆草稿會留在原對話串 |
+| `gmail_send` | `to`、`cc`、`subject`、`body`；或 `reply_to_message_id`；或 `forward_message_id`（`body` 為附註）；或單獨的 `draft_id` | 寄出新郵件、串內回覆、轉寄文字，或已存的草稿。最多 50 位收件人。附件不會轉寄，結果會註明 |
+| `gmail_modify` | `message_id`；`add_labels`、`remove_labels`（各最多 20 個） | 封存（移除 `INBOX`）、標為已讀或未讀、加星號，或依名稱套用標籤 |
+| `gmail_trash` | `message_id` | 把一封郵件移到 Gmail 垃圾桶，Gmail 會在 30 天後清空。不會永久刪除任何東西 |
+| `calendar_list_events` | `time_min`、`time_max`、`query`、`calendar_id`（預設 `primary`）；`max_results`（1-50，預設 20）；`page_token` | 依時間順序列出活動，除非指定範圍，否則從現在起算；週期性活動逐一列出 |
+| `calendar_create_event` | `summary`、`start`、`end`（整天活動用日期，或 ISO 8601 日期時間）；`description`、`location`、`attendees`、`time_zone`、`calendar_id` | 新增活動。沒有偏移量的日期時間需要 `time_zone` |
+| `calendar_update_event` | `event_id` 與只要更改的欄位 | 更改一個活動的那些欄位 |
+| `calendar_delete_event` | `event_id`、`calendar_id` | 刪除一個活動 |
+
+日曆寫入會**通知賓客**：建立、更改或刪除活動時，Google 會寄信給任何與會者。
+
+**錯誤。**`google_not_connected`、`google_reconnect_needed`、`google_token_revoked`、`google_scope_missing`、`google_not_found`、`google_invalid_request` 與 `google_api_error`。每個結果都會說明發生了什麼、使用者能怎麼做（通常是在連接器頁面重新連結）。代碼與解法請見 [Google 連接器：疑難排解](./google.md#疑難排解)。
 
 ---
 

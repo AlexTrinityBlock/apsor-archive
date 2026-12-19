@@ -17,6 +17,10 @@ from typing import Any, Protocol
 from pydantic import BaseModel, ValidationError
 
 from app.module.agent.domain.agent_domain import ToolOutcome
+from app.module.agent.domain.agent_status_domain import (
+    REASON_NO_GOOGLE_CONNECTION,
+    google_tool_reasons,
+)
 from app.module.agent.domain.calculation_domain import evaluate_expression
 from app.module.agent.domain.companion_context_domain import (
     CompanionTurnContext,
@@ -72,6 +76,8 @@ from app.module.agent.domain.tool_args import (
 from app.module.agent.domain.tool_catalog import (
     DEFAULT_SEARCH_RESULT_NUMBER,
     DOWNLOAD_URL_TOOL_NAME,
+    GOOGLE_APPROVAL_TOOL_NAMES,
+    GOOGLE_TOOL_NAMES,
     MCP_TOOL_NAMES,
     MOVE_TOOL_NAME,
     TOOL_SPECS,
@@ -114,6 +120,7 @@ from app.module.agent.protocol.companion_protocol import (
     ContextSignal,
     OwnMemory,
 )
+from app.module.agent.protocol.google_protocol import GoogleAgentToolsProtocol
 from app.module.agent.protocol.librarian_access_protocol import LibrarianAccessReaderProtocol
 from app.module.agent.protocol.mcp_protocol import McpAgentToolsProtocol
 from app.module.agent.protocol.tool_service_protocol import (
@@ -131,6 +138,8 @@ from app.module.agent.service.file_approval import (
     text_edit_preview,
     trash_preview,
 )
+from app.module.agent.service.google_tools import approval_preview as google_approval_preview
+from app.module.agent.service.google_tools import google_run
 from app.module.agent.service.mcp_tools import mcp_run
 from app.module.agent.service.memory_read_tools import (
     memory_items_data,
@@ -158,6 +167,7 @@ from app.module.agent.service.tool_image_service import (
     ToolImageService,
 )
 from app.module.agent.service.trash_tool import run_trash
+from app.module.connector.exception.domain_error import ConnectorError
 from app.module.knowledge.exception.domain_error import (
     FileMoveRefusedError,
     FileRecordNotFoundError,
@@ -334,6 +344,7 @@ class AgentToolRegistry:
         tool_images: ToolImageService | None = None,
         mcp: McpAgentToolsProtocol | None = None,
         librarian_access: LibrarianAccessReaderProtocol | None = None,
+        google: GoogleAgentToolsProtocol | None = None,
     ) -> None:
         self.service_scope = service_scope
         # Renders read_file image renditions; without it images stay text only.
@@ -345,6 +356,10 @@ class AgentToolRegistry:
         # The account's "ask before" switches for library changes
         # (archive-tools-v36); without a reader every change is automatic.
         self.librarian_access = librarian_access
+        # The account's own linked Google account (archive-tools-v44). Like
+        # MCP it opens its own short sessions, so Gmail and Calendar calls run
+        # outside the tool service scope.
+        self.google = google
 
     async def current_librarian_access(self) -> LibrarianAccess:
         """The account's switches now; a failed read asks, never skips approval."""
@@ -468,6 +483,9 @@ class AgentToolRegistry:
             except Exception:
                 logger.warning("mcp confirmation lookup failed; the call will report it")
                 return False
+        if name in GOOGLE_APPROVAL_TOOL_NAMES:
+            # Sending mail, trashing it, and changing the calendar always ask.
+            return True
         if await self._asks_before(name, arguments) is not None:
             return True
         if name == MOVE_TOOL_NAME and await self._move_changes_access(arguments):
@@ -496,6 +514,30 @@ class AgentToolRegistry:
             logger.warning("move access check failed; the move will ask")
             return True
         return move_changes_access(planned)
+
+    async def google_withheld(self) -> dict[str, str]:
+        """The Google tools this account cannot use now, each with its reason.
+
+        Root has not configured Google (``google_not_configured``), the account
+        has not connected it (``no_google_connection``), the connection must be
+        reconnected (``google_reconnect_needed``), or the person did not grant
+        the scope a tool needs (``google_scope_missing``). A failed lookup
+        withholds them all.
+        """
+        if self.google is None:
+            return dict.fromkeys(sorted(GOOGLE_TOOL_NAMES), REASON_NO_GOOGLE_CONNECTION)
+        try:
+            availability = await self.google.availability()
+        except Exception:
+            logger.warning("google availability lookup failed; withholding the Google tools")
+            return dict.fromkeys(sorted(GOOGLE_TOOL_NAMES), REASON_NO_GOOGLE_CONNECTION)
+        return google_tool_reasons(
+            availability.state, gmail=availability.gmail, calendar=availability.calendar
+        )
+
+    async def google_preview(self, name: str, arguments: Mapping[str, Any]) -> dict[str, Any]:
+        """The approval card of a Google action, enriched when Google can be read."""
+        return await google_approval_preview(name, arguments, self.google)
 
     async def mcp_available(self) -> bool:
         """Whether the account has an enabled MCP server with a usable tool."""
@@ -637,6 +679,8 @@ class AgentToolRegistry:
                     _elapsed_ms(started),
                 )
             return await self._execute_mcp(name, parsed, max_chars, approved, started)
+        if name in GOOGLE_TOOL_NAMES:
+            return await self._execute_google(name, parsed, max_chars, approved, started)
         if (
             spec.requires_confirmation
             and not approved
@@ -756,6 +800,53 @@ class AgentToolRegistry:
         )
         return ToolOutcome(content=bounded, data=payload, resource=resource)
 
+    async def _execute_google(
+        self,
+        name: str,
+        parsed: BaseModel,
+        max_chars: int,
+        approved: bool,
+        started: float,
+    ) -> ToolOutcome:
+        """Run a Gmail or Calendar tool outside the service scope.
+
+        A send, a trash, or a calendar change runs only after the person
+        approved it; one that arrives here unapproved (a compaction turn, a
+        direct call) is refused before Google is asked anything.
+        """
+        if self.google is None:
+            return _google_unavailable(name, _elapsed_ms(started))
+        if name in GOOGLE_APPROVAL_TOOL_NAMES and not approved:
+            return _error(
+                name,
+                "approval_required",
+                "The person must approve this Google action in the interface before it runs.",
+                _elapsed_ms(started),
+            )
+        try:
+            content, data = await google_run(name, parsed, self.google)
+        except ConnectorError as exc:
+            return _error(name, exc.code, str(exc), _elapsed_ms(started))
+        except Exception:
+            logger.exception("Agent tool %s failed", name)
+            return _error(
+                name,
+                "tool_execution_failed",
+                "The tool could not complete.",
+                _elapsed_ms(started),
+            )
+        bounded = clip_markup(content, max_chars, reason="tool_result_text_max_chars")
+        return ToolOutcome(
+            content=bounded,
+            data={
+                **data,
+                "tool": name,
+                "status": "ok",
+                "duration_ms": _elapsed_ms(started),
+                "truncated": len(content) > max_chars,
+            },
+        )
+
     async def _execute_mcp(
         self,
         name: str,
@@ -800,6 +891,15 @@ class AgentToolRegistry:
                 "truncated": len(content) > max_chars,
             },
         )
+
+
+def _google_unavailable(name: str, duration_ms: int) -> ToolOutcome:
+    return _error(
+        name,
+        "tool_unavailable",
+        f"Tool {name!r} is not available in this conversation.",
+        duration_ms,
+    )
 
 
 def _as_mcp_args(name: str, parsed: BaseModel) -> McpArgs:
@@ -1717,8 +1817,7 @@ _SVG_RENDER_FAILED = {
     ),
 }
 SVG_TEXT_STILL_READABLE = (
-    "The text above is still readable and is the source to fix or edit "
-    "(text_edit old_str)."
+    "The text above is still readable and is the source to fix or edit (text_edit old_str)."
 )
 SVG_RENDER_OK_NOTE = (
     "resvg drew this SVG from the stored file, on white, at most "
@@ -1738,9 +1837,7 @@ SVG_BLANK_NOTE = (
     "light content on a transparent background is invisible here, so check "
     "the markup before concluding that nothing is drawn."
 )
-SVG_SKIPPED_NOTE = (
-    "skipped_external: references to other files or URLs were removed and not drawn."
-)
+SVG_SKIPPED_NOTE = "skipped_external: references to other files or URLs were removed and not drawn."
 SVG_UNSUPPORTED_NOTE = "unsupported: these elements are never drawn by resvg."
 
 

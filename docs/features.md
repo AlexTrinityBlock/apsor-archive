@@ -1378,6 +1378,26 @@ and WebSocket servers.
   (owner-only row-level security). Another account, including root through
   normal API queries, cannot see or call them.
 
+#### Google connector (Gmail and Calendar)
+
+Each account can link **its own Google account** on the **Connectors** page,
+after root has set up a Google OAuth client once. Linking enables two things:
+
+- **Sign in with Google** on the login page, for accounts that have linked
+  Google. There is no automatic sign-up, root keeps using its password, and
+  attempts are throttled like password sign-in.
+- **Ten agent tools** for Gmail and Google Calendar. Searching and reading mail,
+  drafting, labelling and archiving, and listing events run at once. Sending
+  mail, moving mail to the Trash, and creating, changing, or deleting an
+  event always wait for your approval card. Mail is never permanently deleted,
+  forwarding sends the text only, and calendar changes notify guests.
+
+Mail and calendar content reaches the agent marked as untrusted data, and the
+tools hide themselves when Google is not set up or the connection needs to be
+redone. Disconnecting deletes the stored token and asks Google to revoke it.
+See [Google connector](./google.md) for setup and troubleshooting and
+[Agent tools](./agent-tools.md#google-tools) for each tool.
+
 #### Compaction and clearing
 
 When `auto_compaction_enabled` is true and the estimated active context passes

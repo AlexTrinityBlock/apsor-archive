@@ -5387,6 +5387,94 @@
         "title": "CompanionWorldDocUpdateSchema",
         "type": "object"
       },
+      "ConnectorConnectionSchema": {
+        "description": "One linked external account of the signed-in account.",
+        "properties": {
+          "account_label": {
+            "title": "Account Label",
+            "type": "string"
+          },
+          "calendar_enabled": {
+            "title": "Calendar Enabled",
+            "type": "boolean"
+          },
+          "connected_at": {
+            "format": "date-time",
+            "title": "Connected At",
+            "type": "string"
+          },
+          "gmail_enabled": {
+            "title": "Gmail Enabled",
+            "type": "boolean"
+          },
+          "last_error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error Code"
+          },
+          "provider": {
+            "const": "google",
+            "title": "Provider",
+            "type": "string"
+          },
+          "scopes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Scopes",
+            "type": "array"
+          },
+          "status": {
+            "enum": [
+              "active",
+              "revoked",
+              "error"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "provider",
+          "account_label",
+          "scopes",
+          "status",
+          "last_error_code",
+          "connected_at",
+          "gmail_enabled",
+          "calendar_enabled"
+        ],
+        "title": "ConnectorConnectionSchema",
+        "type": "object"
+      },
+      "ConnectorListSchema": {
+        "description": "The signed-in account's connections, and whether root configured Google.",
+        "properties": {
+          "connections": {
+            "items": {
+              "$ref": "#/components/schemas/ConnectorConnectionSchema"
+            },
+            "title": "Connections",
+            "type": "array"
+          },
+          "google_configured": {
+            "title": "Google Configured",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "google_configured",
+          "connections"
+        ],
+        "title": "ConnectorListSchema",
+        "type": "object"
+      },
       "DirectoryAccountSchema": {
         "description": "The minimal identity another account may see: no role, dates, or usage.",
         "properties": {
@@ -6784,6 +6872,146 @@
           "prompt_text"
         ],
         "title": "FrequentlyUsedPromptUpdateSchema",
+        "type": "object"
+      },
+      "GoogleClientSchema": {
+        "description": "The deployment's Google OAuth client as root sees it (never the secret).",
+        "properties": {
+          "client_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Id"
+          },
+          "configured": {
+            "title": "Configured",
+            "type": "boolean"
+          },
+          "enabled": {
+            "default": false,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "has_secret": {
+            "default": false,
+            "title": "Has Secret",
+            "type": "boolean"
+          },
+          "redirect_uri": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Redirect Uri"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "verified_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Verified At"
+          }
+        },
+        "required": [
+          "configured"
+        ],
+        "title": "GoogleClientSchema",
+        "type": "object"
+      },
+      "GoogleClientUpdateSchema": {
+        "additionalProperties": false,
+        "description": "Create or replace the Google OAuth client. A blank secret keeps the stored one.",
+        "properties": {
+          "client_id": {
+            "maxLength": 256,
+            "minLength": 1,
+            "pattern": "^[A-Za-z0-9._-]+$",
+            "title": "Client Id",
+            "type": "string"
+          },
+          "client_secret": {
+            "anyOf": [
+              {
+                "maxLength": 512,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Client Secret"
+          },
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "redirect_uri": {
+            "maxLength": 2048,
+            "minLength": 1,
+            "title": "Redirect Uri",
+            "type": "string"
+          }
+        },
+        "required": [
+          "client_id",
+          "redirect_uri"
+        ],
+        "title": "GoogleClientUpdateSchema",
+        "type": "object"
+      },
+      "GoogleLinkSchema": {
+        "description": "Where the browser goes to grant access.",
+        "properties": {
+          "authorization_url": {
+            "title": "Authorization Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "authorization_url"
+        ],
+        "title": "GoogleLinkSchema",
+        "type": "object"
+      },
+      "GoogleSignInStatusSchema": {
+        "description": "Whether the sign-in page should offer \"Sign in with Google\".",
+        "properties": {
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled"
+        ],
+        "title": "GoogleSignInStatusSchema",
         "type": "object"
       },
       "HTTPValidationError": {
@@ -19896,6 +20124,43 @@
         ]
       }
     },
+    "/api/v1/auth/google/start": {
+      "get": {
+        "description": "Send the browser to Google to sign in with an already linked Google account.",
+        "operationId": "startGoogleSignIn",
+        "responses": {
+          "302": {
+            "description": "Redirect to Google or to a fixed page of the app."
+          }
+        },
+        "summary": "Start Google Sign In",
+        "tags": [
+          "connectors"
+        ]
+      }
+    },
+    "/api/v1/auth/google/status": {
+      "get": {
+        "description": "Whether the sign-in page offers \"Sign in with Google\".",
+        "operationId": "getGoogleSignInStatus",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoogleSignInStatusSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Google Sign In Status",
+        "tags": [
+          "connectors"
+        ]
+      }
+    },
     "/api/v1/auth/impersonation/stop": {
       "post": {
         "description": "Return from an impersonation session to a fresh root session.",
@@ -20937,6 +21202,218 @@
         "summary": "Get Companion Frame",
         "tags": [
           "companions"
+        ]
+      }
+    },
+    "/api/v1/connectors": {
+      "get": {
+        "description": "The account's linked accounts (never a token), and whether root configured Google.",
+        "operationId": "listConnectors",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectorListSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Connectors",
+        "tags": [
+          "connectors"
+        ]
+      }
+    },
+    "/api/v1/connectors/google": {
+      "delete": {
+        "description": "Forget the linked Google account and ask Google to revoke its token.",
+        "operationId": "disconnectGoogle",
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Disconnect Google",
+        "tags": [
+          "connectors"
+        ]
+      }
+    },
+    "/api/v1/connectors/google/callback": {
+      "get": {
+        "description": "Finish a link or a sign-in, then return to a fixed page of the app.",
+        "operationId": "googleOAuthCallback",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "state",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 512,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "State"
+            }
+          },
+          {
+            "in": "query",
+            "name": "code",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 4096,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Code"
+            }
+          },
+          {
+            "in": "query",
+            "name": "error",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 256,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Error"
+            }
+          }
+        ],
+        "responses": {
+          "302": {
+            "description": "Redirect to Google or to a fixed page of the app."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Google Oauth Callback",
+        "tags": [
+          "connectors"
+        ]
+      }
+    },
+    "/api/v1/connectors/google/client": {
+      "delete": {
+        "description": "Remove the client: Google sign-in and the Google tools stop until it is set again.",
+        "operationId": "deleteGoogleClient",
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Delete Google Client",
+        "tags": [
+          "connectors"
+        ]
+      },
+      "get": {
+        "description": "The configured client (never its secret; ``has_secret`` says one is stored).",
+        "operationId": "getGoogleClient",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoogleClientSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Google Client",
+        "tags": [
+          "connectors"
+        ]
+      },
+      "put": {
+        "description": "Test the client against Google, then save it. A blank secret keeps the stored one.",
+        "operationId": "saveGoogleClient",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/GoogleClientUpdateSchema"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoogleClientSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Save Google Client",
+        "tags": [
+          "connectors"
+        ]
+      }
+    },
+    "/api/v1/connectors/google/link": {
+      "post": {
+        "description": "Start linking the account's own Google account; the browser opens the URL.",
+        "operationId": "startGoogleLink",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GoogleLinkSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Start Google Link",
+        "tags": [
+          "connectors"
         ]
       }
     },

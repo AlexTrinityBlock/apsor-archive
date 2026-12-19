@@ -23,6 +23,11 @@ dependencies = [
     # Official Exa SDK (AsyncExa) for web search and contents.
     "exa-py>=2.30.0",
     "fastapi>=0.121.0",
+    # Official Google API client, auth, and OAuth libraries: the Google
+    # connector's sign-in, token refresh, Gmail, and Calendar calls.
+    "google-api-python-client>=2.204.1",
+    "google-auth>=2.63.7",
+    "google-auth-oauthlib>=1.6.0",
     # Official Google Gen AI SDK for native Gemini chat and vision endpoints.
     "google-genai>=3.12.0",
     "httpcore2>=2.13.1",
@@ -115,6 +120,8 @@ ignore = ["RUF001", "RUF002", "RUF003"]
 "app/dependency/**" = ["B008"]
 "app/module/mcp/dependencies.py" = ["B008"]
 "app/module/mcp/router/**" = ["B008"]
+"app/module/connector/dependencies.py" = ["B008"]
+"app/module/connector/router/**" = ["B008"]
 "alembic/versions/**" = ["E501"]
 
 [tool.mypy]
@@ -218,6 +225,12 @@ forbidden_modules = [
     "app.module.mcp.domain",
     "app.module.mcp.protocol",
     "app.module.mcp.router",
+    "app.module.connector.service",
+    "app.module.connector.repository",
+    "app.module.connector.model",
+    "app.module.connector.domain",
+    "app.module.connector.protocol",
+    "app.module.connector.router",
     "app.module.companion.service",
     "app.module.companion.repository",
     "app.module.companion.model",
@@ -271,6 +284,12 @@ forbidden_modules = [
     "app.module.mcp.domain",
     "app.module.mcp.protocol",
     "app.module.mcp.router",
+    "app.module.connector.service",
+    "app.module.connector.repository",
+    "app.module.connector.model",
+    "app.module.connector.domain",
+    "app.module.connector.protocol",
+    "app.module.connector.router",
     "app.module.companion.service",
     "app.module.companion.repository",
     "app.module.companion.model",
@@ -317,6 +336,12 @@ forbidden_modules = [
     "app.module.mcp.domain",
     "app.module.mcp.protocol",
     "app.module.mcp.router",
+    "app.module.connector.service",
+    "app.module.connector.repository",
+    "app.module.connector.model",
+    "app.module.connector.domain",
+    "app.module.connector.protocol",
+    "app.module.connector.router",
     "app.module.companion.service",
     "app.module.companion.repository",
     "app.module.companion.model",
@@ -368,6 +393,12 @@ forbidden_modules = [
     "app.module.mcp.domain",
     "app.module.mcp.protocol",
     "app.module.mcp.router",
+    "app.module.connector.service",
+    "app.module.connector.repository",
+    "app.module.connector.model",
+    "app.module.connector.domain",
+    "app.module.connector.protocol",
+    "app.module.connector.router",
     "app.module.companion.service",
     "app.module.companion.repository",
     "app.module.companion.model",
@@ -413,6 +444,12 @@ forbidden_modules = [
     "app.module.mcp.domain",
     "app.module.mcp.protocol",
     "app.module.mcp.router",
+    "app.module.connector.service",
+    "app.module.connector.repository",
+    "app.module.connector.model",
+    "app.module.connector.domain",
+    "app.module.connector.protocol",
+    "app.module.connector.router",
     "app.module.companion.service",
     "app.module.companion.repository",
     "app.module.companion.model",
@@ -462,6 +499,12 @@ forbidden_modules = [
     "app.module.mcp.domain",
     "app.module.mcp.protocol",
     "app.module.mcp.router",
+    "app.module.connector.service",
+    "app.module.connector.repository",
+    "app.module.connector.model",
+    "app.module.connector.domain",
+    "app.module.connector.protocol",
+    "app.module.connector.router",
     "app.module.auth.service",
     "app.module.auth.repository",
     "app.module.auth.model",
@@ -492,6 +535,27 @@ forbidden_modules = [
 allow_indirect_imports = true
 
 [[tool.importlinter.contracts]]
+name = "The connector slice does not reach into another slice's internals"
+type = "forbidden"
+source_modules = [
+    "app.module.connector.service",
+    "app.module.connector.repository",
+    "app.module.connector.domain",
+    "app.module.connector.protocol",
+    "app.module.connector.model",
+]
+forbidden_modules = [
+    "app.module.agent",
+    "app.module.auth",
+    "app.module.companion",
+    "app.module.knowledge",
+    "app.module.mcp",
+    "app.module.prompt",
+    "app.module.web_research",
+]
+allow_indirect_imports = true
+
+[[tool.importlinter.contracts]]
 name = "The mcp slice does not reach into another slice's internals"
 type = "forbidden"
 source_modules = [
@@ -505,6 +569,7 @@ forbidden_modules = [
     "app.module.agent",
     "app.module.auth",
     "app.module.companion",
+    "app.module.connector",
     "app.module.knowledge",
     "app.module.prompt",
     "app.module.web_research",

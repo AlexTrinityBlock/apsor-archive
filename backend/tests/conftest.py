@@ -120,6 +120,7 @@ PRIVATE_TABLES: tuple[str, ...] = (
     "companion_story",
     "companion_story_job",
     "companion_generated_story",
+    "connector_connection",
     "file",
     "file_index_rebuild_job",
     "file_ingest_job",
@@ -191,6 +192,7 @@ GLOBAL_TABLES: tuple[str, ...] = (
     "companion_seed_state",
     "companion_world_doc",
     "companion_world_doc_revision",
+    "connector_oauth_client",
     "embedding_provider_config",
     "file_index_config",
     "ingest_config",
@@ -201,7 +203,14 @@ GLOBAL_TABLES: tuple[str, ...] = (
     "web_fetch_provider_config",
     "web_search_provider_config",
 )
-AUTH_TABLES: tuple[str, ...] = ("app_user", "user_session")
+# Outside RLS: looked up before a user context exists (sign-in, sessions,
+# Google sign-in identities, and pending OAuth authorization requests).
+AUTH_TABLES: tuple[str, ...] = (
+    "app_user",
+    "auth_identity",
+    "connector_oauth_state",
+    "user_session",
+)
 ALEMBIC_TABLE = "alembic_version"
 APPLICATION_TABLES = frozenset(
     (

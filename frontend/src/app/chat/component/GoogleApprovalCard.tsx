@@ -1,0 +1,329 @@
+import type { ReactNode } from "react";
+
+import { Badge } from "../../component/Badge";
+import { Button } from "../../component/Button";
+import { Icon, type IconName } from "../../component/Icon";
+import { useI18n, type TranslationKey } from "../../i18n";
+import type { AgentApprovalSchema } from "../../generated-apis-types/schemas";
+import {
+  eventRows,
+  readGooglePreview,
+  type EventField,
+  type EventPreview,
+  type MailSummary,
+  type SendPreview,
+  type TrashPreview,
+} from "../google-approval";
+
+interface GoogleApprovalCardProps {
+  readonly approval: AgentApprovalSchema;
+  readonly disabled: boolean;
+  readonly archived: boolean;
+  readonly onResolve: (decision: "approve" | "reject") => void;
+}
+
+interface ActionCopy {
+  readonly icon: IconName;
+  readonly eyebrow: TranslationKey;
+  readonly title: TranslationKey;
+  readonly approve: TranslationKey;
+  readonly risk: TranslationKey;
+}
+
+const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
+  gmail_send: {
+    icon: "send",
+    eyebrow: "chat.approval.google.gmail",
+    title: "chat.approval.google.sendTitle",
+    approve: "chat.approval.google.approveSend",
+    risk: "chat.approval.google.riskSend",
+  },
+  gmail_trash: {
+    icon: "trash",
+    eyebrow: "chat.approval.google.gmail",
+    title: "chat.approval.google.trashTitle",
+    approve: "chat.approval.google.approveTrash",
+    risk: "chat.approval.google.riskTrash",
+  },
+  calendar_create_event: {
+    icon: "clock",
+    eyebrow: "chat.approval.google.calendar",
+    title: "chat.approval.google.createTitle",
+    approve: "chat.approval.google.approveCreate",
+    risk: "chat.approval.google.riskCreate",
+  },
+  calendar_update_event: {
+    icon: "clock",
+    eyebrow: "chat.approval.google.calendar",
+    title: "chat.approval.google.updateTitle",
+    approve: "chat.approval.google.approveUpdate",
+    risk: "chat.approval.google.riskUpdate",
+  },
+  calendar_delete_event: {
+    icon: "clock",
+    eyebrow: "chat.approval.google.calendar",
+    title: "chat.approval.google.deleteTitle",
+    approve: "chat.approval.google.approveDelete",
+    risk: "chat.approval.google.riskDelete",
+  },
+};
+
+const FALLBACK_COPY: ActionCopy = {
+  icon: "info",
+  eyebrow: "chat.approval.google.eyebrow",
+  title: "chat.approval.google.genericTitle",
+  approve: "chat.approval.google.approveGeneric",
+  risk: "chat.approval.google.riskGeneric",
+};
+
+const FIELD_KEYS: Readonly<Record<EventField, TranslationKey>> = {
+  summary: "chat.approval.google.fieldTitle",
+  time: "chat.approval.google.fieldTime",
+  location: "chat.approval.google.fieldLocation",
+  attendees: "chat.approval.google.fieldGuests",
+  description: "chat.approval.google.fieldNotes",
+};
+
+/**
+ * A Gmail or Google Calendar action waiting for the person: who the mail goes
+ * to and what it says, which message goes to Trash, or the event as it is now
+ * beside the proposed change. All mail and event text is shown verbatim.
+ */
+export function GoogleApprovalCard({
+  approval,
+  disabled,
+  archived,
+  onResolve,
+}: GoogleApprovalCardProps) {
+  const { t } = useI18n();
+  const preview = readGooglePreview(approval);
+  const copy = ACTION_COPY[preview.action] ?? FALLBACK_COPY;
+  const blocked = disabled || archived;
+  const detail = preview.detail;
+  return (
+    <article
+      className="chat-result chat-tool-step chat-approval chat-approval--google"
+      role="group"
+      aria-label={t(copy.title)}
+    >
+      <header className="chat-result__head chat-tool-step__head">
+        <span className="chat-result__mark" aria-hidden="true">
+          <Icon name={copy.icon} size={15} />
+        </span>
+        <div className="chat-result__heading">
+          <p className="eyebrow">{t(copy.eyebrow)}</p>
+          <h3>{t(copy.title)}</h3>
+        </div>
+        <span className="chat-tool-step__badges">
+          <Badge tone="ochre">{t("chat.approval.pending")}</Badge>
+        </span>
+      </header>
+
+      {detail?.kind === "send" ? <SendBody preview={detail} /> : null}
+      {detail?.kind === "trash" ? <TrashBody preview={detail} /> : null}
+      {detail?.kind === "event" ? <EventBody preview={detail} /> : null}
+
+      {preview.incomplete ? (
+        <p className="chat-approval__count">{t("chat.approval.google.incomplete")}</p>
+      ) : null}
+      <p className="chat-approval__risk">
+        <Icon name="info" size={14} />
+        {ACTION_COPY[preview.action] ? t(copy.risk) : (preview.risk ?? t(copy.risk))}
+      </p>
+      {archived ? (
+        <p className="chat-approval__notice" role="status">
+          {t("chat.approval.archived")}
+        </p>
+      ) : null}
+      <footer className="chat-approval__actions">
+        <Button
+          variant="secondary"
+          size="sm"
+          onClick={() => onResolve("reject")}
+          disabled={blocked}
+          aria-label={t("chat.approval.google.rejectAria", { id: approval.id })}
+        >
+          <Icon name="close" size={14} />
+          {t("chat.approval.reject")}
+        </Button>
+        <Button
+          variant="primary"
+          size="sm"
+          onClick={() => onResolve("approve")}
+          disabled={blocked}
+          aria-label={`${t(copy.approve)} · #${approval.id}`}
+        >
+          <Icon name="check" size={14} />
+          {t(copy.approve)}
+        </Button>
+      </footer>
+    </article>
+  );
+}
+
+function Field({ label, children }: { readonly label: string; readonly children: ReactNode }) {
+  return (
+    <div>
+      <dt>{label}</dt>
+      <dd>{children}</dd>
+    </div>
+  );
+}
+
+/** The message a reply, forward, or trash is about. */
+function MessageSummary({ message }: { readonly message: MailSummary }) {
+  const { t } = useI18n();
+  return (
+    <div className="chat-google__mail">
+      <dl className="chat-google__fields">
+        {message.from ? <Field label={t("chat.approval.google.from")}>{message.from}</Field> : null}
+        {message.subject ? (
+          <Field label={t("chat.approval.google.subject")}>{message.subject}</Field>
+        ) : null}
+        {message.date ? <Field label={t("chat.approval.google.date")}>{message.date}</Field> : null}
+      </dl>
+      {message.snippet ? <p className="chat-google__snippet">{message.snippet}</p> : null}
+    </div>
+  );
+}
+
+const MODE_KEYS: Readonly<Record<SendPreview["mode"], TranslationKey | null>> = {
+  new: null,
+  reply: "chat.approval.google.modeReply",
+  forward: "chat.approval.google.modeForward",
+  draft: "chat.approval.google.modeDraft",
+};
+
+function SendBody({ preview }: { readonly preview: SendPreview }) {
+  const { t, tp } = useI18n();
+  const draft = preview.mode === "draft" ? preview.draft : null;
+  const to = draft?.to ?? (preview.to.length > 0 ? preview.to.join(", ") : null);
+  const cc = draft?.cc ?? (preview.cc.length > 0 ? preview.cc.join(", ") : null);
+  const subject = draft?.subject ?? preview.subject;
+  const body = draft?.body ?? preview.body;
+  const mode = MODE_KEYS[preview.mode];
+  return (
+    <div className="chat-google">
+      {mode ? <p className="chat-approval__label">{t(mode)}</p> : null}
+      {preview.original ? <MessageSummary message={preview.original} /> : null}
+      <dl className="chat-google__fields">
+        <Field label={t("chat.approval.google.to")}>
+          {to ?? <span className="chat-google__empty">{t("chat.approval.google.none")}</span>}
+        </Field>
+        {cc ? <Field label={t("chat.approval.google.cc")}>{cc}</Field> : null}
+        <Field label={t("chat.approval.google.subject")}>
+          {subject ?? (
+            <span className="chat-google__empty">
+              {preview.mode === "reply" || preview.mode === "forward"
+                ? t("chat.approval.google.subjectFromOriginal")
+                : t("chat.approval.google.noSubject")}
+            </span>
+          )}
+        </Field>
+      </dl>
+      {preview.mode === "draft" && draft === null ? (
+        <p className="chat-approval__count">{t("chat.approval.google.draftUnknown")}</p>
+      ) : (
+        <>
+          <p className="chat-approval__label">{t("chat.approval.google.body")}</p>
+          {body ? (
+            <pre className="chat-approval__arguments chat-google__body" tabIndex={0}>
+              {body}
+            </pre>
+          ) : (
+            <p className="chat-approval__count">{t("chat.approval.google.emptyBody")}</p>
+          )}
+          {preview.bodyTruncated && draft === null ? (
+            <p className="chat-approval__count">
+              {tp("chat.approval.google.bodyTruncated", preview.bodyChars)}
+            </p>
+          ) : null}
+        </>
+      )}
+    </div>
+  );
+}
+
+function TrashBody({ preview }: { readonly preview: TrashPreview }) {
+  const { t } = useI18n();
+  return (
+    <div className="chat-google">
+      {preview.message ? (
+        <MessageSummary message={preview.message} />
+      ) : (
+        <dl className="chat-google__fields">
+          <Field label={t("chat.approval.google.messageId")}>
+            <code>{preview.messageId ?? "?"}</code>
+          </Field>
+        </dl>
+      )}
+    </div>
+  );
+}
+
+function EventBody({ preview }: { readonly preview: EventPreview }) {
+  const { t } = useI18n();
+  const rows = eventRows(preview);
+  if (rows.length === 0) {
+    return (
+      <div className="chat-google">
+        <dl className="chat-google__fields">
+          <Field label={t("chat.approval.google.eventId")}>
+            <code>{preview.eventId ?? "?"}</code>
+          </Field>
+        </dl>
+      </div>
+    );
+  }
+  if (preview.action === "update") {
+    return (
+      <div className="chat-google">
+        <table className="chat-google__compare">
+          <thead>
+            <tr>
+              <th scope="col">
+                <span className="visually-hidden">{t("chat.approval.google.field")}</span>
+              </th>
+              <th scope="col">{t("chat.approval.google.current")}</th>
+              <th scope="col">{t("chat.approval.google.new")}</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((row) => (
+              <tr key={row.field} className={row.changed ? "is-changed" : undefined}>
+                <th scope="row">{t(FIELD_KEYS[row.field])}</th>
+                <td>{row.current ?? <span className="chat-google__empty">—</span>}</td>
+                <td>
+                  {row.next ?? <span className="chat-google__empty">—</span>}
+                  {row.changed ? (
+                    <span className="visually-hidden">{t("chat.approval.google.changed")}</span>
+                  ) : null}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {preview.current === null ? (
+          <p className="chat-approval__count">{t("chat.approval.google.currentUnknown")}</p>
+        ) : null}
+      </div>
+    );
+  }
+  const values = rows.map((row) => ({
+    field: row.field,
+    value: preview.action === "delete" ? row.current : row.next,
+  }));
+  return (
+    <div className="chat-google">
+      <dl className="chat-google__fields">
+        {values.map((row) =>
+          row.value ? (
+            <Field key={row.field} label={t(FIELD_KEYS[row.field])}>
+              {row.value}
+            </Field>
+          ) : null,
+        )}
+      </dl>
+    </div>
+  );
+}

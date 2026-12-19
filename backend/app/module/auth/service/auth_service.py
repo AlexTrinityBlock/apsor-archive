@@ -240,6 +240,40 @@ class AuthService:
         token = await self._new_session(user)
         return self._to_schema(user), token
 
+    async def sign_in_linked_account(self, user_id: int) -> tuple[UserSchema, str]:
+        """Issue a session for an account an external identity (Google) proved.
+
+        The identity provider already authenticated the person, so no password
+        is checked; everything else is exactly password sign-in: a disabled
+        account is refused, the login time is recorded, expired sessions are
+        swept, and a forced password change stays forced (the request guards
+        enforce it). Root signs in with its password only.
+        """
+        user = await self.user_repository.get_by_id(user_id)
+        if user is None:
+            raise AccountNotFoundError(user_id)
+        if not user.is_active:
+            raise AccountDisabledError()
+        if user.role == "root":
+            raise ForbiddenError()
+        now = utcnow()
+        await self.user_repository.touch_login(user, now)
+        await self.session_repository.delete_expired(now)
+        token = await self._new_session(user)
+        return self._to_schema(user), token
+
+    async def session_details(self, token: str | None) -> tuple[UserSchema, bool] | None:
+        """The signed-in account and whether the session is an impersonation.
+
+        ``None`` when there is no valid session; never raises for a missing,
+        expired, or disabled one.
+        """
+        try:
+            user, user_session = await self._resolve_session(token)
+        except (AuthenticationRequiredError, AccountDisabledError):
+            return None
+        return self._to_schema(user), user_session.impersonator_user_id is not None
+
     async def change_password(
         self,
         *,
