@@ -124,7 +124,6 @@ class ProviderSnapshot:
         return self.web_fetch_chain
 
 
-
 __all__ = [
     "ProviderCapability",
     "ProviderConfig",

@@ -151,10 +151,7 @@ def test_folder_rename_updates_subtree_files_and_conflicts(client: TestClient) -
 
     # The old paths are gone from the tree, including the former child path.
     assert client.get("/api/v1/paths", params={"path": "/projects/alpha"}).status_code == 404
-    assert (
-        client.get("/api/v1/paths", params={"path": "/projects/alpha/child"}).status_code
-        == 404
-    )
+    assert client.get("/api/v1/paths", params={"path": "/projects/alpha/child"}).status_code == 404
 
     # Renaming onto an existing sibling folder is a stable conflict.
     _create_folder(client, "/projects/gamma")
@@ -436,10 +433,7 @@ def test_folder_copy_promotes_legacy_text_only_original(
     # Simulate a legacy row written before originals were mandatory.
     with owner_engine.begin() as connection:
         updated = connection.execute(
-            text(
-                "UPDATE file SET storage_key = NULL, storage_backend = NULL "
-                "WHERE id = :file_id"
-            ),
+            text("UPDATE file SET storage_key = NULL, storage_backend = NULL WHERE id = :file_id"),
             {"file_id": file_id},
         )
         assert updated.rowcount == 1
@@ -510,10 +504,7 @@ def test_folder_delete_recurses_soft_deletes_and_retains_originals(
 
     # Folder rows are hard-deleted for the selected subtree.
     assert client.get("/api/v1/paths", params={"path": "/trash/target"}).status_code == 404
-    assert (
-        client.get("/api/v1/paths", params={"path": "/trash/target/child"}).status_code
-        == 404
-    )
+    assert client.get("/api/v1/paths", params={"path": "/trash/target/child"}).status_code == 404
     trash = _listing(client, "/trash")
     assert trash["directories"] == []
     assert _file_ids(trash) == {keep_id}
@@ -653,9 +644,7 @@ def test_a_system_folder_is_never_renamed_moved_or_deleted(client: TestClient) -
     assert roles == {"/Chat uploads": "chat_upload", "/Desk": None}
 
     _locked(
-        client.post(
-            "/api/v1/folders/rename", json={"path": "/Chat uploads", "new_name": "Mine"}
-        ),
+        client.post("/api/v1/folders/rename", json={"path": "/Chat uploads", "new_name": "Mine"}),
         "/Chat uploads",
     )
     for target in ("/Desk/Chat uploads", "/Desk", "/Elsewhere"):
@@ -688,9 +677,7 @@ def test_a_system_folder_is_never_renamed_moved_or_deleted(client: TestClient) -
     )
     assert into.status_code == 200, into.text
     assert into.json()["folder"]["system_role"] is None
-    moved = client.post(
-        f"/api/v1/files/{note['id']}/move", json={"path": "/Chat uploads/note.md"}
-    )
+    moved = client.post(f"/api/v1/files/{note['id']}/move", json={"path": "/Chat uploads/note.md"})
     assert moved.status_code == 200, moved.text
     renamed = client.post(
         "/api/v1/folders/rename", json={"path": "/Chat uploads/inner", "new_name": "kept"}

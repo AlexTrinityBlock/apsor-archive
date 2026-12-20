@@ -734,8 +734,8 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 |---|---|---|
 | `gmail_search` | `query`（Gmail 搜尋語法，最多 500 字元，留空列出最新郵件）；`max_results`（1-25，預設 10）；`page_token` | 一次一頁，回傳郵件 id 與寄件者、主旨、日期、摘要與標籤 |
 | `gmail_read` | `message_id` | 標頭、純文字內文（HTML 已轉換，最多 20,000 字元，被截斷時會標示）與附件清單 |
-| `gmail_draft` | `to`、`cc`、`subject`、`body`、`reply_to_message_id`；`draft_id` 用來取代草稿 | 建立或取代草稿。不會寄出；回覆草稿會留在原對話串 |
-| `gmail_send` | `to`、`cc`、`subject`、`body`；或 `reply_to_message_id`；或 `forward_message_id`（`body` 為附註）；或單獨的 `draft_id` | 寄出新郵件、串內回覆、轉寄文字，或已存的草稿。最多 50 位收件人。附件不會轉寄，結果會註明 |
+| `gmail_draft` | `to`、`cc`、`subject`、`body`（HTML 內文加 `html: true`）、`reply_to_message_id`；`draft_id` 用來取代草稿 | 建立或取代草稿。不會寄出；回覆草稿會留在原對話串 |
+| `gmail_send` | `to`、`cc`、`subject`、`body`（HTML 內文加 `html: true`）；或 `reply_to_message_id`；或 `forward_message_id`（`body` 為附註）；或單獨的 `draft_id` | 寄出新郵件、串內回覆、轉寄文字，或已存的草稿。HTML 內文會附上一份純文字版本一起寄出；轉寄的附註維持純文字。最多 50 位收件人。附件不會轉寄，結果會註明 |
 | `gmail_modify` | `message_id`；`add_labels`、`remove_labels`（各最多 20 個） | 封存（移除 `INBOX`）、標為已讀或未讀、加星號，或依名稱套用標籤 |
 | `gmail_trash` | `message_id` | 把一封郵件移到 Gmail 垃圾桶，Gmail 會在 30 天後清空。不會永久刪除任何東西 |
 | `calendar_list_events` | `time_min`、`time_max`、`query`、`calendar_id`（預設 `primary`）；`max_results`（1-50，預設 20）；`page_token` | 依時間順序列出活動，除非指定範圍，否則從現在起算；週期性活動逐一列出 |

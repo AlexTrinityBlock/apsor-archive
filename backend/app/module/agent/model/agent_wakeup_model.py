@@ -79,8 +79,7 @@ class AgentWakeupModel(Base):
             ondelete="SET NULL (delivered_run_id)",
         ),
         CheckConstraint(
-            "status IN ('pending', 'waiting_barrier', 'delivered', 'merged', "
-            "'canceled', 'failed')",
+            "status IN ('pending', 'waiting_barrier', 'delivered', 'merged', 'canceled', 'failed')",
             name="status_valid",
         ),
         CheckConstraint("source_kind IN ('url_download')", name="source_kind_valid"),

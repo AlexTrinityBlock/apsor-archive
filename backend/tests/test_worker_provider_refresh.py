@@ -419,8 +419,6 @@ def test_worker_picks_up_a_provider_change_on_the_next_run_once(
         assert runtime.embedding_config.dimension == 32
         second_state = client.get(f"/api/v1/files/ingest-jobs/{second_job}").json()
         assert second_state["status"] == "ready"
-        assert _chunk_shapes(owner_engine, int(second_state["file_id"])) == {
-            ("apsor-hash-32", 32)
-        }
+        assert _chunk_shapes(owner_engine, int(second_state["file_id"])) == {("apsor-hash-32", 32)}
     finally:
         worker.close()

@@ -255,10 +255,7 @@ def test_search_results_clip_title_content_and_mark_truncation() -> None:
 
 def test_search_response_marks_provider_truncation_over_the_limit() -> None:
     _hits, truncated = _parse_search_results(
-        [
-            {"url": f"https://example.com/{index}", "content": "x"}
-            for index in range(3)
-        ],
+        [{"url": f"https://example.com/{index}", "content": "x"} for index in range(3)],
         max_results=2,
     )
 

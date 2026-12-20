@@ -7,9 +7,7 @@ from sqlalchemy import Engine, text
 def _insert_chat_endpoint(engine: Engine, *, model: str) -> int:
     """Insert an active primary chat row as root (the table is forced-RLS)."""
     with engine.begin() as connection:
-        connection.execute(
-            text("SELECT set_config('app.user_role', 'root', true)")
-        )
+        connection.execute(text("SELECT set_config('app.user_role', 'root', true)"))
         row = connection.execute(
             text(
                 "INSERT INTO chat_provider_config ("

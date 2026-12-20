@@ -83,11 +83,7 @@ def _create_chat_row(
         },
     )
     assert response.status_code == 200, response.text
-    chat = next(
-        group
-        for group in response.json()["capabilities"]
-        if group["capability"] == "chat"
-    )
+    chat = next(group for group in response.json()["capabilities"] if group["capability"] == "chat")
     return int(next(item["id"] for item in chat["providers"] if item["label"] == label))
 
 
@@ -192,9 +188,7 @@ def test_unknown_model_is_pinned_without_escalation(
         base_url="https://api.anthropic.com",
     )
     _assign(client, root_account.user_id, row_id)
-    pinned = FakeChatGenerator(
-        [text_result("Pinned refusal.", finish_reason="refusal")]
-    )
+    pinned = FakeChatGenerator([text_result("Pinned refusal.", finish_reason="refusal")])
     builder = RecordingBuilder({"totally-unknown-model": pinned})
     _install_builder(client, builder)
 
@@ -224,13 +218,9 @@ def test_refusal_escalates_once_to_the_next_catalog_tier(
         base_url="https://api.anthropic.com",
     )
     _assign(client, root_account.user_id, row_id)
-    haiku = FakeChatGenerator(
-        [text_result("I cannot help with that.", finish_reason="refusal")]
-    )
+    haiku = FakeChatGenerator([text_result("I cannot help with that.", finish_reason="refusal")])
     sonnet = FakeChatGenerator.from_texts("Escalated answer.")
-    builder = RecordingBuilder(
-        {"claude-haiku-5-5": haiku, "claude-sonnet-5-5": sonnet}
-    )
+    builder = RecordingBuilder({"claude-haiku-5-5": haiku, "claude-sonnet-5-5": sonnet})
     _install_builder(client, builder)
 
     conversation = _new_conversation(client)
@@ -284,10 +274,7 @@ def test_escalated_reply_records_the_endpoint_and_model_that_served_it(
     second = _send(client, int(conversation["id"]), "Again.")
     assert second.status_code == 200, second.text
 
-    rows = (
-        client.get(f"/api/v1/agent/conversations/{conversation['id']}")
-        .json()["entries"]
-    )
+    rows = client.get(f"/api/v1/agent/conversations/{conversation['id']}").json()["entries"]
     served = [
         entry["data"]["served_by"]
         for entry in rows
@@ -314,9 +301,7 @@ def test_top_tier_primary_has_no_escalation_target(
         base_url="https://api.anthropic.com",
     )
     _assign(client, root_account.user_id, row_id)
-    fable = FakeChatGenerator(
-        [text_result("Frontier refusal.", finish_reason="refusal")]
-    )
+    fable = FakeChatGenerator([text_result("Frontier refusal.", finish_reason="refusal")])
     builder = RecordingBuilder({"claude-fable-5-2": fable})
     _install_builder(client, builder)
 
@@ -412,9 +397,7 @@ def test_inactive_endpoint_is_a_provider_configuration_error(
         base_url="https://api.anthropic.com",
     )
     _assign(client, root_account.user_id, row_id)
-    deactivated = client.post(
-        f"/api/v1/settings/providers/chat/{row_id}/deactivate"
-    )
+    deactivated = client.post(f"/api/v1/settings/providers/chat/{row_id}/deactivate")
     assert deactivated.status_code == 200, deactivated.text
 
     conversation = _new_conversation(client)

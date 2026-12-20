@@ -22,9 +22,7 @@ def test_quiet_source_gets_comment_heartbeats_between_events() -> None:
     frames = asyncio.run(_collect(_sse(source(), heartbeat_seconds=0.02)))
 
     assert frames[0] == 'event: run_start\ndata: {"run_id":1}\n\n'
-    assert frames[-1] == (
-        'event: run_end\ndata: {"run_id":1,"status":"completed"}\n\n'
-    )
+    assert frames[-1] == ('event: run_end\ndata: {"run_id":1,"status":"completed"}\n\n')
     beats = frames[1:-1]
     assert beats
     assert all(frame == SSE_HEARTBEAT_FRAME for frame in beats)

@@ -315,9 +315,7 @@ def test_probe_timeout_uses_the_settings_value() -> None:
 
     probe = ProviderProbe(factory)  # type: ignore[arg-type]
     assert probe.timeout_seconds == 0.01
-    outcome = asyncio.run(
-        probe.probe(config, model="claude-haiku-5-5", reasoning_effort="low")
-    )
+    outcome = asyncio.run(probe.probe(config, model="claude-haiku-5-5", reasoning_effort="low"))
 
     assert outcome.ok is False
     assert outcome.detail == "probe timed out"

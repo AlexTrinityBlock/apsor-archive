@@ -502,9 +502,7 @@ def test_keepalive_only_stream_times_out_and_switches(monkeypatch: pytest.Monkey
         ],
         log_context={"user_id": 42, "slot": "primary"},
     )
-    result = asyncio.run(
-        chain.complete_chat([{"role": "user", "content": "hi"}], [], stream=True)
-    )
+    result = asyncio.run(chain.complete_chat([{"role": "user", "content": "hi"}], [], stream=True))
     assert result.text == "from backup"
 
 

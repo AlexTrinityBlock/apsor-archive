@@ -95,8 +95,7 @@ def _clone_file(engine: Engine, source_id: int, *, current: bool) -> int:
         if current:
             connection.execute(
                 text(
-                    "UPDATE file SET is_current = false, updated_at = now() "
-                    "WHERE id = :source_id"
+                    "UPDATE file SET is_current = false, updated_at = now() WHERE id = :source_id"
                 ),
                 {"source_id": source_id},
             )
@@ -452,10 +451,7 @@ def test_reingest_rejects_invalid_sources(
     without_original_id = int(without_original["id"])
     with owner_engine.begin() as connection:
         connection.execute(
-            text(
-                "UPDATE file SET storage_key = NULL, storage_backend = NULL "
-                "WHERE id = :file_id"
-            ),
+            text("UPDATE file SET storage_key = NULL, storage_backend = NULL WHERE id = :file_id"),
             {"file_id": without_original_id},
         )
     no_original = _enqueue(client, without_original_id, 1)

@@ -71,9 +71,7 @@ def _summary(results: int, dead_ends: int = 2) -> str:
         for index in range(results)
     )
     dead = "\n".join(f"- timeline {2000 + index} returned nothing" for index in range(dead_ends))
-    return (
-        f"{PROTECTED}## Progress and results\n{progress}\n## Dead ends\n{dead}\n{TAIL}"
-    )
+    return f"{PROTECTED}## Progress and results\n{progress}\n## Dead ends\n{dead}\n{TAIL}"
 
 
 def _user(entry_id: int, body: str) -> TranscriptEntry:
@@ -348,9 +346,7 @@ def test_the_full_summary_is_stored_in_parts_beside_the_compaction(
     # Both texts are history records, each indexed under its own id.
     index_all(client)
     assert _history_chunks(owner_engine, compaction_id)
-    joined = "".join(
-        "".join(_history_chunks(owner_engine, part_id)) for part_id in part_ids
-    )
+    joined = "".join("".join(_history_chunks(owner_engine, part_id)) for part_id in part_ids)
     assert "zebrawood" in joined and "Full summary of compaction" in joined
 
 
@@ -400,9 +396,7 @@ def test_grep_and_search_find_the_result_only_in_the_full_summary(
     client: TestClient,
 ) -> None:
     _, parts = _long_compaction(client)
-    holder = next(
-        int(part["id"]) for part in parts if "zebrawood" in part["data"]["full_summary"]
-    )
+    holder = next(int(part["id"]) for part in parts if "zebrawood" in part["data"]["full_summary"])
     found = _tool_result(client, "history_message", {"grep": "zebrawood"})
     matches = found["data"]["matches"]
     assert [int(match["message_id"]) for match in matches] == [holder]
