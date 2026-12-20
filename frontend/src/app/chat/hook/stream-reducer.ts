@@ -13,6 +13,7 @@ import {
   closeReasoning,
   emptySegment,
 } from "./reasoning-stream";
+import { AWAITING_APPROVAL, programCallId } from "../run-code-step";
 import {
   readResource,
   type ChatFileView,
@@ -474,8 +475,28 @@ export function applyStreamEventAt(
         toolCalls: upsertTool(state.toolCalls, event.data.tool_call_id, patch),
       };
     }
-    case "approval_required":
-      return { ...endThinking(state, now), status: "waiting" };
+    case "approval_required": {
+      const waiting = { ...endThinking(state, now), status: "waiting" } as const;
+      // A program's call that needs approval joins its program's steps, so
+      // the run_code card counts it and reads as waiting; its approval card
+      // stays the row the person acts on.
+      const parentId = programCallId(event.data.tool_call_id);
+      if (parentId === null || !state.toolCalls.some((tool) => tool.id === parentId)) {
+        return waiting;
+      }
+      const patch = {
+        name: event.data.tool_name,
+        status: AWAITING_APPROVAL,
+        parentId,
+      };
+      return {
+        ...withSegments(
+          waiting,
+          updateSegmentTool(waiting.segments, event.data.tool_call_id, patch),
+        ),
+        toolCalls: upsertTool(waiting.toolCalls, event.data.tool_call_id, patch),
+      };
+    }
     case "compaction_start":
       return {
         ...endThinking(state, now),
@@ -620,6 +641,8 @@ export function seedResolvedApproval(
     name: seed.name,
     arguments: seed.arguments,
     status: "running",
+    // A program's call resumes under its run_code card, not as a new row.
+    parentId: programCallId(seed.callId),
   } as const;
   return {
     ...withSegments(

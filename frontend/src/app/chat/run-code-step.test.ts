@@ -8,6 +8,7 @@ import {
   isProgramLookup,
   lineCount,
   lookedUpTools,
+  programCallId,
   programToolCalls,
   runCodePhase,
   runCodeSummary,
@@ -124,5 +125,20 @@ describe("runCodePhase", () => {
     expect(runCodePhase("ok")).toBe("done");
     expect(runCodePhase(null)).toBe("done");
     expect(runCodePhase("error")).toBe("failed");
+  });
+
+  test("a program paused on an approval is waiting", () => {
+    expect(runCodePhase("awaiting approval")).toBe("waiting");
+    expect(runCodePhase("running", [{ status: "ok" }, { status: "awaiting approval" }])).toBe(
+      "waiting",
+    );
+    expect(runCodePhase("running", [{ status: "ok" }])).toBe("running");
+  });
+});
+
+describe("programCallId", () => {
+  test("reads the program a nested call belongs to", () => {
+    expect(programCallId("call_1#2")).toBe("call_1");
+    expect(programCallId("call_1")).toBeNull();
   });
 });

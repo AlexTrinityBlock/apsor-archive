@@ -21,6 +21,7 @@ export const chat = {
     failed: "failed",
     cancelled: "cancelled",
     awaitingResult: "awaiting result",
+    awaitingApproval: "awaiting approval",
     writing: "writing",
   },
   finishReason: {
@@ -504,6 +505,7 @@ export const chat = {
     noOutput: "The program printed nothing and returned nothing.",
     outputTruncated: "Output was cut off at the limit.",
     running: "Running a program…",
+    waiting: "Waiting for your approval",
     ran: "Ran a program",
     failed: "Program failed",
     callsOne: "· {count} tool call",
