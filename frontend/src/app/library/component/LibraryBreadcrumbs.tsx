@@ -1,7 +1,7 @@
 import { useState, type DragEvent } from "react";
 
 import { pathSegments } from "../../../lib/format";
-import { Icon } from "../../component/Icon";
+import { Breadcrumbs, type BreadcrumbItem } from "../../component/Breadcrumbs";
 import { systemRootLabel } from "../../component/system-folder";
 import { useI18n } from "../../i18n";
 import {
@@ -80,54 +80,37 @@ export function LibraryBreadcrumbs({ path, onNavigate, onDropItems }: LibraryBre
     };
   };
 
-  const crumbClass = (base: string, target: string): string => {
+  const dropClass = (target: string): string | undefined => {
     if (drop?.path !== target) {
-      return base;
+      return undefined;
     }
-    return `${base} ${drop.allowed ? "is-drop-target" : "is-drop-blocked"}`;
+    return drop.allowed ? "is-drop-target" : "is-drop-blocked";
   };
 
-  return (
-    <nav className="library-crumbs" aria-label={t("library.breadcrumbs.aria")}>
-      <ol>
-        <li>
-          <button
-            type="button"
-            className={crumbClass("library-crumb library-crumb--root", "/")}
-            onClick={() => onNavigate("/")}
-            {...(segments.length > 0 ? dropProps("/") : {})}
-          >
-            <Icon name="library" size={15} />
-            <span>{t("library.breadcrumbs.root")}</span>
-          </button>
-        </li>
-        {segments.map((segment, index) => {
-          const target = `/${segments.slice(0, index + 1).join("/")}`;
-          const isCurrent = index === segments.length - 1;
-          const label = systemRootLabel(target, t) ?? segment;
-          return (
-            <li key={target}>
-              <span className="library-crumbs__sep" aria-hidden="true">
-                <Icon name="chevron-right" size={11} />
-              </span>
-              {isCurrent ? (
-                <span className="library-crumb is-current" aria-current="page">
-                  {label}
-                </span>
-              ) : (
-                <button
-                  type="button"
-                  className={crumbClass("library-crumb", target)}
-                  onClick={() => onNavigate(target)}
-                  {...dropProps(target)}
-                >
-                  {label}
-                </button>
-              )}
-            </li>
-          );
-        })}
-      </ol>
-    </nav>
-  );
+  const items: BreadcrumbItem[] = [
+    {
+      key: "/",
+      label: t("library.breadcrumbs.root"),
+      icon: "library",
+      onSelect: () => onNavigate("/"),
+      className: dropClass("/"),
+      buttonProps: segments.length > 0 ? dropProps("/") : undefined,
+    },
+    ...segments.map((segment, index): BreadcrumbItem => {
+      const target = `/${segments.slice(0, index + 1).join("/")}`;
+      const label = systemRootLabel(target, t) ?? segment;
+      if (index === segments.length - 1) {
+        return { key: target, label };
+      }
+      return {
+        key: target,
+        label,
+        onSelect: () => onNavigate(target),
+        className: dropClass(target),
+        buttonProps: dropProps(target),
+      };
+    }),
+  ];
+
+  return <Breadcrumbs label={t("library.breadcrumbs.aria")} items={items} />;
 }

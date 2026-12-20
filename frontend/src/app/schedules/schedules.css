@@ -2,9 +2,25 @@
 
 .schedules-page {
   display: flex;
+  min-height: 100%;
   flex-direction: column;
-  gap: var(--page-gap);
+}
+
+/* The Library's header bar stays at the top while the page scrolls under it. */
+.schedules-bar {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+}
+
+.schedules-canvas {
   max-width: var(--content-max-form);
+}
+
+.schedules-intro {
+  margin: 0;
+  color: var(--mono-muted);
+  font-size: 13px;
 }
 
 .schedule-muted {
@@ -206,12 +222,6 @@
   color: var(--mono-ink);
   font-size: 13px;
   font-weight: 600;
-}
-
-.schedule-detail__actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
 }
 
 .schedule-unread {
@@ -524,9 +534,9 @@
 /* Phones: strictly one column, stacked full-width actions ---------------- */
 
 @media (max-width: 600px) {
-  .schedule-add {
-    width: 100%;
+  .schedules-bar .workspace-bar__tools .btn {
     justify-content: center;
+    min-height: 44px;
   }
 
   .schedule-row {
@@ -563,15 +573,9 @@
     display: inline;
   }
 
-  .schedule-detail__bar,
-  .schedule-detail__actions {
+  .schedule-detail__bar {
     flex-direction: column;
     align-items: stretch;
-  }
-
-  .schedule-detail__actions .btn {
-    justify-content: center;
-    min-height: 44px;
   }
 
   .schedule-dialog__actions {

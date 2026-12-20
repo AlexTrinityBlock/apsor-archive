@@ -51,7 +51,7 @@ function filesHeader(path = "/"): string {
 function sharedHeader(): string {
   return render(
     createElement(LibrarySharedToolbar, {
-      lead: createElement("nav", { className: "library-crumbs" }),
+      lead: createElement("nav", { className: "crumbs" }),
       folderCount: 1,
       fileCount: 1,
       loading: false,
@@ -66,8 +66,8 @@ function sharedHeader(): string {
  * ignoring the breadcrumb contents and which tab or view is active.
  */
 function skeleton(html: string): string[] {
-  const leadStart = html.indexOf('<div class="library-topbar__lead">');
-  const toolsStart = html.indexOf('<div class="library-topbar__tools">');
+  const leadStart = html.indexOf('<div class="workspace-bar__lead">');
+  const toolsStart = html.indexOf('<div class="workspace-bar__tools">');
   const withoutLead = html.slice(0, leadStart) + html.slice(toolsStart);
   return withoutLead.split("<").flatMap((chunk) => {
     const tag = /^[a-z]+/.exec(chunk)?.[0];
@@ -96,10 +96,10 @@ describe("Library header", () => {
 
   test("every tab renders the full two-row header", () => {
     for (const html of [filesHeader(), sharedHeader()]) {
-      expect(html).toContain('class="library-topbar"');
-      expect(html).toContain("library-topbar__row");
-      expect(html).toContain("library-topbar__lead");
-      expect(html).toContain("library-topbar__tools");
+      expect(html).toContain('class="workspace-bar"');
+      expect(html).toContain("workspace-bar__row");
+      expect(html).toContain("workspace-bar__lead");
+      expect(html).toContain("workspace-bar__tools");
       expect(html).toContain("library-viewstrip");
       expect(html).toContain("library-viewstrip__meta");
       expect(html).toContain("library-viewstrip__controls");
@@ -163,10 +163,10 @@ describe("LibraryToolbar selection bar", () => {
         selectionBar: createElement("div", { className: "library-selection-bar" }),
       }),
     );
-    expect(withBar).toContain("library-topbar__row--selection");
+    expect(withBar).toContain("library-selection-row");
     expect(withBar).toContain("library-selection-bar");
-    expect(withBar).not.toContain("library-topbar__tools");
+    expect(withBar).not.toContain("workspace-bar__tools");
     expect(withBar).not.toContain("library-sort");
-    expect(filesHeader()).not.toContain("library-topbar__row--selection");
+    expect(filesHeader()).not.toContain("library-selection-row");
   });
 });

@@ -22,6 +22,7 @@ import {
   type LibrarySharedRoute,
 } from "../../../lib/library-url";
 import { useAuth } from "../../auth/AuthProvider";
+import { Breadcrumbs, type BreadcrumbItem } from "../../component/Breadcrumbs";
 import { ContextMenu, type ContextMenuItem } from "../../component/ContextMenu";
 import {
   isContextMenuKey,
@@ -142,7 +143,7 @@ export function LibrarySharedWorkspace({ route }: { readonly route: LibraryShare
   );
 }
 
-/** The Shared with me breadcrumb, built from the Files breadcrumb's classes. */
+/** The Shared with me breadcrumb, on the same shared trail as Files. */
 function SharedBreadcrumbs({
   shareId,
   shareName,
@@ -163,54 +164,23 @@ function SharedBreadcrumbs({
       trail.push({ key: target, label: segment, to: librarySharedUrl(shareId, target) });
     });
   }
-  const rootLabel = (
-    <>
-      <Icon name="users" size={15} />
-      <span>{t("library.shared.title")}</span>
-    </>
-  );
+  const items: BreadcrumbItem[] = [
+    {
+      key: "root",
+      label: t("library.shared.title"),
+      icon: "users",
+      onSelect: trail.length === 0 ? undefined : () => navigate(librarySharedUrl()),
+    },
+    ...trail.map(
+      (crumb, index): BreadcrumbItem => ({
+        key: crumb.key,
+        label: crumb.label,
+        onSelect: index === trail.length - 1 ? undefined : () => navigate(crumb.to),
+      }),
+    ),
+  ];
 
-  return (
-    <nav className="library-crumbs" aria-label={t("library.shared.breadcrumbs")}>
-      <ol>
-        <li>
-          {trail.length === 0 ? (
-            <span className="library-crumb library-crumb--root is-current" aria-current="page">
-              {rootLabel}
-            </span>
-          ) : (
-            <button
-              type="button"
-              className="library-crumb library-crumb--root"
-              onClick={() => navigate(librarySharedUrl())}
-            >
-              {rootLabel}
-            </button>
-          )}
-        </li>
-        {trail.map((crumb, index) => (
-          <li key={crumb.key}>
-            <span className="library-crumbs__sep" aria-hidden="true">
-              <Icon name="chevron-right" size={11} />
-            </span>
-            {index === trail.length - 1 ? (
-              <span className="library-crumb is-current" aria-current="page">
-                {crumb.label}
-              </span>
-            ) : (
-              <button
-                type="button"
-                className="library-crumb"
-                onClick={() => navigate(crumb.to)}
-              >
-                {crumb.label}
-              </button>
-            )}
-          </li>
-        ))}
-      </ol>
-    </nav>
-  );
+  return <Breadcrumbs label={t("library.shared.breadcrumbs")} items={items} />;
 }
 
 function useSharedMenu() {

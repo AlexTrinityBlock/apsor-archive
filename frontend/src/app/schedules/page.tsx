@@ -4,12 +4,12 @@ import { Button } from "../component/Button";
 import { EmptyState } from "../component/EmptyState";
 import { EnableSwitch } from "../component/EnableSwitch";
 import { Icon } from "../component/Icon";
-import { PageHeader } from "../component/PageHeader";
 import { QueryState } from "../component/QueryState";
 import { useListAgentSchedules } from "../generated-apis-types/agent/agent";
 import type { AgentScheduleSchema } from "../generated-apis-types/schemas";
 import { useI18n } from "../i18n";
 import { RunStatus } from "./component/RunStatus";
+import { SchedulesHeader } from "./component/SchedulesHeader";
 import { ScheduleDialog } from "./component/ScheduleDialog";
 import { useScheduleCopy } from "./hook/useScheduleCopy";
 import { useScheduleToggle } from "./hook/useScheduleToggle";
@@ -28,7 +28,8 @@ const ACTIVE_REFRESH_MS = 10_000;
 
 /**
  * Schedules: standing instructions the assistant carries out on a timetable,
- * one row each, soonest next run first. `?new=1` opens the create dialog.
+ * one row each, soonest next run first, under the Library-style header whose
+ * breadcrumb is the workspace title. `?new=1` opens the create dialog.
  */
 export function SchedulesPage() {
   const { t } = useI18n();
@@ -58,41 +59,39 @@ export function SchedulesPage() {
   };
 
   const addButton = (
-    <Button variant="primary" size="sm" className="schedule-add" onClick={() => setAdding(true)}>
+    <Button variant="primary" size="sm" onClick={() => setAdding(true)}>
       <Icon name="plus" size={14} />
       {t("schedules.page.add")}
     </Button>
   );
 
   return (
-    <div className="content-container schedules-page">
-      <PageHeader
-        eyebrow={t("schedules.page.eyebrow")}
-        title={t("schedules.page.title")}
-        description={t("schedules.page.description")}
-        actions={schedules.length > 0 ? addButton : undefined}
-      />
-      <QueryState
-        loading={query.isPending}
-        error={query.error}
-        loadingLabel={t("schedules.page.loading")}
-        empty={schedules.length === 0}
-        emptyState={
-          <EmptyState
-            icon="clock"
-            title={t("schedules.empty.title")}
-            description={t("schedules.empty.description")}
-            action={addButton}
-            aside={<span className="schedule-muted">{t("schedules.empty.aside")}</span>}
-          />
-        }
-      >
-        <ul className="schedule-list" aria-label={t("schedules.page.listLabel")}>
-          {schedules.map((schedule) => (
-            <ScheduleRow key={schedule.id} schedule={schedule} />
-          ))}
-        </ul>
-      </QueryState>
+    <div className="schedules-page">
+      <SchedulesHeader view={{ kind: "list" }} tools={addButton} />
+      <div className="content-container schedules-canvas">
+        <h1 className="visually-hidden">{t("schedules.page.title")}</h1>
+        <p className="schedules-intro">{t("schedules.page.description")}</p>
+        <QueryState
+          loading={query.isPending}
+          error={query.error}
+          loadingLabel={t("schedules.page.loading")}
+          empty={schedules.length === 0}
+          emptyState={
+            <EmptyState
+              icon="clock"
+              title={t("schedules.empty.title")}
+              description={t("schedules.empty.description")}
+              aside={<span className="schedule-muted">{t("schedules.empty.aside")}</span>}
+            />
+          }
+        >
+          <ul className="schedule-list" aria-label={t("schedules.page.listLabel")}>
+            {schedules.map((schedule) => (
+              <ScheduleRow key={schedule.id} schedule={schedule} />
+            ))}
+          </ul>
+        </QueryState>
+      </div>
       {adding ? <ScheduleDialog onClose={() => setAdding(false)} /> : null}
     </div>
   );

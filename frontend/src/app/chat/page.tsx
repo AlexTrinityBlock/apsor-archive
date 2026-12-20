@@ -33,7 +33,6 @@ import {
   markAgentConversationSeen,
   useCreateAgentConversation,
   useForkAgentConversation,
-  useGetAgentActiveRun,
   useGetAgentConversation,
   useListAgentApprovals,
   useListAgentConversations,
@@ -110,10 +109,13 @@ import {
   type DraftMap,
 } from "./draft-map";
 import { anchoredScrollTop } from "./scroll-follow";
+import { draftArgumentsLength } from "./tool-draft";
 import { buildMemoryTitles } from "./memory-titles";
 import { splitLiveApprovals } from "./live-approvals";
 import { shouldAttach } from "./attach-machine";
 import { invalidateConversation, invalidateConversationList } from "./query";
+import { CONVERSATION_LIST_POLL_MS } from "./live-sync";
+import { useConversationLiveSync } from "./hook/useConversationLiveSync";
 import {
   clearLastChatConversation,
   rememberLastChatConversation,
@@ -320,15 +322,6 @@ function ThreadState({
   );
 }
 
-/** How often an idle chat page looks for a headless run on its conversation. */
-const ACTIVE_RUN_POLL_MS = 4000;
-
-function archivedForFollow(
-  conversation: { readonly status: string } | null,
-): boolean {
-  return conversation?.status === "archived";
-}
-
 /** The persistent archive desk: sessions, stream, and inspector. */
 // The page orchestrates conversation queries, streaming, approvals, and three
 // coordinated panes; the complexity is in the composition, not a deep branch.
@@ -529,10 +522,12 @@ export function ChatPage() {
     return () => window.removeEventListener("pagehide", handlePageHide);
   }, [clearComposerAttachments]);
 
-  const conversationsQuery = useListAgentConversations({
-    status: "active",
-    limit: 100,
-  });
+  // Polled while the page is visible, so a schedule's first firing (a new
+  // conversation) and the unread marker appear without a refresh.
+  const conversationsQuery = useListAgentConversations(
+    { status: "active", limit: 100 },
+    { query: { refetchInterval: CONVERSATION_LIST_POLL_MS } },
+  );
   const refetchConversations = conversationsQuery.refetch;
   const conversationQuery = useGetAgentConversation(
     conversationId ?? 0,
@@ -899,18 +894,15 @@ export function ChatPage() {
 
   const conversation = conversationQuery.data ?? null;
 
-  // A headless run (a wake-up, for example) executes on the server with no
-  // browser request. While the page is idle it looks for one every few
-  // seconds and attaches, so the run renders like any live turn.
-  const activeRunQuery = useGetAgentActiveRun(conversationId ?? 0, {
-    query: {
-      enabled: conversationId !== null && !isStreaming && !archivedForFollow(conversation),
-      refetchInterval: ACTIVE_RUN_POLL_MS,
-      retry: false,
-    },
+  // Headless runs (a schedule's firing, a wake-up) and new background
+  // activity reach the open page by polling while it is visible.
+  const activeRun = useConversationLiveSync({
+    conversationId,
+    streaming: isStreaming,
+    conversation,
+    conversationUpdatedAt: conversationQuery.dataUpdatedAt,
+    listRows: conversationsQuery.data?.resources,
   });
-  const activeRun =
-    activeRunQuery.data?.run ?? conversation?.active_run ?? null;
   const lastAttachedRun = useRef<number | null>(null);
   useEffect(() => {
     if (
@@ -1181,6 +1173,7 @@ export function ChatPage() {
   const olderLoadError = historyForCurrent ? historyError : null;
   const streamToolCount = stream?.toolCalls.length ?? 0;
   const streamTextLength = stream?.assistantText.length ?? 0;
+  const streamDraftLength = draftArgumentsLength(stream?.segments ?? []);
   const streamingActive = stream !== null;
 
   const followVersion = [
@@ -1190,6 +1183,7 @@ export function ChatPage() {
     pendingApprovals.length,
     streamingActive,
     streamTextLength,
+    streamDraftLength,
     streamToolCount,
   ].join("|");
   const follow = useStickToBottom(scrollRef, scrollContentRef, followVersion);

@@ -10,6 +10,9 @@ export const core = {
   boot: {
     missingRoot: "The archive root element is missing from index.html.",
   },
+  breadcrumbs: {
+    showAll: "Show the full path",
+  },
   common: {
     retry: "Retry",
     retrying: "Retrying…",

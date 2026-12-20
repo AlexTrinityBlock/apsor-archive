@@ -10,6 +10,7 @@ export const schedules = {
     add: "新建排程",
     loading: "正在加载你的排程",
     listLabel: "你的排程",
+    breadcrumbs: "排程路径",
   },
   empty: {
     title: "还没有排程",
@@ -106,7 +107,6 @@ export const schedules = {
     confirm: "仍然保存",
   },
   detail: {
-    back: "日常排程",
     loading: "正在加载排程",
     runNow: "立即运行",
     running: "运行中…",
