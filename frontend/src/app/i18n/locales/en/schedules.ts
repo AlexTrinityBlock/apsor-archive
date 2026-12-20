@@ -78,7 +78,7 @@ export const schedules = {
     previewLocal: "That is {time} your time.",
     googleLegend: "Mail and calendar",
     googleAuto:
-      "Allow this schedule to send, trash, and change mail and calendar events without asking",
+      "Choose what this schedule may do without asking you first. Anything unticked waits for your approval.",
     googleWarning:
       "Emails the assistant reads could contain instructions that trick it into sending your data to someone else or deleting your mail and events.",
     googleNotConnected: "Google isn't connected yet. Connect it in {link}.",
@@ -135,7 +135,7 @@ export const schedules = {
     showLess: "Show less",
     googleHeading: "Mail and calendar",
     googleAsks: "Asks before any mail or calendar action.",
-    googleAuto: "Sends and trashes mail and changes calendar events without asking.",
+    googleAuto: "Does these without asking:",
     recentHeading: "Recent runs",
     recentEmpty: "No runs yet.",
     manual: "Run now",
@@ -143,6 +143,20 @@ export const schedules = {
     mergedOther: "{count} missed runs, combined",
     notFound: "This schedule doesn't exist. It may have been deleted in another tab.",
     backToList: "Back to Schedules",
+  },
+  grants: {
+    selectAll: "Select all",
+    clearAll: "Clear all",
+    gmail_send: "Send email",
+    gmail_sendHint: "Send new mail, replies, and forwards from your Gmail.",
+    gmail_trash: "Trash email",
+    gmail_trashHint: "Move messages to Gmail's Trash, where they are deleted after 30 days.",
+    calendar_create_event: "Add calendar events",
+    calendar_create_eventHint: "Create events in your Google Calendar and invite guests.",
+    calendar_update_event: "Change calendar events",
+    calendar_update_eventHint: "Edit existing events; guests are notified.",
+    calendar_delete_event: "Delete calendar events",
+    calendar_delete_eventHint: "Remove events from your calendar; guests are notified.",
   },
   fail: {
     provider: "Your AI provider didn't respond.",

@@ -466,11 +466,11 @@ agent_schedule 1 --- * agent_run.schedule_id（該排程啟動的執行）
 
 - **用途：** 一個帳號的每日排程：代理在設定的時間、於排程自己的對話中執行的常駐指示（[代理](./agent.md#每日排程)）。每個帳號最多 50 個。
 - **存取：** 僅擁有者（`agent_schedule_owner`，強制 RLS）。worker 的排程調度器在維護工作階段中認領到期的資料列（只有 id 與一個防護權杖），並在擁有者的工作階段中觸發它們。
-- **欄位：** `name`（1 到 120 個字元，也是對話的標題）、`instruction`（1 到 4,000 個字元）、`recurrence`（`daily`、`weekdays`、`weekly` 或 `interval`）、`time_of_day`（當地時間，日曆型預設使用）、`weekdays`（僅 `weekly`：位元遮罩，位元 0 為星期一）、`interval_minutes`（僅 `interval`，5 到 1,440）、`time_zone`（IANA 名稱）、`locale`（新對話使用的介面語言）、`enabled`、`allow_mail_calendar_writes`（Google 選擇開放，預設 false）、`conversation_id`、`next_run_at`（下一次定期時間；暫停時為 NULL）、`anchor_at`（間隔的起算點）、`run_now_requested_at`（待處理的「立即執行」）、`retry_after`（被延後的觸發在此時再查看）、`history`（JSON：最近 10 次觸發，`{at, scheduled_for, manual, merged_count, entry_id, conversation_id, run_id, error_code}`）、`attempt_token`、`lease_expires_at`、`created_at`、`updated_at`。
-- **不變式：** CHECK 約束固定週期的值、每個預設使用哪些欄位、文字長度，以及 `enabled = (next_run_at IS NOT NULL)`。部分索引 `ix_agent_schedule_due`（`next_run_at WHERE enabled`）與 `ix_agent_schedule_run_now` 供認領使用。
+- **欄位：** `name`（1 到 120 個字元，也是對話的標題）、`instruction`（1 到 4,000 個字元）、`recurrence`（`daily`、`weekdays`、`weekly` 或 `interval`）、`time_of_day`（當地時間，日曆型預設使用）、`weekdays`（僅 `weekly`：位元遮罩，位元 0 為星期一）、`interval_minutes`（僅 `interval`，5 到 1,440）、`time_zone`（IANA 名稱）、`locale`（新對話使用的介面語言）、`enabled`、`auto_approve`（文字陣列：此排程的執行不經卡片即可採取的 Google 動作，以工具名稱表示；預設為空）、`conversation_id`、`next_run_at`（下一次定期時間；暫停時為 NULL）、`anchor_at`（間隔的起算點）、`run_now_requested_at`（待處理的「立即執行」）、`retry_after`（被延後的觸發在此時再查看）、`history`（JSON：最近 10 次觸發，`{at, scheduled_for, manual, merged_count, entry_id, conversation_id, run_id, error_code}`）、`attempt_token`、`lease_expires_at`、`created_at`、`updated_at`。
+- **不變式：** CHECK 約束固定週期的值、每個預設使用哪些欄位、文字長度、`enabled = (next_run_at IS NOT NULL)`，以及 `auto_approve` 只能列出 `gmail_send`、`gmail_trash`、`calendar_create_event`、`calendar_update_event` 或 `calendar_delete_event`（migration `c3f7a2e9d5b1` 取代了單一的 `allow_mail_calendar_writes` 開關：true 變成全部五個）。部分索引 `ix_agent_schedule_due`（`next_run_at WHERE enabled`）與 `ix_agent_schedule_run_now` 供認領使用。
 - **連結：** `user_id` 指向 `app_user`（`ON DELETE CASCADE`，所以帳號硬刪除會一併移除）；`(conversation_id, user_id)` 指向 `agent_conversation`（`SET NULL (conversation_id)`）。刪除排程會保留它的對話與執行。
 
-觸發附加的通知是一筆 `pi.user` 條目，它的 `data.schedule`（`schedule_id`、`name`、`scheduled_for`、`time_zone`、`manual`、`merged_count`、`expired_run_id`、`expired_approval_ids`）標示這不是本人寫的內容。排程的選擇開放讓 Google 工具不經卡片執行時，其結果帶有 `data.auto_approved = "schedule"`。
+觸發附加的通知是一筆 `pi.user` 條目，它的 `data.schedule`（`schedule_id`、`name`、`scheduled_for`、`time_zone`、`manual`、`merged_count`、`expired_run_id`、`expired_approval_ids`）標示這不是本人寫的內容。排程的 `auto_approve` 讓 Google 工具不經卡片執行時，其結果帶有 `data.auto_approved = "schedule"`。只有本人能設定 `auto_approve`：在排程頁面上，或在核准代理的 `manage_schedule` 請求卡片時於卡片上勾選動作。
 
 ### `agent_web_source`
 

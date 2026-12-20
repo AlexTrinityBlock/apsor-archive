@@ -268,3 +268,35 @@ class AgentScheduleLimitError(AgentError):
 
 class AgentScheduleInvalidError(AgentError):
     """A schedule whose fields do not fit its recurrence (``400 invalid_request``)."""
+
+
+class AgentScheduleToolUnavailableError(AgentError):
+    def __init__(self) -> None:
+        super().__init__("Schedules are not available in this conversation right now.")
+
+
+class AgentScheduleRunWriteError(AgentError):
+    """A run a schedule started may list schedules but never change them."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "This run was started by a schedule, so it may only list schedules. "
+            "Creating, changing, or deleting one needs the person: say in your reply "
+            "what you would change, and they can ask you in a conversation or edit it "
+            "on the Schedules page."
+        )
+
+
+class AgentScheduleApprovalRequiredError(AgentError):
+    def __init__(self) -> None:
+        super().__init__(
+            "Asking for mail and calendar permissions needs the person's approval in "
+            "the interface; nothing was saved."
+        )
+
+
+class AgentApprovalGrantsInvalidError(AgentError):
+    """Grants sent with an approval that is not a schedule request (``400``)."""
+
+    def __init__(self) -> None:
+        super().__init__("Permissions can only be chosen when approving a schedule request.")

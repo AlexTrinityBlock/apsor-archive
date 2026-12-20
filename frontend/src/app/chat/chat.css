@@ -6088,3 +6088,8 @@ a.chat-file:hover {
   color: var(--mono-muted);
   font-size: 10.5px;
 }
+
+/* A schedule request card: the instruction keeps the person's line breaks. */
+.chat-schedule__text {
+  white-space: pre-wrap;
+}

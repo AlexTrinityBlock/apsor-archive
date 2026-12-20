@@ -134,15 +134,24 @@ stateDiagram-v2
 - **立即运行**会在 worker 看到时让定时任务触发一次，即使定时任务已暂停也一样，而且绝不移动下一次的定期运行。
 - **未读。** 每次触发都会把对话标为未读，即使代理没有发现任何新内容；没有静默模式。
 - **聊天额度。** 用完聊天额度的账号会得到一条可见的 `ui.notice`（原因 `schedule_failed`、`usage_limit_exceeded`），且不会启动运行。停用账号的定时任务不会触发；删除账号会一并删除它们。
-- 代理没有创建或修改定时任务的工具。
+- 代理也能在任何对话中用 `manage_schedule` 管理定时任务（[见下文](#代理管理定时任务)）。
 
 通知是一条新的 `pi.user` 条目，与其他条目一样只追加。它的 `model` 是一个严格的 `<scheduled_task name=... scheduled_for=... time_zone=...>` 块，内含（已转义的）指令，外加一行可信的指示：现在就执行任务，即使没有任何变化也要回复结果。它的时间上下文使用定时任务的时区。它的 `data.schedule`（`schedule_id`、`name`、`scheduled_for`、`time_zone`、`manual`、`merged_count`、`expired_run_id`、`expired_approval_ids`）标明这不是你写的内容，所以聊天会显示分隔条而不是消息气泡，每条“最后一条真正的用户消息”规则也会忽略它，与 `data.wakeup` 相同。
 
 ### 定时任务运行中的批准
 
-默认情况下，所有批准规则都照常适用：需要决定的定时运行会带着卡片等待。每个定时任务有一个可选开关能改变这一点：**`allow_mail_calendar_writes`**（默认关闭）。开启时，在该定时任务启动的运行中（`origin = schedule`，带有它的 `schedule_id`），平常会询问的全部五个 Google 操作（`gmail_send`、`gmail_trash`、`calendar_create_event`、`calendar_update_event`、`calendar_delete_event`）都不经卡片直接执行。后端依据运行行与定时任务行决定，绝不依据模型的参数；你在该对话中输入启动的运行一律会询问，定时任务已被删除的运行也一样。每个这类调用存储的结果都带有 `auto_approved: "schedule"`，让对话记录显示它未经询问就执行。其他批准（档案馆修改、`save_memory`、MCP）不受影响。
+默认情况下，所有批准规则都照常适用：需要决定的定时运行会带着卡片等待。每个定时任务可逐个操作选择开放，改变这一点：**`auto_approve`**，一份列表，列出平常会询问的五个 Google 操作（`gmail_send`、`gmail_trash`、`calendar_create_event`、`calendar_update_event`、`calendar_delete_event`）中的各项，默认为空。在该定时任务启动的运行中（`origin = schedule`，带有它的 `schedule_id`），列表中列出的操作不经卡片直接执行；其他操作仍会询问。定时任务页面在风险警告下方以每个操作一个复选框设置它们；代理只能请求它们（[见下文](#代理管理定时任务)）。后端依据运行行与定时任务行决定，绝不依据模型的参数；你在该对话中输入启动的运行一律会询问，定时任务已被删除的运行也一样。每个这类调用存储的结果都带有 `auto_approved: "schedule"`，让对话记录显示它未经询问就执行。其他批准（档案馆修改、`save_memory`、MCP）不受影响。
 
 删除定时任务会让其等待中运行的待处理批准以原因 `schedule_deleted` 过期。过期的批准带有 `expired_reason`（`newer_run` 或 `schedule_deleted`），让卡片能说明原因。
+
+### 代理管理定时任务
+
+`manage_schedule` 工具（[参考](./agent-tools.md#manage_schedule)）按 id 列出、创建、修改、暂停、恢复与删除账号的定时任务，使用与 `/api/v1/agent/schedules` 相同的 `AgentScheduleService` 与 schema，因此预设、时区、限制与每个账号 50 个的上限都完全相同。没有 `time_zone` 的新定时任务会采用本轮消息上存储的浏览器时区（`data.client_timezone`），否则采用 `APSOR_TIMEZONE`。结果会显示每个定时任务的 id、名称、通俗的时间表、时区、状态，以及以其自身时区表示的下一次运行，并附上它的 `/schedules/<id>` 地址。有两条规则：
+
+- **模型绝不授予邮件与日历操作。** 工具没有 `auto_approve` 参数。`request_mail_calendar_writes: true` 会让整个创建或修改等待一张批准卡片：卡片显示定时任务将呈现的样子（修改会把每个变更的字段以修改前与修改后并列）以及预先勾选的五个操作。用户取消勾选不想要的操作，并批准一次；后端以恰好被勾选的操作应用定时任务，这些操作以 `grants` 放在 `POST /api/v1/agent/approvals/{id}/approve` 的请求体中发送，且只有这种批准接受它（否则为 `400 invalid_request`）。拒绝则什么都不应用（`schedule_request_rejected`）。`request_mail_calendar_writes: false` 会一次清除所有操作，不需卡片。
+- **定时任务自己的运行只能列出。** 在 `origin = 'schedule'` 的运行中（依据运行行判断），`create`、`update` 与 `delete` 会以 `agent_schedule_run_write_error` 失败且不做任何修改，因此定时任务永远无法自行创建或修改定时任务。
+
+其他调用都会立即执行，不需卡片。运行过这个工具的聊天会刷新定时任务页面。
 
 ## 工具目录
 
@@ -164,6 +173,7 @@ stateDiagram-v2
 - `text_edit` - 编辑或创建纯文本文件。
 - `move_file_directory` - 移动或重命名文件或文件夹子树。
 - `trash` - 把文件或文件夹放进纸篓，并可列出、搜索与还原。它永远无法永久删除或清空纸篓。
+- `manage_schedule` - 按 id 列出、创建、修改与删除用户的[定时任务](#代理管理定时任务)；请求邮件与日历权限时会等待一张批准卡片。
 
 **计算与呈现**
 
@@ -195,7 +205,7 @@ stateDiagram-v2
 当调用需要人来决定时，后端会创建一条 `agent_approval` 行（`status`：`pending`、`approved`、`rejected`、`expired`；带有校验过的 `arguments`、安全的 `preview` 卡片，以及继续循环所需的 `resume_state`），把运行改为 `waiting`，发出 `approval_required` 事件，并以 `run_end {status: "waiting"}` 结束流。此时还没有任何工具结果。
 
 - **批准**（`POST /api/v1/agent/approvals/{id}/approve`）只会认领该行一次，以后端授权执行调用，追加真实结果，并在下一个模型步骤恢复循环。
-- **拒绝**会追加拒绝结果（`memory_rejected`、`declined_by_user`、`mcp_call_rejected`），不做任何修改就恢复；模型会看到调用被拒绝并继续。
+- **拒绝**会追加拒绝结果（`memory_rejected`、`declined_by_user`、`mcp_call_rejected`、`google_action_rejected`、`schedule_request_rejected`），不做任何修改就恢复；模型会看到调用被拒绝并继续。
 - 批准按最早者优先处理（`409 agent_approval_out_of_order`）；重复、已过期或孤立的处理会返回 `409 agent_approval_not_pending`。
 - **过期的批准。** 每个文件修改预览都带有 `fingerprint`，记录试运行时看到的状态。批准时，后端会在执行前于同一事务中重新计算；如果期间文件或目录树已发生变化，调用会以 `approval_stale` 被拒绝，且不写入任何内容。
 
@@ -209,7 +219,8 @@ stateDiagram-v2
 | `move_file_directory` | `ask_before_move` 开启，或这次移动会改变谁能看到已共享的文件（一律询问） |
 | `trash` 的 `delete` / `restore` | `ask_before_trash` 开启时（`list` 与 `search` 从不询问） |
 | `mcp` 调用 | MCP Library 未把该工具设为 Allow |
-| `gmail_send`、`gmail_trash`、`calendar_create_event`、`calendar_update_event`、`calendar_delete_event` | 一律询问，除非是由选择开放这些操作的定时任务所启动的运行（[每日定时任务](#定时任务运行中的批准)） |
+| `gmail_send`、`gmail_trash`、`calendar_create_event`、`calendar_update_event`、`calendar_delete_event` | 一律询问，除非是由 `auto_approve` 列出该操作的定时任务所启动的运行（[每日定时任务](#定时任务运行中的批准)） |
+| `manage_schedule` | 仅在 `request_mail_calendar_writes: true` 时（整个请求一张卡片；用户勾选要授予的操作） |
 
 **在 `run_code` 之内。** 程序中需要批准的调用会暂停整个程序。它的解释器转储存储在批准行上（`sandbox_snapshot`，仅所有者，批准被处理或过期时清除），卡片会以平常的预览显示该嵌套调用。批准时会执行该调用，并带着结果在新的沙箱中恢复程序；拒绝时会在程序内以平常的拒绝文本引发 `PermissionError`。接着程序继续运行，直到结束（这会存储它的 `run_code` 结果），或在另一个调用上暂停（该调用会在同一处成为下一个批准）。暂停能在重启后保留。
 

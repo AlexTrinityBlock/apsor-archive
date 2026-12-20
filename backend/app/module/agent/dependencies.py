@@ -585,6 +585,8 @@ class _ToolServiceScope:
                     conversation_id=conversation_id,
                     wakes_agent=cast(Settings, state.settings).agent_wakeup_enabled,
                 ),
+                schedules=AgentScheduleService(AgentScheduleRepository(session, self.user_id)),
+                server_timezone=cast(Settings, state.settings).timezone,
             )
             yield services
 

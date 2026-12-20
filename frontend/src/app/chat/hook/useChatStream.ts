@@ -9,6 +9,7 @@ import { ApiError } from "../../../apis/fetch-client";
 import {
   cancelAgentRun,
   getAgentActiveRun,
+  getListAgentSchedulesQueryKey,
 } from "../../generated-apis-types/agent/agent";
 import {
   streamAgentApproval,
@@ -26,6 +27,7 @@ import {
 import type { AgentApprovalSchema } from "../../generated-apis-types/schemas";
 import { followRun } from "./follow-run";
 import { invalidateConversation, invalidateConversationDetail } from "../query";
+import { SCHEDULE_TOOL } from "../schedule-approval";
 import type { ChatFileView } from "../types";
 import {
   applyStreamEvents,
@@ -56,10 +58,12 @@ interface UseChatStreamResult {
   readonly retry: (conversationId: number, userContent?: string) => Promise<void>;
   /** Ask the agent to compact its own context now, streamed like a turn. */
   readonly compact: (conversationId: number) => Promise<void>;
+  /** `grants`: the Google actions ticked on a schedule request's card. */
   readonly resolveApproval: (
     conversationId: number,
     approval: AgentApprovalSchema,
     decision: "approve" | "reject",
+    grants?: readonly string[],
   ) => Promise<boolean>;
   /**
    * Follow a headless run (one the worker executes, such as a wake-up) and
@@ -179,6 +183,14 @@ export function useChatStream(
         if (event.type === "error") {
           ok = false;
           onErrorRef.current(event.data.detail);
+        }
+        if (
+          event.type === "tool_end" &&
+          event.data.name === SCHEDULE_TOOL &&
+          event.data.status === "ok"
+        ) {
+          // The agent changed a schedule: the Schedules page reads it fresh.
+          void queryClient.invalidateQueries({ queryKey: getListAgentSchedulesQueryKey() });
         }
         if (
           event.type === "run_end" ||
@@ -426,6 +438,7 @@ export function useChatStream(
       conversationId: number,
       approval: AgentApprovalSchema,
       decision: "approve" | "reject",
+      grants?: readonly string[],
     ) => {
       // The resolution request runs the approved write before it streams, so
       // the live turn shows the write as a pending step right away instead of
@@ -439,6 +452,7 @@ export function useChatStream(
           streamAgentApproval({
             approvalId: approval.id,
             decision,
+            grants,
             signal,
             onEvent,
           }),

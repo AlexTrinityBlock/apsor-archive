@@ -240,6 +240,27 @@ export const chat = {
     compaction: "(Summarized the conversation)",
   },
   approval: {
+    schedule: {
+      eyebrow: "Schedule",
+      aria: "Schedule request",
+      createTitle: "Create the schedule “{name}”?",
+      updateTitle: "Change the schedule “{name}”?",
+      name: "Name",
+      instruction: "What it does",
+      repeats: "Repeats",
+      zone: "Time zone",
+      next: "Next run",
+      state: "State",
+      on: "On",
+      paused: "Paused",
+      none: "—",
+      permissions: "Mail and calendar without asking",
+      permissionsIntro:
+        "The assistant also asks to let “{name}” do these on its own. Untick anything you don't want; unticked actions keep asking you.",
+      approve: "Approve",
+      approveAria: "Approve schedule request {id}",
+      rejectAria: "Decline schedule request {id}",
+    },
     google: {
       eyebrow: "Google",
       gmail: "Gmail",
@@ -462,6 +483,12 @@ export const chat = {
     badgeMoved: "Moved",
     badgeNotMoved: "Not moved",
     badgeFailed: "Failed",
+  },
+  scheduleStep: {
+    list: "Schedules",
+    create: "Create schedule",
+    update: "Change schedule",
+    delete: "Delete schedule",
   },
   trashStep: {
     label: "Paper basket",

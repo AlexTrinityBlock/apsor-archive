@@ -231,6 +231,27 @@ export const chat = {
     compaction: "（已总结这段对话）",
   },
   approval: {
+    schedule: {
+      eyebrow: "定时任务",
+      aria: "定时任务请求",
+      createTitle: "要创建定时任务“{name}”吗？",
+      updateTitle: "要修改定时任务“{name}”吗？",
+      name: "名称",
+      instruction: "要做什么",
+      repeats: "重复",
+      zone: "时区",
+      next: "下次运行",
+      state: "状态",
+      on: "开启",
+      paused: "已暂停",
+      none: "—",
+      permissions: "无需询问的邮件与日历操作",
+      permissionsIntro:
+        "助理还请求让“{name}”自行做这些事。不想要的请取消勾选；未勾选的操作仍会先问你。",
+      approve: "批准",
+      approveAria: "批准定时任务请求 {id}",
+      rejectAria: "拒绝定时任务请求 {id}",
+    },
     google: {
       eyebrow: "Google",
       gmail: "Gmail",
@@ -444,6 +465,12 @@ export const chat = {
     badgeMoved: "已移动",
     badgeNotMoved: "未移动",
     badgeFailed: "失败",
+  },
+  scheduleStep: {
+    list: "定时任务",
+    create: "创建定时任务",
+    update: "修改定时任务",
+    delete: "删除定时任务",
   },
   trashStep: {
     label: "纸篓",

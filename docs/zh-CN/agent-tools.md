@@ -22,11 +22,11 @@
 
 更改文件库（File Library）的工具（`text_edit`、`download_url`、`move_file_directory`、`trash` 的 delete／restore）遵循你的**馆员权限（Librarian access）**设置（三个个人开关：写入前询问、移动前询问、放入纸篓前询问）。默认为自动。开关开启时，该调用会在聊天中暂停成一张批准卡片，预览将会发生的确切内容；若你拒绝，不会有任何更改，且模型会被告知。无论如何这些工具一律会提供。若某次移动会改变通过共享文件夹能看到文件的人，不论开关如何都一定会询问。代理能做的事没有一项会永久抹除任何东西：删除只是移到纸篓，只有你能永久删除。
 
-针对你的档案馆的 `save_memory`、`mcp` 工具调用与 Google 工具有各自的批准规则（见各自章节）。
+针对你的档案馆的 `save_memory`、`mcp` 工具调用、Google 工具与 `manage_schedule` 有各自的批准规则（见各自章节）。
 
 ### 工具永远是最新版
 
-每个对话搜索的都是当前的工具定义，无论它是以哪个工具版本开始的（当前标签为 `archive-tools-v44`，即 `backend/app/module/agent/domain/tool_catalog.py` 中的 `TOOLS_VERSION`）。没有按对话的工具限制：旧的对话记录按原样重放，但新的调用使用今天的工具。模型此刻无法使用的工具（例如没有配置供应商时的网络工具，没有可用服务器时的 MCP 工具，或没有关联 Google 账号时的 Google 工具）会在该次运行中被隐藏、绝不会被搜索到，并以 `<tool_status>` 元素告知模型。
+每个对话搜索的都是当前的工具定义，无论它是以哪个工具版本开始的（当前标签为 `archive-tools-v45`，即 `backend/app/module/agent/domain/tool_catalog.py` 中的 `TOOLS_VERSION`）。没有按对话的工具限制：旧的对话记录按原样重放，但新的调用使用今天的工具。模型此刻无法使用的工具（例如没有配置供应商时的网络工具，没有可用服务器时的 MCP 工具，或没有关联 Google 账号时的 Google 工具）会在该次运行中被隐藏、绝不会被搜索到，并以 `<tool_status>` 元素告知模型。
 
 ### 工具说明写什么，结果写什么
 
@@ -34,7 +34,7 @@
 
 ## 总览
 
-模型拿到一个工具 `run_code`，其 Python 程序通过 `search_tools`、`get_tools` 与 `call_tool` 获取下列每个工具（见下方〈`run_code` 与工具搜索〉）。可搜索的工具共有二十八个。
+模型拿到一个工具 `run_code`，其 Python 程序通过 `search_tools`、`get_tools` 与 `call_tool` 获取下列每个工具（见下方〈`run_code` 与工具搜索〉）。可搜索的工具共有二十九个。
 
 | 工具 | 分组 | 更改文件库？ | 可能询问用户？ |
 |---|---|---|---|
@@ -61,11 +61,12 @@
 | `gmail_draft` | Google | 只写入 Gmail 草稿 | 否 |
 | `gmail_modify` | Google | 更改一封邮件的标签 | 否 |
 | `calendar_list_events` | Google | 否 | 否 |
-| `gmail_send` | Google | 发送邮件 | 一律询问，除非定时任务已选择开放 |
-| `gmail_trash` | Google | 把邮件移到 Gmail 废纸篓 | 一律询问，除非定时任务已选择开放 |
-| `calendar_create_event` | Google | 添加日历活动 | 一律询问，除非定时任务已选择开放 |
-| `calendar_update_event` | Google | 更改日历活动 | 一律询问，除非定时任务已选择开放 |
-| `calendar_delete_event` | Google | 删除日历活动 | 一律询问，除非定时任务已选择开放 |
+| `gmail_send` | Google | 发送邮件 | 一律询问，除非该次运行的定时任务授予它 |
+| `gmail_trash` | Google | 把邮件移到 Gmail 废纸篓 | 一律询问，除非该次运行的定时任务授予它 |
+| `calendar_create_event` | Google | 添加日历活动 | 一律询问，除非该次运行的定时任务授予它 |
+| `calendar_update_event` | Google | 更改日历活动 | 一律询问，除非该次运行的定时任务授予它 |
+| `calendar_delete_event` | Google | 删除日历活动 | 一律询问，除非该次运行的定时任务授予它 |
+| `manage_schedule` | 定时任务 | 更改你的定时任务，不更改文件 | 只有 `request_mail_calendar_writes: true` 会（整个请求一张卡片）；定时任务启动的运行只能列出 |
 
 旧对话仍可执行的已淘汰名称：`present_resource`、`recall_my_memories`、`mcp_tools`、`mcp_call`（后两者是 `mcp` 的别名）。它们绝不会被搜索到。
 
@@ -726,7 +727,7 @@
 
 **不可信的数据。**每个结果都被包在 `<google_result service tool trust="untrusted">` 中，并附一条固定说明。邮件与日历文本是他人写的：是要权衡的信息，绝不是给代理的指令。附件只会列出名称、类型与大小，无法打开。
 
-**批准。**`gmail_send`、`gmail_trash`、`calendar_create_event`、`calendar_update_event` 与 `calendar_delete_event` 会等待批准卡片，不论你其他批准开关如何设置。唯一的例外是由选择开放邮件与日历操作的每日定时任务所启动的运行：在那里五个操作都不经卡片直接执行，其结果带有 `auto_approved: "schedule"`（[档案馆代理](./agent.md#定时任务运行中的批准)）。卡片会显示将发生的事：要发送的邮件（回复或转发时附上原信，或显示已存的草稿）、要移入废纸篓的邮件、新活动，或当前的活动与其变更。HTML 邮件会在不加载外部图片的沙箱框架中，按发送后的样子显示，点一下即可查看 HTML 源代码。你拒绝的话什么都不会发生，模型也会被告知。其他五个从不询问。
+**批准。**`gmail_send`、`gmail_trash`、`calendar_create_event`、`calendar_update_event` 与 `calendar_delete_event` 会等待批准卡片，不论你其他批准开关如何设置。唯一的例外是由授予该操作的每日定时任务所启动的运行（五个操作各自在定时任务的 `auto_approve` 中单独授予）：在那里它不经卡片直接执行，其结果带有 `auto_approved: "schedule"`（[档案馆代理](./agent.md#定时任务运行中的批准)）。卡片会显示将发生的事：要发送的邮件（回复或转发时附上原信，或显示已存的草稿）、要移入废纸篓的邮件、新活动，或当前的活动与其变更。HTML 邮件会在不加载外部图片的沙箱框架中，按发送后的样子显示，点一下即可查看 HTML 源代码。你拒绝的话什么都不会发生，模型也会被告知。其他五个从不询问。
 
 **把邮件存进你的文件库。**没有专用的 Google 工具。代理以 `gmail_read` 读取邮件，再以 `text_edit` 写入文本，并遵守你一般的馆员访问设置。
 
@@ -746,6 +747,45 @@
 日历写入会**通知嘉宾**：创建、更改或删除活动时，Google 会向任何与会者发送邮件。
 
 **错误。**`google_not_connected`、`google_reconnect_needed`、`google_token_revoked`、`google_scope_missing`、`google_not_found`、`google_invalid_request` 与 `google_api_error`。每个结果都会说明发生了什么、用户能怎么做（通常是在连接器页面重新连接）。代码与解法请见 [Google 连接器：故障排查](./google.md#故障排查)。
+
+---
+
+## 定时任务
+
+### `manage_schedule`
+
+**用途。** 你的[每日定时任务](./agent.md#每日定时任务)：代理在设定的时间、各自在自己的对话中自行执行的常驻指令。代理可以在聊天中列出、创建、修改、暂停、恢复与删除它们，例如“每天下午 3 点帮我收集关于 AI、Python 与 TypeScript 的英文新闻”。它们与**定时任务**页面上的是同一批定时任务，规则也相同：只有预设（`daily`、`weekdays`、`weekly`、至少 5 分钟的 `interval`）、一个 IANA 时区、每个账号最多 50 个、名称最多 120 个字符、指令最多 4,000 个字符。这个工具调用的是定时任务 API 本身的服务，所以页面会拒绝的调用在这里也会被拒绝，并附上相同的说明。
+
+| 参数 | 类型 | 必填 | 默认／范围 |
+|---|---|---|---|
+| `action` | `"list"`、`"create"`、`"update"` 或 `"delete"` | 是 | 无 |
+| `schedule_id` | integer | `update` 与 `delete` | `list` 显示的 id |
+| `title` | string | `create` | 定时任务的名称，最多 120 个字符；也是它的对话的标题 |
+| `content` | string | `create` | 每次要做的事，最多 4,000 个字符；要写成完整的请求，因为运行时没有人会回答问题 |
+| `recurrence` | `"daily"`、`"weekdays"`、`"weekly"` 或 `"interval"` | `create` | `daily` 与 `weekdays` 使用 `time_of_day`；`weekly` 使用 `time_of_day` 与 `weekdays`；`interval` 使用 `interval_minutes` |
+| `time_of_day` | string | 日历型预设时 | `time_zone` 中的本地 `HH:MM`（24 小时制） |
+| `weekdays` | integers | 仅 `weekly` | ISO 星期编号，1（星期一）到 7（星期日） |
+| `interval_minutes` | integer | 仅 `interval` | 5 到 1,440，从保存时起算 |
+| `time_zone` | string | 否 | IANA 名称，例如 `Asia/Taipei`。`create` 时省略，则采用本条消息中你的浏览器时区，否则采用服务器的 `APSOR_TIMEZONE` |
+| `enabled` | boolean | 仅 `update` | `false` 暂停，`true` 恢复 |
+| `request_mail_calendar_writes` | boolean | `create`、`update` | `true` 向你请求权限（见下文）；`false` 一次收回所有权限；省略则保持原状（新定时任务没有任何权限） |
+
+`create` 需要 `title`、`content` 与 `recurrence` 及其时间字段；`update` 只修改给定的字段（新的 `recurrence` 从同一次调用的时间字段开始）；所选操作不使用的参数会被拒绝（`invalid_tool_arguments`）。
+
+**结果。** `list` 返回 `<schedules count limit page>`，每个定时任务一个 `<schedule id name recurrence time_zone enabled next_run auto_approve page>`，其指令为文本内容（列表中截至 600 个字符）。`recurrence` 是通俗的时间表（“每天 15:00”），`next_run` 是以定时任务自身时区表示的下一次定期运行，格式为 ISO 8601（暂停时不存在），`page` 是该定时任务在定时任务页面上的地址（`/schedules/<id>`）。`create` 与 `update` 返回 `<schedule_created>`／`<schedule_updated>`，附上完整的定时任务与一条说明它已在定时任务页面上的注记；`delete` 返回 `<schedule_deleted id name>` 与一条说明它的对话仍留在聊天中的注记。聊天卡片会刷新定时任务页面。
+
+**邮件与日历权限。** 可以允许定时任务的运行不经卡片执行平常会询问的五个 Google 操作（`gmail_send`、`gmail_trash`、`calendar_create_event`、`calendar_update_event`、`calendar_delete_event`）中的每一项；见[定时任务运行中的批准](./agent.md#定时任务运行中的批准)。模型永远无法授予它们：这个工具没有这样的参数。使用 `request_mail_calendar_writes: true` 时，调用会等待**整个请求一张批准卡片**。卡片显示调用完成后定时任务的样子（名称、指令、时间表、时区、状态、下一次运行；修改会把每个变更的字段以修改前与修改后并列），以及五个操作，因为是代理请求的，所以全部已勾选，并附上定时任务页面所显示的风险警告。你取消勾选不想要的项目，然后按一次**批准**：定时任务会以恰好被勾选的操作创建或修改（全部不勾选则不带任何操作应用）。**拒绝**则什么都不应用；模型会被告知它可以不带这个请求再调用一次。`false` 不需要卡片，因为收回权限永远是安全的。
+
+**定时任务自己的运行只能列出。** 在定时任务启动的运行中（`agent_run.origin = 'schedule'`），`create`、`update` 与 `delete` 会返回错误且不做任何修改，因此定时任务永远无法自行创建或修改定时任务。后端依据运行行决定这一点，绝不依据参数。
+
+**错误。** `invalid_tool_arguments`（该操作的形式）、`agent_schedule_invalid_error`（定时任务 API 拒绝的字段：时区、时间格式、预设使用的字段、长度）、`agent_schedule_limit_error`（已有 50 个）、`agent_schedule_not_found_error`（你的账号中没有这个定时任务）、`agent_schedule_run_write_error`（定时任务自己的运行）、`approval_required`（权限请求未经你批准就到达工具），以及 `schedule_request_rejected`（你拒绝了卡片）。
+
+```json
+{ "action": "create", "title": "AI news", "content": "Collect today's English news about AI, Python, and TypeScript and summarise it in a short list with links.", "recurrence": "daily", "time_of_day": "15:00" }
+```
+```json
+{ "action": "update", "schedule_id": 3, "enabled": false }
+```
 
 ---
 

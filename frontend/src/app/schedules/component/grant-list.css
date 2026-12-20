@@ -1,0 +1,99 @@
+/* The Google actions a schedule may take without asking: one column at every
+   width, one full-width row per action, subtle dividers, 44px tap targets. */
+
+.grant-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.grant-list__warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+  color: var(--mono-muted);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.grant-list__warning .icon {
+  flex: none;
+  margin-top: 2px;
+}
+
+.grant-list__bar {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.grant-list__toggle {
+  min-height: 44px;
+  padding: 0 4px;
+  border: 0;
+  background: none;
+  color: var(--mono-ink);
+  font: inherit;
+  font-size: 13px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.grant-list__toggle:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+.grant-list__rows {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.grant-list__rows > li + li {
+  border-top: 0.7px solid var(--mono-grid);
+}
+
+.grant-list__row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  width: 100%;
+  min-height: 44px;
+  padding: 10px 2px;
+  cursor: pointer;
+}
+
+.grant-list__row.is-static {
+  cursor: default;
+}
+
+.grant-list__row input {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  margin: 2px 0 0;
+}
+
+.grant-list__text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.grant-list__text strong {
+  color: var(--mono-ink);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.grant-list__hint {
+  color: var(--mono-muted);
+  font-size: 12.5px;
+  line-height: 1.45;
+}

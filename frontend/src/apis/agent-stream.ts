@@ -238,6 +238,8 @@ export interface StreamAgentCompactionOptions {
 export interface StreamAgentApprovalOptions {
   readonly approvalId: number;
   readonly decision: "approve" | "reject";
+  /** A schedule request's approval only: the Google actions the person ticked. */
+  readonly grants?: readonly string[];
   readonly signal?: AbortSignal;
   readonly onEvent: (event: AgentStreamEvent) => void;
 }
@@ -816,12 +818,13 @@ export async function streamAgentCompaction({
 export async function streamAgentApproval({
   approvalId,
   decision,
+  grants,
   signal,
   onEvent,
 }: StreamAgentApprovalOptions): Promise<void> {
   await openAgentStream({
     path: `/api/v1/agent/approvals/${approvalId}/${decision}`,
-    body: {},
+    body: decision === "approve" && grants !== undefined ? { grants: [...grants] } : {},
     signal,
     onEvent,
   });

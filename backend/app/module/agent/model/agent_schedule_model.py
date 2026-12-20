@@ -2,7 +2,7 @@
 
 One row is one schedule of one account: a name, the instruction, a recurrence
 preset (``daily``, ``weekdays``, ``weekly``, ``interval``; never cron), an IANA
-time zone, and the per-schedule Google opt-in. The worker's schedule
+time zone, and the per-schedule Google opt-ins (``auto_approve``). The worker's schedule
 dispatcher claims due rows across owners with a lease and an attempt token
 (``FOR UPDATE SKIP LOCKED``), then, in the owner's own session and one
 transaction, appends a notification entry to the schedule's conversation,
@@ -33,7 +33,7 @@ from sqlalchemy import (
     UniqueConstraint,
     text,
 )
-from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.infrastructure.database.base import Base
@@ -70,6 +70,11 @@ class AgentScheduleModel(Base):
         CheckConstraint("char_length(time_zone) BETWEEN 1 AND 64", name="time_zone_length"),
         CheckConstraint("locale IN ('en', 'zh-TW', 'zh-CN')", name="locale_valid"),
         CheckConstraint("enabled = (next_run_at IS NOT NULL)", name="next_run_when_enabled"),
+        CheckConstraint(
+            "auto_approve <@ ARRAY['gmail_send', 'gmail_trash', 'calendar_create_event', "
+            "'calendar_update_event', 'calendar_delete_event']::text[]",
+            name="auto_approve_valid",
+        ),
         Index(
             "ix_agent_schedule_due",
             "next_run_at",
@@ -110,11 +115,14 @@ class AgentScheduleModel(Base):
     enabled: Mapped[bool] = mapped_column(
         Boolean, nullable=False, default=True, server_default=text("true")
     )
-    # The opt-in: in this schedule's runs, the Google actions that normally
-    # ask for approval run without a card. Read by the backend from the run's
-    # ``schedule_id``, never from a model argument.
-    allow_mail_calendar_writes: Mapped[bool] = mapped_column(
-        Boolean, nullable=False, default=False, server_default=text("false")
+    # The opt-ins: in this schedule's runs, the Google actions named here (by
+    # tool: gmail_send, gmail_trash, calendar_create_event,
+    # calendar_update_event, calendar_delete_event) run without an approval
+    # card. Read by the backend from the run's ``schedule_id``, never from a
+    # model argument; only the person sets them (the Schedules page, or an
+    # approval card of the agent's request).
+    auto_approve: Mapped[list[str]] = mapped_column(
+        ARRAY(Text), nullable=False, default=list, server_default=text("'{}'::text[]")
     )
     conversation_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     # The next regular occurrence (NULL while the schedule is paused).

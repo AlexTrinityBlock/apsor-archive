@@ -34,6 +34,18 @@ class ScheduleRunState:
     error_code: str | None
 
 
+@dataclass(frozen=True)
+class ScheduleRunFacts:
+    """What the agent's schedule tool needs from the run making the call.
+
+    ``origin`` is the run row's own (``user``, ``wakeup``, or ``schedule``);
+    ``client_timezone`` is the browser zone stored on the run's message, if any.
+    """
+
+    origin: str
+    client_timezone: str | None
+
+
 class AgentScheduleQueueProtocol(Protocol):
     """Cross-owner schedule claims; maintenance session, ids only."""
 
@@ -68,6 +80,8 @@ class AgentScheduleRepositoryProtocol(Protocol):
     async def expire_schedule_runs(self, schedule_id: int, *, now: datetime) -> list[int]: ...
 
     async def run_states(self, run_ids: Sequence[int]) -> dict[int, ScheduleRunState]: ...
+
+    async def run_facts(self, run_id: int) -> ScheduleRunFacts | None: ...
 
     async def held(
         self, schedule_id: int, token: str, *, lock: bool
@@ -104,5 +118,6 @@ __all__ = [
     "AgentScheduleRepositoryProtocol",
     "ClaimedSchedule",
     "ScheduleConversationFactory",
+    "ScheduleRunFacts",
     "ScheduleRunState",
 ]

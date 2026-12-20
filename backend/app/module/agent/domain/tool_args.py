@@ -10,6 +10,12 @@ from pydantic.json_schema import SkipJsonSchema
 from pydantic_core import PydanticCustomError
 
 from app.module.agent.domain.calculation_domain import MAX_EXPRESSION_CHARS
+from app.module.agent.domain.schedule_domain import (
+    MAX_INSTRUCTION_CHARS,
+    MAX_NAME_CHARS,
+    MAX_TIME_ZONE_CHARS,
+    MIN_INTERVAL_MINUTES,
+)
 from app.shared.companion_action import CompanionAction
 from app.shared.file_grep import (
     GREP_MAX_CHARS,
@@ -1069,4 +1075,110 @@ class MoveFileDirectoryArgs(_ToolArgs):
             raise ValueError(
                 "Pass exactly one of from_path (a file or folder) or from_file_id (one file)."
             )
+        return self
+
+
+# The arguments each manage_schedule action takes besides ``action``.
+_SCHEDULE_TIMING_FIELDS = frozenset(
+    {"recurrence", "time_of_day", "weekdays", "interval_minutes", "time_zone"}
+)
+_SCHEDULE_FIELDS: dict[str, frozenset[str]] = {
+    "list": frozenset(),
+    "create": frozenset({"title", "content", "request_mail_calendar_writes"})
+    | _SCHEDULE_TIMING_FIELDS,
+    "update": frozenset(
+        {"schedule_id", "title", "content", "enabled", "request_mail_calendar_writes"}
+    )
+    | _SCHEDULE_TIMING_FIELDS,
+    "delete": frozenset({"schedule_id"}),
+}
+
+
+class ManageScheduleArgs(_ToolArgs):
+    """Arguments for the person's schedules (archive-tools-v45).
+
+    Only the shape per action is checked here; the field rules (lengths, the
+    time zone, which time fields a recurrence takes, the limit) are the
+    Schedules API's own, applied when the call runs.
+    """
+
+    action: Literal["list", "create", "update", "delete"] = Field(
+        description=(
+            "create: title, content, recurrence and its time fields. update: "
+            "schedule_id and only the fields to change. delete: schedule_id."
+        ),
+    )
+    schedule_id: int | None = Field(
+        default=None, gt=0, description="update and delete: the id list shows."
+    )
+    title: str | None = Field(
+        default=None,
+        max_length=MAX_NAME_CHARS,
+        description="A short name; also its conversation's title.",
+    )
+    content: str | None = Field(
+        default=None,
+        max_length=MAX_INSTRUCTION_CHARS,
+        description="The complete task for each run; nobody is there to answer questions.",
+    )
+    recurrence: Literal["daily", "weekdays", "weekly", "interval"] | None = Field(
+        default=None,
+        description=(
+            "daily and weekdays (Mon-Fri) take time_of_day; weekly also weekdays; "
+            "interval takes interval_minutes."
+        ),
+    )
+    time_of_day: str | None = Field(
+        default=None, max_length=8, description="Local HH:MM (24-hour)."
+    )
+    weekdays: list[int] | None = Field(
+        default=None,
+        max_length=7,
+        description="ISO days, 1 is Monday ... 7 is Sunday.",
+    )
+    interval_minutes: int | None = Field(
+        default=None,
+        description=f"Minutes between runs, {MIN_INTERVAL_MINUTES} to 1440.",
+    )
+    time_zone: str | None = Field(
+        default=None,
+        max_length=MAX_TIME_ZONE_CHARS,
+        description="IANA zone such as Asia/Taipei; omit for the person's own.",
+    )
+    enabled: bool | None = Field(
+        default=None, description="update only: false pauses, true resumes."
+    )
+    request_mail_calendar_writes: bool | None = Field(
+        default=None,
+        description=(
+            "true asks the person, on one card for the whole request, to let its runs "
+            "send or trash mail and change calendar events without asking; nothing is "
+            "saved until they decide. false removes those permissions. Ask only when "
+            "the task needs them unattended."
+        ),
+    )
+
+    @field_validator("schedule_id", "interval_minutes", mode="before")
+    @classmethod
+    def _number_not_bool(cls, value: object) -> object:
+        if isinstance(value, bool):
+            raise ValueError("must be a whole number, not true or false.")
+        return value
+
+    @model_validator(mode="after")
+    def _fields_for_action(self) -> Self:
+        allowed = _SCHEDULE_FIELDS[self.action]
+        given = {name for name in ManageScheduleArgs.model_fields if name != "action"}
+        given = {name for name in given if getattr(self, name) is not None}
+        extra = sorted(given - allowed)
+        if extra:
+            raise ValueError(f"{', '.join(extra)} is not used by action {self.action!r}.")
+        if self.action in {"update", "delete"} and self.schedule_id is None:
+            raise ValueError(f"{self.action} needs schedule_id; list shows each schedule's id.")
+        if self.action == "create":
+            missing = [name for name in ("title", "content", "recurrence") if name not in given]
+            if missing:
+                raise ValueError(f"create needs {', '.join(missing)}.")
+        if self.action == "update" and given == {"schedule_id"}:
+            raise ValueError("update needs at least one field to change besides schedule_id.")
         return self

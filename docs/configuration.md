@@ -1405,7 +1405,7 @@ When background work the agent started (a `download_url` download) finishes, the
 
 #### Agent schedules
 
-Each account can keep up to 50 schedules that the worker fires at set times as headless runs ([the agent](./agent.md#daily-schedules)). The recurrence, time zone, and Google opt-in are per schedule, set on the Schedules page; timing of the loop is per deployment.
+Each account can keep up to 50 schedules that the worker fires at set times as headless runs ([the agent](./agent.md#daily-schedules)). The recurrence, time zone, and per-action Google opt-ins are per schedule, set on the Schedules page (or through the agent's `manage_schedule`, which can only ask for the opt-ins); timing of the loop is per deployment.
 
 | Variable | Default | Meaning |
 |---|---|---|

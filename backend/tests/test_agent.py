@@ -87,7 +87,7 @@ READ_USAGE = {
     "prompt_cache_miss_tokens": 7,
 }
 PROMPT_VERSION = "archive-agent-v35"
-TOOLS_VERSION = "archive-tools-v44"
+TOOLS_VERSION = "archive-tools-v45"
 PAGE_KEY = "/library"
 PAGE_PATH = "/library"
 PAGE_TITLE = "File Library"
@@ -113,6 +113,7 @@ TOOL_NAMES = [
     "web_fetch",
     "companion_action",
     "mcp",
+    "manage_schedule",
     "gmail_search",
     "gmail_read",
     "gmail_draft",

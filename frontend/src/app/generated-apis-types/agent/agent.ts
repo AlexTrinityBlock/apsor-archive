@@ -25,6 +25,7 @@ import type {
 
 import type {
   AgentActiveRunSchema,
+  AgentApprovalDecisionSchema,
   AgentConversationCreateSchema,
   AgentConversationDetailSchema,
   AgentConversationForkSchema,
@@ -96,16 +97,34 @@ export const getApproveAgentApprovalUrl = (approvalId: number,) => {
 
 /**
  * Execute the approved write once and resume the waiting run.
+ *
+ * ``grants`` is accepted only for a schedule request (``manage_schedule``):
+ * the Google actions the person ticked; any other approval refuses it.
  * @summary Approve Approval
  */
-export const approveAgentApproval = async (approvalId: number, options?: Parameters<typeof apiFetch>[1]): Promise<AgentTurnResultSchema | string> => {
+export const approveAgentApproval = async (approvalId: number,
+    agentApprovalDecisionSchemaNull?: AgentApprovalDecisionSchema | null, options?: Parameters<typeof apiFetch>[1]): Promise<AgentTurnResultSchema | string> => {
 
-  return apiFetch<AgentTurnResultSchema | string>(getApproveAgentApprovalUrl(approvalId),
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return apiFetch<AgentTurnResultSchema | string>(getApproveAgentApprovalUrl(approvalId),
   {
     ...options,
-    method: 'POST'
-
-
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(agentApprovalDecisionSchemaNull)
   }
 );}
 
@@ -130,9 +149,9 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
 
       const mutationFn: MutationFunction<Awaited<ReturnType<typeof approveAgentApproval>>, ApproveAgentApprovalMutationVariables> = (props) => {
-          const {approvalId} = props ?? {};
+          const {approvalId,data} = props ?? {};
 
-          return  approveAgentApproval(approvalId,requestOptions)
+          return  approveAgentApproval(approvalId,data,requestOptions)
         }
 
 
@@ -143,9 +162,9 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
   return  { mutationFn, ...mutationOptions }}
 
     export type ApproveAgentApprovalMutationResult = NonNullable<Awaited<ReturnType<typeof approveAgentApproval>>>
-
+    export type ApproveAgentApprovalMutationBody = AgentApprovalDecisionSchema | null | undefined
     export type ApproveAgentApprovalMutationError = HTTPValidationError
-    export type ApproveAgentApprovalMutationVariables = {approvalId: number}
+    export type ApproveAgentApprovalMutationVariables = {approvalId: number;data?: AgentApprovalDecisionSchema | null}
 
     /**
  * @summary Approve Approval

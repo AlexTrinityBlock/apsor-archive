@@ -7,6 +7,7 @@ import {
   draftFromSchedule,
   draftMinutes,
   draftPayload,
+  normalizeGrants,
   firstInvalidField,
   isDraftDirty,
   lastRunState,
@@ -47,7 +48,7 @@ function schedule(patch: Partial<AgentScheduleSchema> = {}): AgentScheduleSchema
     time_zone: "Asia/Taipei",
     locale: "en",
     enabled: true,
-    allow_mail_calendar_writes: false,
+    auto_approve: [],
     conversation_id: null,
     next_run_at: null,
     run_now_requested_at: null,
@@ -181,12 +182,24 @@ describe("payload and drafts", () => {
       interval_minutes: null,
       time_zone: "Asia/Taipei",
       locale: "zh-TW",
-      allow_mail_calendar_writes: false,
+      auto_approve: [],
     });
     const weekly = draftPayload(draft({ preset: "weekly", days: [5, 1, 3] }), "en");
     expect(weekly.weekdays).toEqual([1, 3, 5]);
     const interval = draftPayload(draft({ preset: "interval", every: "2", unit: "hours" }), "en");
     expect([interval.time_of_day, interval.weekdays, interval.interval_minutes]).toEqual([null, null, 120]);
+  });
+
+  test("grants travel in a fixed order and open from the schedule", () => {
+    const payload = draftPayload(draft({ grants: ["calendar_delete_event", "gmail_send"] }), "en");
+    expect(payload.auto_approve).toEqual(["gmail_send", "calendar_delete_event"]);
+    expect(newDraft(NOW, "Asia/Taipei").grants).toEqual([]);
+    const opened = draftFromSchedule(schedule({ auto_approve: ["gmail_trash"] }), NOW);
+    expect(opened.grants).toEqual(["gmail_trash"]);
+    expect(normalizeGrants(["x", "gmail_trash", "gmail_send", "gmail_send"])).toEqual([
+      "gmail_send",
+      "gmail_trash",
+    ]);
   });
 
   test("a new draft pre-checks today in the zone", () => {

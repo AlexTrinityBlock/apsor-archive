@@ -21,9 +21,17 @@ from app.module.agent.domain.agent_domain import (
     RUN_WAITING,
 )
 from app.module.agent.domain.schedule_domain import EXPIRED_SCHEDULE_DELETED
-from app.module.agent.model.agent_model import AgentConversationModel, AgentRunModel
+from app.module.agent.model.agent_model import (
+    AgentConversationModel,
+    AgentEntryModel,
+    AgentRunModel,
+)
 from app.module.agent.model.agent_schedule_model import AgentScheduleModel
-from app.module.agent.protocol.schedule_protocol import ClaimedSchedule, ScheduleRunState
+from app.module.agent.protocol.schedule_protocol import (
+    ClaimedSchedule,
+    ScheduleRunFacts,
+    ScheduleRunState,
+)
 from app.module.agent.repository.agent_repository import cancel_waiting_run
 
 # ``app_user`` is an auth table outside RLS; the claim reads the owner's role
@@ -191,6 +199,28 @@ class AgentScheduleRepository:
             int(row.id): ScheduleRunState(status=str(row.status), error_code=row.error_code)
             for row in rows
         }
+
+    async def run_facts(self, run_id: int) -> ScheduleRunFacts | None:
+        """The run's origin and the browser zone on its message; ``None`` when not found."""
+        row = (
+            await self.session.execute(
+                select(AgentRunModel.origin, AgentEntryModel.data)
+                .outerjoin(
+                    AgentEntryModel,
+                    (AgentEntryModel.id == AgentRunModel.user_entry_id)
+                    & (AgentEntryModel.user_id == AgentRunModel.user_id),
+                )
+                .where(AgentRunModel.id == run_id, AgentRunModel.user_id == self.user_id)
+            )
+        ).first()
+        if row is None:
+            return None
+        data = row.data if isinstance(row.data, dict) else {}
+        zone = data.get("client_timezone")
+        return ScheduleRunFacts(
+            origin=str(row.origin),
+            client_timezone=zone if isinstance(zone, str) and zone else None,
+        )
 
     # ----- the dispatcher ----------------------------------------------
 

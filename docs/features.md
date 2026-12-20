@@ -1390,8 +1390,8 @@ after root has set up a Google OAuth client once. Linking enables two things:
 - **Ten agent tools** for Gmail and Google Calendar. Searching and reading mail,
   drafting, labelling and archiving, and listing events run at once. Sending
   mail, moving mail to the Trash, and creating, changing, or deleting an
-  event wait for your approval card (a schedule can opt out for its own runs;
-  see below). Mail is never permanently deleted, forwarding sends the text
+  event wait for your approval card (a schedule can let its own runs skip the
+  card, action by action; see below). Mail is never permanently deleted, forwarding sends the text
   only, and calendar changes notify guests.
 
 Mail and calendar content reaches the agent marked as untrusted data, and the
@@ -1415,11 +1415,20 @@ and follow daylight-saving changes. An account can keep up to 50 schedules.
 - The agent has its usual tools. Approvals work as always: a run that needs
   your decision waits with its card. If the schedule runs again first, the
   card expires and the new run starts.
-- **Mail and calendar opt-in.** A schedule can be allowed to send and trash
-  mail and create, change, and delete calendar events **without asking**. It
-  is off by default, applies only to that schedule's own runs, and every such
-  action is marked "ran without asking" in the conversation. Emails the agent
-  reads could try to trick it, so turn it on only when you need it.
+- **Mail and calendar opt-ins.** A schedule can be allowed to take each of
+  five actions **without asking**, one checkbox each: send mail, move mail to
+  the Trash, and add, change, or delete calendar events. All are off by
+  default, apply only to that schedule's own runs, and every such action is
+  marked "ran without asking" in the conversation. Emails the agent reads could
+  try to trick it, so tick only what you need.
+- **Ask the agent.** In any chat you can ask the agent to set up, change,
+  pause, or delete a schedule ("every afternoon at 3, collect English news
+  about AI, Python, and TypeScript for me"); it uses your time zone unless you
+  name another. It can never give a schedule mail or calendar permissions by
+  itself: it can only ask, and you see one card with the whole schedule and
+  the five actions, ticked; untick what you don't want and approve once, or
+  decline and nothing is saved. A schedule's own runs cannot create or change
+  schedules.
 - **Run now** runs a schedule once right away, even while it is paused,
   without moving its next run. The detail page shows the next run, the last
   run, and the last ten runs.
