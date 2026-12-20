@@ -36,6 +36,7 @@ from app.module.agent.domain.compaction_domain import build_compaction_draft
 from app.module.agent.domain.system_entry_domain import default_sections
 from app.module.agent.domain.tool_catalog import PROMPT_VERSION
 from app.module.agent.domain.xml_domain import TRUNCATION_MARKER
+from tests.prompt_seed_history import v35_sections
 
 BACKEND = Path(__file__).resolve().parents[1]
 BUDGET_MIGRATION = "alembic/versions/b7d3f9a2c5e8_compaction_budget_share.py"
@@ -226,11 +227,19 @@ def test_compaction_marks_a_clipped_latest_request() -> None:
 
 
 def test_prompt_tells_the_model_to_read_a_truncated_original() -> None:
-    assert PROMPT_VERSION == "archive-agent-v35"
+    assert PROMPT_VERSION == "archive-agent-v36"
+    # archive-agent-v36 condensed the line; the seed before it carried it verbatim.
+    previous = next(
+        section["body"] for section in v35_sections() if section["title"] == "Instructions"
+    )
+    assert TRUNCATED_RULE in previous
     instructions = next(
         section["body"] for section in default_sections() if section["title"] == "Instructions"
     )
-    assert TRUNCATED_RULE in instructions
+    assert (
+        "If a quoted request is marked truncated and unclear, read the original from the "
+        "conversation history by its entry number before acting." in instructions
+    )
     replacements = _load(PROMPT_MIGRATION, "prompt_v31_rule")._REPLACEMENTS
     assert any(TRUNCATED_RULE in new for _title, _old, new in replacements)
 

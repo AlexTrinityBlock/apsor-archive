@@ -239,7 +239,9 @@ It freezes, in order:
 
 1. The ordered rows of `system_prompt_section` (seeded as Identity,
    Instructions, Examples and Context protocol; the owner may edit, reorder or
-   delete them).
+   delete them). From `archive-agent-v36` the seeded Instructions start by
+   telling the agent to search its tools (`search_tools` inside `run_code`)
+   for every new task, and each context marker is explained once.
 2. The explanation of the per-request `<agent_status>` block, rendered from
    code so it always matches what the program sends.
 3. An optional **user profile** section built from the account's display name
