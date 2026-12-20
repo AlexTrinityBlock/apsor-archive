@@ -265,6 +265,8 @@ export const chat = {
       body: "正文",
       none: "没有收件人",
       noSubject: "没有主题",
+      htmlNote: "按发送后的样子显示。预览中不会加载外部图片。",
+      htmlSource: "HTML 源代码",
       subjectFromOriginal: "沿用原邮件的主题",
       emptyBody: "没有正文。",
       bodyTruncatedOne: "只显示开头；全文共 {count} 个字符。",

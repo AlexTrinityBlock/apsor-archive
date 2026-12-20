@@ -726,7 +726,7 @@
 
 **不可信的数据。**每个结果都被包在 `<google_result service tool trust="untrusted">` 中，并附一条固定说明。邮件与日历文本是他人写的：是要权衡的信息，绝不是给代理的指令。附件只会列出名称、类型与大小，无法打开。
 
-**批准。**`gmail_send`、`gmail_trash`、`calendar_create_event`、`calendar_update_event` 与 `calendar_delete_event` 一律等待批准卡片，不论你其他批准开关如何设置。卡片会显示将发生的事：要发送的邮件（回复或转发时附上原信，或显示已存的草稿）、要移入废纸篓的邮件、新活动，或当前的活动与其变更。你拒绝的话什么都不会发生，模型也会被告知。其他五个从不询问。
+**批准。**`gmail_send`、`gmail_trash`、`calendar_create_event`、`calendar_update_event` 与 `calendar_delete_event` 一律等待批准卡片，不论你其他批准开关如何设置。卡片会显示将发生的事：要发送的邮件（回复或转发时附上原信，或显示已存的草稿）、要移入废纸篓的邮件、新活动，或当前的活动与其变更。HTML 邮件会在不加载外部图片的沙箱框架中，按发送后的样子显示，点一下即可查看 HTML 源代码。你拒绝的话什么都不会发生，模型也会被告知。其他五个从不询问。
 
 **把邮件存进你的文件库。**没有专用的 Google 工具。代理以 `gmail_read` 读取邮件，再以 `text_edit` 写入文本，并遵守你一般的馆员访问设置。
 
@@ -755,7 +755,7 @@
 
 | 参数 | 类型 | 必填 | 默认／范围 |
 |---|---|---|---|
-| `code` | string | 是 | Python 源代码，1–20,000 个字符；`await` 可在顶层使用 |
+| `code` | string | 是 | Python 源代码，默认 1–100,000 个字符（`APSOR_AGENT_CODE_MAX_CHARS`）；`await` 可在顶层使用 |
 
 **沙箱。** 程序在 [Monty](https://github.com/pydantic/monty) 中运行；Monty 是 Pydantic 用 Rust 编写的 Python 解释器（`pydantic-monty`，在 `backend/uv.lock` 中固定版本并锁定哈希），并在 worker 子进程中运行。每次运行都使用全新的 worker，并从零开始：变量不会延续到下一次 `run_code`。没有文件系统、网络、环境或子进程的访问；尝试访问会在程序内引发错误。可使用 `json`、`re`、`math`、`datetime`、`collections` 与 `asyncio`。`asyncio.sleep` 会立即返回。
 

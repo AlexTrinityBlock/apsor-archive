@@ -4,6 +4,7 @@ import { Badge } from "../../component/Badge";
 import { Button } from "../../component/Button";
 import { Icon, type IconName } from "../../component/Icon";
 import { useI18n, type TranslationKey } from "../../i18n";
+import { SandboxedFrame } from "../../viewer/component/SandboxedFrame";
 import type { AgentApprovalSchema } from "../../generated-apis-types/schemas";
 import {
   eventRows,
@@ -202,6 +203,18 @@ function SendBody({ preview }: { readonly preview: SendPreview }) {
   const subject = draft?.subject ?? preview.subject;
   const body = draft?.body ?? preview.body;
   const mode = MODE_KEYS[preview.mode];
+  let bodyView: ReactNode;
+  if (!body) {
+    bodyView = <p className="chat-approval__count">{t("chat.approval.google.emptyBody")}</p>;
+  } else if (preview.html && draft === null) {
+    bodyView = <HtmlBody html={body} name={subject ?? t("chat.approval.google.body")} />;
+  } else {
+    bodyView = (
+      <pre className="chat-approval__arguments chat-google__body" tabIndex={0}>
+        {body}
+      </pre>
+    );
+  }
   return (
     <div className="chat-google">
       {mode ? <p className="chat-approval__label">{t(mode)}</p> : null}
@@ -226,13 +239,7 @@ function SendBody({ preview }: { readonly preview: SendPreview }) {
       ) : (
         <>
           <p className="chat-approval__label">{t("chat.approval.google.body")}</p>
-          {body ? (
-            <pre className="chat-approval__arguments chat-google__body" tabIndex={0}>
-              {body}
-            </pre>
-          ) : (
-            <p className="chat-approval__count">{t("chat.approval.google.emptyBody")}</p>
-          )}
+          {bodyView}
           {preview.bodyTruncated && draft === null ? (
             <p className="chat-approval__count">
               {tp("chat.approval.google.bodyTruncated", preview.bodyChars)}
@@ -241,6 +248,35 @@ function SendBody({ preview }: { readonly preview: SendPreview }) {
         </>
       )}
     </div>
+  );
+}
+
+/**
+ * An HTML mail body rendered as it will look, in the viewer's sandboxed frame
+ * (no scripts reach the app, nothing is fetched, so remote images stay blank),
+ * with the exact source one click away: hidden markup still shows there.
+ */
+function HtmlBody({ html, name }: { readonly html: string; readonly name: string }) {
+  const { t } = useI18n();
+  return (
+    <>
+      <div className="chat-google__html">
+        <SandboxedFrame
+          content={html}
+          kind="html"
+          fileName={name}
+          className="chat-google__frame"
+          initialHeight={240}
+        />
+      </div>
+      <p className="chat-approval__count">{t("chat.approval.google.htmlNote")}</p>
+      <details className="chat-google__source">
+        <summary>{t("chat.approval.google.htmlSource")}</summary>
+        <pre className="chat-approval__arguments chat-google__body" tabIndex={0}>
+          {html}
+        </pre>
+      </details>
+    </>
   );
 }
 

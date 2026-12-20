@@ -726,7 +726,7 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 
 **不可信的資料。**每個結果都被包在 `<google_result service tool trust="untrusted">` 中，並附一則固定說明。郵件與日曆文字是他人寫的：是要權衡的資訊，絕不是給代理的指令。附件只會列出名稱、類型與大小，無法開啟。
 
-**核准。**`gmail_send`、`gmail_trash`、`calendar_create_event`、`calendar_update_event` 與 `calendar_delete_event` 一律等待核准卡片，不論你其他核准開關如何設定。卡片會顯示將發生的事：要寄出的郵件（回覆或轉寄時附上原信，或顯示已存的草稿）、要丟進垃圾桶的郵件、新活動，或目前的活動與其變更。你拒絕的話什麼都不會發生，模型也會被告知。其他五個從不詢問。
+**核准。**`gmail_send`、`gmail_trash`、`calendar_create_event`、`calendar_update_event` 與 `calendar_delete_event` 一律等待核准卡片，不論你其他核准開關如何設定。卡片會顯示將發生的事：要寄出的郵件（回覆或轉寄時附上原信，或顯示已存的草稿）、要丟進垃圾桶的郵件、新活動，或目前的活動與其變更。HTML 郵件會在不載入外部圖片的沙箱框架中，以寄出後的樣子顯示，點一下即可查看 HTML 原始碼。你拒絕的話什麼都不會發生，模型也會被告知。其他五個從不詢問。
 
 **把郵件存進你的檔案庫。**沒有專用的 Google 工具。代理以 `gmail_read` 讀取郵件，再以 `text_edit` 寫入文字，並遵守你一般的館員存取設定。
 
@@ -755,7 +755,7 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 
 | 參數 | 型別 | 必填 | 預設／範圍 |
 |---|---|---|---|
-| `code` | string | 是 | Python 原始碼，1–20,000 個字元；`await` 可在最上層使用 |
+| `code` | string | 是 | Python 原始碼，預設 1–100,000 個字元（`APSOR_AGENT_CODE_MAX_CHARS`）；`await` 可在最上層使用 |
 
 **沙箱。** 程式在 [Monty](https://github.com/pydantic/monty) 中執行；Monty 是 Pydantic 以 Rust 撰寫的 Python 直譯器（`pydantic-monty`，在 `backend/uv.lock` 中固定版本並鎖定雜湊），並在 worker 子行程中執行。每次執行都使用全新的 worker，並從零開始：變數不會延續到下一次 `run_code`。沒有檔案系統、網路、環境或子行程的存取；嘗試存取會在程式內引發錯誤。可使用 `json`、`re`、`math`、`datetime`、`collections` 與 `asyncio`。`asyncio.sleep` 會立即返回。
 

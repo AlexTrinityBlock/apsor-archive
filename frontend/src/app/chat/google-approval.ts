@@ -56,6 +56,8 @@ export interface SendPreview {
   readonly cc: readonly string[];
   readonly subject: string | null;
   readonly body: string;
+  /** The body is HTML: the card renders it in a sandboxed frame. */
+  readonly html: boolean;
   readonly bodyChars: number;
   readonly bodyTruncated: boolean;
   readonly draft: MailDraft | null;
@@ -183,6 +185,7 @@ export function readGooglePreview(approval: AgentApprovalSchema): GooglePreview 
       cc: strings(preview.cc),
       subject: text(preview.subject),
       body,
+      html: preview.html === true,
       bodyChars: numberValue(preview.body_chars) ?? body.length,
       bodyTruncated: preview.body_truncated === true,
       draft: readDraft(preview.draft),

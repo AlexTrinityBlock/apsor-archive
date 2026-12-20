@@ -47,6 +47,23 @@ describe("readGooglePreview", () => {
     });
   });
 
+  test("marks an HTML body so the card renders it", () => {
+    const send = (extra: Record<string, unknown>) =>
+      readGooglePreview(
+        approval("gmail_send", {
+          mode: "google_action",
+          action: "gmail_send",
+          send_mode: "new",
+          to: ["a@example.com"],
+          subject: "News",
+          body: "<h1>Daily</h1>",
+          ...extra,
+        }),
+      ).detail;
+    expect(send({ html: true })).toMatchObject({ kind: "send", html: true, body: "<h1>Daily</h1>" });
+    expect(send({})).toMatchObject({ kind: "send", html: false });
+  });
+
   test("reads a trash with only the id when Google was not asked", () => {
     const preview = readGooglePreview(
       approval("gmail_trash", {

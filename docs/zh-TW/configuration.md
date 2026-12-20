@@ -852,6 +852,7 @@ Pydantic 與對應的 PostgreSQL 檢查條件約束會強制執行範圍與一�
 | `APSOR_AGENT_CODE_MAX_DURATION_SECONDS` | `30` | 大於 0，最多 600 | 每次執行的執行秒數；等待工具的時間不計入。 |
 | `APSOR_AGENT_CODE_MAX_MEMORY_MB` | `256` | 16–4,096 | 每次執行的 heap 記憶體，單位為 MiB。 |
 | `APSOR_AGENT_CODE_MAX_TOOL_CALLS` | `100` | 1–1,000 | 每次執行的主機函式呼叫次數（`search_tools`、`get_tools`、`call_tool`）；超過後的呼叫會在程式內引發錯誤。 |
+| `APSOR_AGENT_CODE_MAX_CHARS` | `100000` | 1,000–1,000,000 | 程式的最大長度，以字元計（預設約 1,000 行 Python）；更長的呼叫會失敗並說明上限。 |
 
 工具搜尋使用已設定的嵌入模型排序工具；沒有可用的嵌入模型時，退回以詞彙排序。
 

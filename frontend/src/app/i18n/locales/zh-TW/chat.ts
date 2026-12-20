@@ -265,6 +265,8 @@ export const chat = {
       body: "內文",
       none: "沒有收件者",
       noSubject: "沒有主旨",
+      htmlNote: "以寄出後的樣子顯示。預覽中不會載入外部圖片。",
+      htmlSource: "HTML 原始碼",
       subjectFromOriginal: "沿用原郵件的主旨",
       emptyBody: "沒有內文。",
       bodyTruncatedOne: "只顯示開頭；全文共 {count} 個字元。",

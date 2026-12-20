@@ -1043,6 +1043,7 @@ shown in Settings.
 | `APSOR_AGENT_CODE_MAX_DURATION_SECONDS` | `30` | over 0, up to 600 | Seconds of execution per run; time spent waiting on tools is not counted. |
 | `APSOR_AGENT_CODE_MAX_MEMORY_MB` | `256` | 16–4,096 | Heap memory per run, in MiB. |
 | `APSOR_AGENT_CODE_MAX_TOOL_CALLS` | `100` | 1–1,000 | Host function calls (`search_tools`, `get_tools`, `call_tool`) per run; later calls raise an error in the program. |
+| `APSOR_AGENT_CODE_MAX_CHARS` | `100000` | 1,000–1,000,000 | The longest program, in characters (the default is about 1,000 lines of Python); a longer call fails and says the limit. |
 
 Tool search ranks tools with the configured embedding model and falls back to
 lexical ranking when none is available.

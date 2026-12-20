@@ -128,7 +128,6 @@ from app.module.agent.domain.provider_failure_domain import (
 )
 from app.module.agent.domain.run_code_domain import (
     CALL_TOOL_FUNCTION,
-    INVALID_CODE_ARGUMENT,
     RUN_CODE_NAME,
     STATE_KEY,
     CodeLimits,
@@ -137,6 +136,7 @@ from app.module.agent.domain.run_code_domain import (
     SandboxCall,
     SandboxOutcome,
     code_argument,
+    invalid_code_argument,
     run_code_definition,
 )
 from app.module.agent.domain.self_compaction_domain import (
@@ -4063,9 +4063,12 @@ class AgentService:
         allow_approval: bool,
     ) -> CodeRun:
         """Run one ``run_code`` program until it ends or waits for the person."""
-        code = code_argument(call.arguments, call.parse_error)
+        max_chars = self.code_limits.max_code_chars
+        code = code_argument(call.arguments, call.parse_error, max_chars)
         if code is None:
-            return CodeRun(call=call, outcome=invalid_code_outcome(INVALID_CODE_ARGUMENT))
+            return CodeRun(
+                call=call, outcome=invalid_code_outcome(invalid_code_argument(max_chars))
+            )
         started = time.perf_counter()
         host = CodeModeHost(
             self._code_port(share),

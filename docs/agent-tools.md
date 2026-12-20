@@ -744,7 +744,9 @@ and cannot be opened.
 approval card, whatever your other approval switches say. The card shows what
 will happen: the message to send (with the original for a reply or forward, or
 the saved draft), the message to trash, the new event, or the current event
-next to the changes. If you decline, nothing happens and the model is told so.
+next to the changes. An HTML message is rendered as it will look, in a
+sandboxed frame that loads no remote images, with its HTML source one click
+away. If you decline, nothing happens and the model is told so.
 The other five never ask.
 
 **Saving mail in your library.** There is no Google tool for it. The agent
@@ -782,7 +784,7 @@ page). The codes and their fixes are in
 
 | Parameter | Type | Required | Default / bounds |
 |---|---|---|---|
-| `code` | string | yes | Python source, 1–20,000 characters; `await` works at the top level |
+| `code` | string | yes | Python source, 1–100,000 characters by default (`APSOR_AGENT_CODE_MAX_CHARS`); `await` works at the top level |
 
 **The sandbox.** The program runs in [Monty](https://github.com/pydantic/monty), Pydantic's Python interpreter written in Rust (`pydantic-monty`, pinned and hash-locked in `backend/uv.lock`), in a worker subprocess. Each run gets a fresh worker and starts from nothing: variables do not carry over to the next `run_code`. There is no file system, network, environment, or subprocess access; an attempt raises an error inside the program. `json`, `re`, `math`, `datetime`, `collections`, and `asyncio` are available. `asyncio.sleep` returns at once.
 

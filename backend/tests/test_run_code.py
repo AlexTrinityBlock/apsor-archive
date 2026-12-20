@@ -23,12 +23,16 @@ from sqlalchemy import Engine, text
 from app.infrastructure.sandbox.monty_sandbox import MontyCodeSandbox
 from app.module.agent.domain.agent_domain import ToolOutcome
 from app.module.agent.domain.run_code_domain import (
+    CODE_MAX_CHARS,
     CodeLimits,
     HostDefer,
     HostError,
     HostValue,
     SandboxCall,
+    code_argument,
+    invalid_code_argument,
     render_result,
+    run_code_definition,
     run_code_description,
 )
 from app.module.agent.domain.tool_search_domain import Unwrapped
@@ -575,3 +579,13 @@ def test_the_resumed_stream_names_each_steps_parent(client: TestClient) -> None:
         ("rc1", None),
     ]
     assert ends[-1]["name"] == "run_code" and ends[-1]["status"] == "ok"
+
+
+def test_the_code_limit_is_a_setting_that_defaults_to_about_a_thousand_lines() -> None:
+    assert CodeLimits().max_code_chars == CODE_MAX_CHARS == 100_000
+    limits = CodeLimits(max_code_chars=5_000)
+    schema = run_code_definition(limits)["function"]["parameters"]["properties"]["code"]
+    assert schema["maxLength"] == 5_000
+    assert code_argument({"code": "x" * 5_000}, None, 5_000) is not None
+    assert code_argument({"code": "x" * 5_001}, None, 5_000) is None
+    assert "5000 characters" in invalid_code_argument(5_000)
