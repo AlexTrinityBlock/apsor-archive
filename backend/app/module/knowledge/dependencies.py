@@ -76,6 +76,7 @@ from app.module.knowledge.model.file_index_model import REQUESTED_BY_SYSTEM
 from app.module.knowledge.model.memory_model import MEMORY_SUBJECT_AGENT, MEMORY_SUBJECT_USER
 from app.module.knowledge.protocol.cache_protocol import CacheProtocol
 from app.module.knowledge.protocol.embedder_protocol import EmbedderProtocol
+from app.module.knowledge.protocol.embedding_quota_protocol import EmbeddingQuotaProtocol
 from app.module.knowledge.protocol.file_storage_protocol import FileStorageProtocol
 from app.module.knowledge.protocol.job_notifier_protocol import (
     JobNotifierProtocol,
@@ -778,12 +779,15 @@ async def build_agent_memory_pool_service(
     *,
     user_id: int,
     life_story_companion: str | None = None,
+    quota: EmbeddingQuotaProtocol | None = None,
 ) -> AgentMemoryPoolService:
     """Compose the agent's own memory pool (its memories and its story memories).
 
     ``life_story_companion`` is the librarian who speaks: her life stories for
     this account join the pool. ``None`` (the plain assistant, or no
-    conversation) leaves every life story out.
+    conversation) leaves every life story out. ``quota`` replaces the
+    account's live quota, for a caller that holds ``session`` and must not
+    open another connection for it.
     """
     runtime = cast(AiRuntime, state.ai_runtime)
     return AgentMemoryPoolService(
@@ -799,7 +803,7 @@ async def build_agent_memory_pool_service(
             session, user_id, life_story_companion=life_story_companion
         ),
         embedder=runtime.embedder,
-        quota=AccountQuotaService(cast(Database, state.db), user_id),
+        quota=quota or AccountQuotaService(cast(Database, state.db), user_id),
         cpu_runner=state_cpu_runner(state),
     )
 

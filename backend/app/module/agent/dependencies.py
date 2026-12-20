@@ -105,7 +105,10 @@ from app.module.agent.repository.companion_context_repository import (
 from app.module.agent.repository.librarian_access_repository import (
     LibrarianAccessRepository,
 )
-from app.module.agent.repository.saved_question_repository import SavedQuestionRepository
+from app.module.agent.repository.saved_question_repository import (
+    SavedQuestionRepository,
+    ShortSessionSavedQuestionRepository,
+)
 from app.module.agent.repository.system_prompt_repository import SystemPromptRepository
 from app.module.agent.repository.web_source_repository import WebSourceRepository
 from app.module.agent.service.agent_service import AgentService
@@ -125,14 +128,15 @@ from app.module.agent.service.tool_image_service import (
 from app.module.agent.service.tool_registry import AgentToolRegistry
 from app.module.agent.service.tool_search_service import ToolSearchService
 from app.module.agent.service.wakeup_dispatcher import WakeupDispatcher
-from app.module.auth.dependencies import get_auth_service
+from app.module.auth.dependencies import build_auth_service
 from app.module.auth.schema.auth_schema import UserSchema
-from app.module.auth.service.auth_service import AuthService
 from app.module.auth.service.quota_service import AccountQuotaService
 from app.module.companion.dependencies import (
     build_companion_context_contributor,
     build_companion_story_service,
+    build_content_provider,
     build_lore_recall,
+    build_policy_provider,
     build_story_config_provider,
     record_companion_run,
 )
@@ -163,6 +167,7 @@ from app.module.knowledge.domain.provider_runtime_domain import ProviderConfig
 from app.module.knowledge.exception.domain_error import (
     FileThumbnailNotFoundError,
 )
+from app.module.knowledge.protocol.embedding_quota_protocol import EmbeddingQuotaProtocol
 from app.module.knowledge.protocol.text_generator_protocol import TextGeneratorProtocol
 from app.module.knowledge.schema.trash_schema import (
     TrashBrowseSchema,
@@ -193,11 +198,16 @@ logger = logging.getLogger(__name__)
 
 
 async def get_current_user_profile(
-    user: UserSchema = Depends(require_authenticated),
-    auth_service: AuthService = Depends(get_auth_service),
+    request: Request,
+    user: UserSchema = Depends(require_stateless_authenticated),
 ) -> UserProfile:
-    """Load the acting account's display name and card list for a new conversation."""
-    profile = await auth_service.get_profile(user.user_id)
+    """Load the acting account's display name and card list for a new conversation.
+
+    Read in its own short session: the agent routes hold no request session.
+    """
+    database = cast(Database, request.app.state.db)
+    async with database.user_session(user.user_id, user.role) as session:
+        profile = await build_auth_service(session, request.app.state).get_profile(user.user_id)
     return UserProfile(
         # Only an explicitly chosen display name enters the prompt. The login
         # username remains a UI fallback and does not leak into every system
@@ -865,7 +875,7 @@ async def _conversation_contributor(
     *,
     user_id: int,
     conversation_id: int,
-    quota: AccountQuotaService | None = None,
+    quota: EmbeddingQuotaProtocol | None = None,
     speaker: SpeakerOverride | None = None,
 ) -> CompanionContextContributorProtocol | None:
     """Return the contributor for the conversation's current companion.
@@ -893,7 +903,7 @@ async def _conversation_contributor(
             companion_ref=ref,
             locale=normalize_locale(locale),
             pool=await build_agent_memory_pool_service(
-                state, session, user_id=user_id, life_story_companion=ref
+                state, session, user_id=user_id, life_story_companion=ref, quota=quota
             ),
         ),
         owner=name or ref,
@@ -989,18 +999,25 @@ class _MessageContextContributor:
         self.role = role
 
     async def contribute(self, signal: ContextSignal) -> list[ContextContribution]:
-        async with self.database.user_session(self.user_id, self.role) as session:
-            contributor = await _conversation_contributor(
-                self.state,
-                session,
-                user_id=self.user_id,
-                conversation_id=signal.conversation_id,
-                quota=AccountQuotaService(self.database, self.user_id),
-                speaker=signal.speaker,
-            )
-            if contributor is None:
-                return []
-            return await contributor.contribute(signal)
+        # Read the embedding allowance before the owner session and record the
+        # recall's embedding after it, so the session never waits on a second
+        # connection (every message starts here; a burst would drain the pool).
+        quota = await AccountQuotaService(self.database, self.user_id).deferred_embedding()
+        try:
+            async with self.database.user_session(self.user_id, self.role) as session:
+                contributor = await _conversation_contributor(
+                    self.state,
+                    session,
+                    user_id=self.user_id,
+                    conversation_id=signal.conversation_id,
+                    quota=quota,
+                    speaker=signal.speaker,
+                )
+                if contributor is None:
+                    return []
+                return await contributor.contribute(signal)
+        finally:
+            await quota.flush()
 
 
 class _CompanionPersonaLoader:
@@ -1014,6 +1031,14 @@ class _CompanionPersonaLoader:
 
     async def __call__(self, locale: str | None) -> CompanionPersona | None:
         story_locale = normalize_locale(locale)
+        # The content, config, and policy providers cache what they read in
+        # their own short sessions. Warm them first so the story service's
+        # calls below are served from memory and no second connection is
+        # taken while this session holds one.
+        await build_content_provider(self.state).enabled_preset_ids()
+        await build_content_provider(self.state).global_default_preset_id()
+        await build_story_config_provider(self.state).load(self.user_id)
+        await build_policy_provider(self.state).load(self.user_id)
         async with self.database.user_session(self.user_id, self.role) as session:
             active = await build_companion_story_service(
                 session,
@@ -1108,7 +1133,7 @@ class _CompanionRunObserver:
 
 def get_companion_persona_loader(
     request: Request,
-    user: UserSchema = Depends(require_authenticated),
+    user: UserSchema = Depends(require_stateless_authenticated),
 ) -> CompanionPersonaLoaderProtocol:
     """Return the loader that freezes the active companion into a new conversation."""
     database = cast(Database, request.app.state.db)
@@ -1589,18 +1614,21 @@ def get_saved_question_service(
 
 
 def get_saved_question_ask_service(
-    user: UserSchema = Depends(require_authenticated),
-    session: AsyncSession = Depends(get_db_session),
+    request: Request,
+    user: UserSchema = Depends(require_stateless_authenticated),
     agent_service: AgentService = Depends(get_agent_service),
 ) -> SavedQuestionService:
     """Build the ask orchestrator; a missing provider raises the existing 503.
 
-    ``ask`` is a regular JSON request, so holding the request session while the
-    agent runs does not hold a connection for an SSE stream. Both the saved-question
-    repository and the agent service are bound to the acting account.
+    The agent run takes minutes and opens its own short transactions, so the
+    saved-question reads and writes around it each use a short owner session
+    and no connection is held while the agent runs. Both the repository and
+    the agent service are bound to the acting account.
     """
     return SavedQuestionService(
-        repository=SavedQuestionRepository(session, user_id=user.user_id),
+        repository=ShortSessionSavedQuestionRepository(
+            cast(Database, request.app.state.db), user_id=user.user_id, role=user.role
+        ),
         agent_service=agent_service,
     )
 

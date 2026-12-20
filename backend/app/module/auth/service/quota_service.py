@@ -77,6 +77,16 @@ class AccountQuotaService:
         """Add ``characters`` to the embedding lifetime counter; best effort."""
         await self._record("embedding", characters)
 
+    async def deferred_embedding(self) -> "DeferredEmbeddingQuota":
+        """Read the allowance now for work that runs inside another session.
+
+        The returned quota answers checks from this one read and keeps the
+        recorded characters in memory until :meth:`DeferredEmbeddingQuota.flush`,
+        so code holding an owner session never opens a second connection for
+        the quota (a nested checkout that can exhaust the pool under load).
+        """
+        return DeferredEmbeddingQuota(self, await self._load())
+
     async def record_chat_usage(self, usage: Mapping[str, int]) -> None:
         """Fold one background provider call into the chat lifetime counters.
 
@@ -204,3 +214,28 @@ class AccountQuotaService:
 
 
 __all__ = ["AccountQuotaService"]
+
+
+class DeferredEmbeddingQuota:
+    """One account's embedding allowance read up front, recorded afterwards."""
+
+    def __init__(self, quota: AccountQuotaService, row: AppUserModel | None) -> None:
+        self._quota = quota
+        self._row = row
+        self._pending = 0
+
+    async def embedding_allowed(self, characters: int) -> bool:
+        """Whether ``characters`` more fit, counting what this window recorded."""
+        if self._row is None:
+            return False
+        return quota_allows(self._row, "embedding", self._pending + characters)
+
+    async def record_embedding(self, characters: int) -> None:
+        """Keep the characters until :meth:`flush` writes them."""
+        self._pending += max(0, characters)
+
+    async def flush(self) -> None:
+        """Write the recorded characters in one short session; best effort."""
+        pending, self._pending = self._pending, 0
+        if pending:
+            await self._quota.record_embedding(pending)

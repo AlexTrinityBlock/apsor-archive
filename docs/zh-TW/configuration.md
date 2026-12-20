@@ -865,6 +865,16 @@ Pydantic 與對應的 PostgreSQL 檢查條件約束會強制執行範圍與一�
 
 這些工作會持有 GIL，所以更多執行緒不會增加吞吐量，只會從迴圈拿走更多輪次；執行緒池只是讓迴圈保持順暢。小型主機可以把 `APSOR_CPU_WORKERS` 降到 1。使用 Docker Compose 時，在 `.env` 設定任一變數即可：`docker-compose.yml` 會把 `APSOR_CPU_WORKERS` 傳給 api 與 worker，把 `APSOR_EVENT_LOOP_LAG_WARN_MS` 傳給 api，空值則維持預設值。計時記錄行與監看器的說明見[架構](./architecture.md#讓事件迴圈保持順暢)。
 
+### 資料庫連線
+
+| 變數 | 預設值 | 用途 |
+|---|---|---|
+| `APSOR_DATABASE_POOL_SIZE` | `5` | 每個程序（API 與 worker）保持開啟的連線數；1 到 200 |
+| `APSOR_DATABASE_MAX_OVERFLOW` | `10` | 負載高時每個程序可再多開的連線數；0 到 200 |
+| `APSOR_DATABASE_POOL_TIMEOUT_SECONDS` | `30` | 請求等待空閒連線多久後失敗 |
+
+兩個程序可能同時持有的所有連線，都必須在 PostgreSQL 的上限內（開啟 PgBouncer 時則是 PgBouncer 的上限），所以除非記錄中出現 `QueuePool limit ... reached`，否則請維持預設值。如何調整見[部署](./deployment.md#單一主機的同時使用量)。使用 Docker Compose 時，在 `.env` 設定即可：`docker-compose.yml` 會把它們傳給 api 與 worker，空值則維持預設值。
+
 ### 資料匯入執行階段
 
 同步的 `POST /api/v1/files` 與 `POST /api/v1/files/text` 端點仍然存在，但
