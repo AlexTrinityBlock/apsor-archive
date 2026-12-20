@@ -8,9 +8,14 @@ import {
   assistantText,
   readAssistantMeta,
   readToolCalls,
+  readToolResultParentId,
   type CitationToken,
+  type ToolCallMeta,
   type ToolResultInfo,
+  type ToolResultMeta,
 } from "../types";
+import { AWAITING_APPROVAL, programCallId } from "../run-code-step";
+import { RunCodeStepCard } from "./RunCodeStepCard";
 import { MarkdownBody } from "./MarkdownBody";
 import { FailureCard } from "./ProviderErrorBlock";
 import { ReplyAuthor } from "./ReplyAuthor";
@@ -44,6 +49,45 @@ type UsageKey =
   | "reasoning"
   | "cacheHit"
   | "cacheMiss";
+
+/**
+ * The steps of a `run_code` program paused on an approval: the steps it
+ * recorded, then each call still waiting for the person. Null when nothing
+ * of the program waits, so a call that just never finished keeps its chip.
+ */
+function pausedProgramSteps(
+  call: ToolCallMeta,
+  toolResults: ReadonlyMap<string, ToolResultInfo>,
+  approvalCallIds: ReadonlySet<string> | undefined,
+): ToolResultMeta[] | null {
+  if (call.name !== "run_code" || !approvalCallIds) {
+    return null;
+  }
+  const waiting = [...approvalCallIds].filter(
+    (id) => programCallId(id) === call.id,
+  );
+  if (waiting.length === 0) {
+    return null;
+  }
+  const recorded = [...toolResults.values()]
+    .filter((info) => readToolResultParentId(info.entry) === call.id)
+    .map((info) => info.meta);
+  return [
+    ...recorded,
+    ...waiting.map(
+      (): ToolResultMeta => ({
+        tool: null,
+        status: AWAITING_APPROVAL,
+        errorCode: null,
+        durationMs: null,
+        arguments: null,
+        resource: null,
+        data: null,
+        detail: null,
+      }),
+    ),
+  ];
+}
 
 function usageRows(
   usage: Readonly<Record<string, number>>,
@@ -143,16 +187,42 @@ export function AssistantEntry({
 
       {pendingCalls.length > 0 ? (
         <div className="chat-tool-flow">
-          {pendingCalls.map((call, index) => (
-            <ToolCallCard
-              key={call.id}
-              call={call}
-              result={toolResults.get(call.id)?.meta ?? null}
-              index={index}
-              selected={selectedTraceId === call.id}
-              onSelect={onSelectTrace}
-            />
-          ))}
+          {pendingCalls.map((call, index) => {
+            const programSteps = pausedProgramSteps(
+              call,
+              toolResults,
+              approvalCallIds,
+            );
+            return programSteps ? (
+              <RunCodeStepCard
+                key={call.id}
+                meta={{
+                  tool: call.name,
+                  status: AWAITING_APPROVAL,
+                  errorCode: null,
+                  durationMs: null,
+                  arguments: call.arguments,
+                  resource: null,
+                  data: null,
+                  detail: null,
+                }}
+                programSteps={programSteps}
+                step={meta.step}
+                callId={call.id}
+                selected={selectedTraceId === call.id}
+                onSelect={onSelectTrace}
+              />
+            ) : (
+              <ToolCallCard
+                key={call.id}
+                call={call}
+                result={toolResults.get(call.id)?.meta ?? null}
+                index={index}
+                selected={selectedTraceId === call.id}
+                onSelect={onSelectTrace}
+              />
+            );
+          })}
         </div>
       ) : null}
 

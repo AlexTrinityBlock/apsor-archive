@@ -322,6 +322,57 @@ describe("resolved approval seed", () => {
     expect(state.segments[1]?.text).toBe("next");
   });
 
+  test("a program's call waits under its run_code card and resumes there", () => {
+    const program: AgentStreamEvent = {
+      type: "tool_start",
+      data: { entry_id: null, tool_call_id: "rc1", name: "run_code", arguments: {} },
+    };
+    const lookup: AgentStreamEvent = {
+      type: "tool_end",
+      data: {
+        entry_id: 5,
+        tool_call_id: "rc1#1",
+        name: "search_tools",
+        status: "ok",
+        resource: null,
+        data: null,
+        duration_ms: 3,
+        error_code: null,
+        parent_tool_call_id: "rc1",
+      },
+    };
+    const approval = {
+      type: "approval_required",
+      data: {
+        approval_id: 9,
+        conversation_id: 1,
+        run_id: 7,
+        tool_call_id: "rc1#2",
+        tool_name: "save_memory",
+        status: "pending",
+        preview: null,
+        requested_at: "2026-12-20T00:00:00Z",
+      },
+    } as unknown as AgentStreamEvent;
+    const paused = [start, program, lookup, approval].reduce(
+      applyStreamEvent,
+      createStreamView(1, "", [], null),
+    );
+    expect(paused.status).toBe("waiting");
+    const waiting = paused.toolCalls.find((tool) => tool.id === "rc1#2");
+    expect(waiting?.status).toBe("awaiting approval");
+    expect(waiting?.parentId).toBe("rc1");
+
+    const resumed = seedResolvedApproval(paused, {
+      ...approved,
+      callId: "rc1#2",
+    });
+    const tool = resumed.toolCalls.find((item) => item.id === "rc1#2");
+    expect(tool?.status).toBe("running");
+    expect(tool?.parentId).toBe("rc1");
+    expect(resumed.toolCalls.filter((item) => item.id === "rc1#2")).toHaveLength(1);
+  });
+
   test("a rejection seeds only the run id", () => {
     const state = seedResolvedApproval(createStreamView(1, "", [], null), {
       ...approved,

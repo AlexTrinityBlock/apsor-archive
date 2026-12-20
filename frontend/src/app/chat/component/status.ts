@@ -12,6 +12,7 @@ const TOOL_STATUS_KEYS: Readonly<Record<string, TranslationKey>> = {
   cancelled: "chat.status.cancelled",
   canceled: "chat.status.cancelled",
   "awaiting result": "chat.status.awaitingResult",
+  "awaiting approval": "chat.status.awaitingApproval",
   writing: "chat.status.writing",
   recorded: "chat.common.recorded",
 };
@@ -30,7 +31,12 @@ export function toolStatusLabel(
 }
 
 const SUCCESS_STATUSES = new Set(["ok", "success", "completed"]);
-const ACTIVE_STATUSES = new Set(["running", "pending", "awaiting result"]);
+const ACTIVE_STATUSES = new Set([
+  "running",
+  "pending",
+  "awaiting result",
+  "awaiting approval",
+]);
 
 /** A settled tool result that should stay out of the primary reading flow. */
 export function isToolFailure(status: string | null | undefined): boolean {
