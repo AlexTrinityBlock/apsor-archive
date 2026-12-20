@@ -240,6 +240,27 @@ export const chat = {
     compaction: "(Summarized the conversation)",
   },
   approval: {
+    schedule: {
+      eyebrow: "Schedule",
+      aria: "Schedule request",
+      createTitle: "Create the schedule “{name}”?",
+      updateTitle: "Change the schedule “{name}”?",
+      name: "Name",
+      instruction: "What it does",
+      repeats: "Repeats",
+      zone: "Time zone",
+      next: "Next run",
+      state: "State",
+      on: "On",
+      paused: "Paused",
+      none: "—",
+      permissions: "Mail and calendar without asking",
+      permissionsIntro:
+        "The assistant also asks to let “{name}” do these on its own. Untick anything you don't want; unticked actions keep asking you.",
+      approve: "Approve",
+      approveAria: "Approve schedule request {id}",
+      rejectAria: "Decline schedule request {id}",
+    },
     google: {
       eyebrow: "Google",
       gmail: "Gmail",
@@ -463,6 +484,12 @@ export const chat = {
     badgeNotMoved: "Not moved",
     badgeFailed: "Failed",
   },
+  scheduleStep: {
+    list: "Schedules",
+    create: "Create schedule",
+    update: "Change schedule",
+    delete: "Delete schedule",
+  },
   trashStep: {
     label: "Paper basket",
     setting: "Setting aside in the paper basket…",
@@ -522,6 +549,7 @@ export const chat = {
     showAllOutput: "Show all output",
     showAllResult: "Show the whole result",
     showLess: "Show less",
+    writing: "Writing tool call script…",
   },
   toolSearch: {
     searchLabel: "Searched tools",
@@ -790,6 +818,7 @@ export const chat = {
     inspect: "Inspect this tool step",
     resultEyebrow: "Field note · tool result",
     resultFallback: "Tool result",
+    writingCall: "Writing a tool call…",
     resultNote: "The full tool result remains recorded in the transcript.",
     argumentsUsed: "Arguments used",
     diagnostics: "Tool diagnostics ({count})",

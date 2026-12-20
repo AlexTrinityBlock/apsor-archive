@@ -23,11 +23,11 @@ Results are clipped to a per-result character budget derived from the context li
 
 Tools that change the File Library (`text_edit`, `download_url`, `move_file_directory`, `trash` delete/restore) follow your **Librarian access** settings (three personal switches: ask before writing, ask before moving, ask before setting files aside). The default is automatic. When a switch is on, the call pauses as an approval card in the chat with a preview of exactly what will happen; if you decline, nothing changes and the model is told so. The tools are always offered either way. A move that would change who can see files through a shared folder always asks, whatever the switch says. Nothing the agent can do erases anything permanently: deleting moves to the paper basket, and only you can delete forever.
 
-`save_memory` for your archive, `mcp` tool calls, and the Google tools have their own approval rules (see their sections).
+`save_memory` for your archive, `mcp` tool calls, the Google tools, and `manage_schedule` have their own approval rules (see their sections).
 
 ### Tools are always the latest
 
-Every conversation searches the current tool definitions, whatever tools version it started with (the current label is `archive-tools-v44`, `TOOLS_VERSION` in `backend/app/module/agent/domain/tool_catalog.py`). There is no per-conversation tool gating: old transcripts replay exactly as stored, but new calls use today's tools. A tool the model cannot use right now (for example web tools with no provider configured, MCP tools with no usable server, or Google tools with no connected Google account) is withheld for that run, is never searchable, and is reported to the model in a `<tool_status>` element.
+Every conversation searches the current tool definitions, whatever tools version it started with (the current label is `archive-tools-v45`, `TOOLS_VERSION` in `backend/app/module/agent/domain/tool_catalog.py`). There is no per-conversation tool gating: old transcripts replay exactly as stored, but new calls use today's tools. A tool the model cannot use right now (for example web tools with no provider configured, MCP tools with no usable server, or Google tools with no connected Google account) is withheld for that run, is never searchable, and is reported to the model in a `<tool_status>` element.
 
 ### What a tool description says, and what a result says
 
@@ -35,7 +35,7 @@ A program reads these definitions through `get_tools` (see [`run_code` and tool 
 
 ## Summary
 
-The model is given one tool, `run_code`, whose Python program reaches every tool below through `search_tools`, `get_tools`, and `call_tool` (see [`run_code` and tool search](#run_code-and-tool-search)). Twenty-eight tools are searchable.
+The model is given one tool, `run_code`, whose Python program reaches every tool below through `search_tools`, `get_tools`, and `call_tool` (see [`run_code` and tool search](#run_code-and-tool-search)). Twenty-nine tools are searchable.
 
 | Tool | Group | Changes the library? | May ask the person? |
 |---|---|---|---|
@@ -62,11 +62,12 @@ The model is given one tool, `run_code`, whose Python program reaches every tool
 | `gmail_draft` | Google | Writes a Gmail draft only | No |
 | `gmail_modify` | Google | Changes labels of one message | No |
 | `calendar_list_events` | Google | No | No |
-| `gmail_send` | Google | Sends mail | Always, unless a schedule opted in |
-| `gmail_trash` | Google | Moves mail to Gmail's Trash | Always, unless a schedule opted in |
-| `calendar_create_event` | Google | Adds a calendar event | Always, unless a schedule opted in |
-| `calendar_update_event` | Google | Changes a calendar event | Always, unless a schedule opted in |
-| `calendar_delete_event` | Google | Deletes a calendar event | Always, unless a schedule opted in |
+| `gmail_send` | Google | Sends mail | Always, unless the run's schedule grants it |
+| `gmail_trash` | Google | Moves mail to Gmail's Trash | Always, unless the run's schedule grants it |
+| `calendar_create_event` | Google | Adds a calendar event | Always, unless the run's schedule grants it |
+| `calendar_update_event` | Google | Changes a calendar event | Always, unless the run's schedule grants it |
+| `calendar_delete_event` | Google | Deletes a calendar event | Always, unless the run's schedule grants it |
+| `manage_schedule` | Schedules | Changes your schedules, not files | Only `request_mail_calendar_writes: true` (one card for the whole request); a run a schedule started may only list |
 
 Retired names that still run for old conversations: `present_resource`, `recall_my_memories`, `mcp_tools`, `mcp_call` (the last two are aliases of `mcp`). They are never searchable.
 
@@ -742,9 +743,10 @@ and cannot be opened.
 **Approval.** `gmail_send`, `gmail_trash`, `calendar_create_event`,
 `calendar_update_event`, and `calendar_delete_event` wait for an
 approval card, whatever your other approval switches say. The one exception is
-a run started by a daily schedule that opted in to mail and calendar actions:
-there all five run without a card, and their results carry
-`auto_approved: "schedule"` ([the agent](./agent.md#approvals-in-scheduled-runs)). The card shows what
+a run started by a daily schedule that grants that action (each of the five
+is granted on its own, in the schedule's `auto_approve`): there it runs
+without a card, and its result carries `auto_approved: "schedule"`
+([the agent](./agent.md#approvals-in-scheduled-runs)). The card shows what
 will happen: the message to send (with the original for a reply or forward, or
 the saved draft), the message to trash, the new event, or the current event
 next to the changes. An HTML message is rendered as it will look, in a
@@ -778,6 +780,45 @@ is created, changed, or deleted.
 happened and what the person can do (usually reconnect on the Connectors
 page). The codes and their fixes are in
 [Google connector: Troubleshooting](./google.md#troubleshooting).
+
+---
+
+## Schedules
+
+### `manage_schedule`
+
+**Purpose.** Your [daily schedules](./agent.md#daily-schedules): standing instructions the agent carries out on its own at set times, each in its own conversation. The agent can list, create, change, pause, resume, and delete them from the chat, for example "every afternoon at 3 collect English news about AI, Python, and TypeScript for me". They are the same schedules as on the **Schedules** page, with the same rules: presets only (`daily`, `weekdays`, `weekly`, `interval` of at least 5 minutes), an IANA time zone, at most 50 per account, a name of up to 120 characters, and an instruction of up to 4,000. The tool calls the Schedules API's own service, so a call the page would refuse is refused here with the same explanation.
+
+| Parameter | Type | Required | Default / bounds |
+|---|---|---|---|
+| `action` | `"list"`, `"create"`, `"update"`, or `"delete"` | yes | none |
+| `schedule_id` | integer | `update` and `delete` | the id `list` shows |
+| `title` | string | `create` | the schedule's name, up to 120 characters; also its conversation's title |
+| `content` | string | `create` | what to do each time, up to 4,000 characters; written as a complete request, because nobody is there to answer when it runs |
+| `recurrence` | `"daily"`, `"weekdays"`, `"weekly"`, or `"interval"` | `create` | `daily` and `weekdays` take `time_of_day`; `weekly` takes `time_of_day` and `weekdays`; `interval` takes `interval_minutes` |
+| `time_of_day` | string | with a calendar preset | local `HH:MM` (24-hour) in `time_zone` |
+| `weekdays` | integers | `weekly` only | ISO day numbers, 1 (Monday) to 7 (Sunday) |
+| `interval_minutes` | integer | `interval` only | 5 to 1,440, counted from when it is saved |
+| `time_zone` | string | no | an IANA name such as `Asia/Taipei`. Omitted on `create`, it is your browser's zone from the current message, else the server's `APSOR_TIMEZONE` |
+| `enabled` | boolean | `update` only | `false` pauses, `true` resumes |
+| `request_mail_calendar_writes` | boolean | `create`, `update` | `true` asks you for permissions (below); `false` takes every permission away at once; omitted leaves them as they are (none for a new schedule) |
+
+`create` needs `title`, `content`, and `recurrence` with its time fields; `update` changes only the fields given (a new `recurrence` starts from the time fields of the same call); an argument the action does not use is rejected (`invalid_tool_arguments`).
+
+**Result.** `list` returns `<schedules count limit page>` with one `<schedule id name recurrence time_zone enabled next_run auto_approve page>` per schedule, its instruction as text (clipped to 600 characters in a listing). `recurrence` is the timetable in plain words ("every day at 15:00"), `next_run` the next regular run as ISO 8601 in the schedule's own zone (absent while paused), and `page` the schedule's address on the Schedules page (`/schedules/<id>`). `create` and `update` return `<schedule_created>` / `<schedule_updated>` with the whole schedule and a note that it is on the Schedules page; `delete` returns `<schedule_deleted id name>` and a note that its conversation stays in Chat. The chat card refreshes the Schedules page.
+
+**Mail and calendar permissions.** A schedule's runs can be allowed to take each of the five Google actions that normally ask (`gmail_send`, `gmail_trash`, `calendar_create_event`, `calendar_update_event`, `calendar_delete_event`) without a card; see [approvals in scheduled runs](./agent.md#approvals-in-scheduled-runs). The model can never grant them: the tool has no such argument. With `request_mail_calendar_writes: true` the call waits for **one approval card for the whole request**. The card shows the schedule as the call would leave it (name, instruction, timetable, time zone, state, next run; an update shows each changed field as before and after) and the five actions, all ticked because the agent asked, with the risk warning the Schedules page shows. You untick what you do not want and press **Approve** once: the schedule is created or changed with exactly the ticked actions (none ticked applies it without any). **Decline** applies nothing; the model is told it may make the call again without the request. `false` needs no card, because taking permissions away is always safe.
+
+**A schedule's own run may only list.** In a run a schedule started (`agent_run.origin = 'schedule'`), `create`, `update`, and `delete` return an error and change nothing, so a schedule can never create or change schedules on its own. The backend decides this from the run row, never from an argument.
+
+**Errors.** `invalid_tool_arguments` (the shape for the action), `agent_schedule_invalid_error` (a field the Schedules API refuses: time zone, time format, the fields a preset takes, lengths), `agent_schedule_limit_error` (already 50), `agent_schedule_not_found_error` (no such schedule in your account), `agent_schedule_run_write_error` (a schedule's own run), `approval_required` (a permission request that reached the tool without your approval), and `schedule_request_rejected` (you declined the card).
+
+```json
+{ "action": "create", "title": "AI news", "content": "Collect today's English news about AI, Python, and TypeScript and summarise it in a short list with links.", "recurrence": "daily", "time_of_day": "15:00" }
+```
+```json
+{ "action": "update", "schedule_id": 3, "enabled": false }
+```
 
 ---
 

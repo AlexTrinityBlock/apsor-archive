@@ -19,7 +19,7 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from sqlalchemy import Integer, Text, cast, func, select, text, update
+from sqlalchemy import Integer, Text, any_, cast, func, literal, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import undefer
 
@@ -1677,16 +1677,17 @@ class AgentRepository:
             )
             return (await session.execute(statement)).scalar_one_or_none()
 
-    async def schedule_allows_google_writes(self, run_id: int) -> bool:
-        """Whether the run's own schedule opted in to Google actions without a card.
+    async def schedule_auto_approves(self, run_id: int, tool_name: str) -> bool:
+        """Whether the run's own schedule lets ``tool_name`` run without a card.
 
         Read from the run row (``origin = 'schedule'`` and its ``schedule_id``)
-        and that schedule's row, both owner-scoped; never from a model argument.
-        A run the person started, or whose schedule was deleted, never qualifies.
+        and that schedule's ``auto_approve`` grants, both owner-scoped; never
+        from a model argument. A run the person started, or whose schedule was
+        deleted, never qualifies, and each Google action is granted on its own.
         """
         async with self._read() as session:
             statement = (
-                select(AgentScheduleModel.allow_mail_calendar_writes)
+                select(literal(tool_name) == any_(AgentScheduleModel.auto_approve))
                 .join(
                     AgentRunModel,
                     (AgentRunModel.schedule_id == AgentScheduleModel.id)

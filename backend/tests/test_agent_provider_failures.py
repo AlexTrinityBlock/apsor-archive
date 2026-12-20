@@ -29,9 +29,10 @@ from app.module.agent.domain.provider_failure_domain import (
     retry_delay,
 )
 from app.module.agent.protocol.chat_generator_protocol import (
+    CallbackStreamListener,
     ChatResult,
+    ChatStreamListener,
     ChatToolCall,
-    TextDeltaCallback,
 )
 from app.module.agent.service import agent_service as agent_service_module
 from app.module.agent.test.fake_chat_generator import (
@@ -76,8 +77,7 @@ class ScriptedChatGenerator(FakeChatGenerator):
         *,
         model: str | None = None,
         stream: bool = False,
-        on_text_delta: TextDeltaCallback | None = None,
-        on_reasoning_delta: TextDeltaCallback | None = None,
+        listener: ChatStreamListener | None = None,
     ) -> ChatResult:
         self.calls += 1
         item = self.script.popleft()
@@ -86,8 +86,8 @@ class ScriptedChatGenerator(FakeChatGenerator):
             raise item
         if isinstance(item, tuple) and item[0] == "partial":
             self.requests.append(_request(messages, tools, model))
-            if on_text_delta is not None:
-                await on_text_delta(item[1])
+            if listener is not None:
+                await listener.on_text(item[1])
             raise item[2]
         self.enqueue(item)
         return await super().complete_chat(
@@ -95,8 +95,7 @@ class ScriptedChatGenerator(FakeChatGenerator):
             tools,
             model=model,
             stream=stream,
-            on_text_delta=on_text_delta,
-            on_reasoning_delta=on_reasoning_delta,
+            listener=listener,
         )
 
 
@@ -497,8 +496,7 @@ def test_deepseek_stream_length_with_reasoning_is_output_limit(
                 [{"role": "user", "content": "Hi"}],
                 [],
                 stream=True,
-                on_text_delta=ignore,
-                on_reasoning_delta=ignore,
+                listener=CallbackStreamListener(on_text=ignore, on_reasoning=ignore),
             )
         )
 

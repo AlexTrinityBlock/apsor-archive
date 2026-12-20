@@ -75,7 +75,7 @@ A retry creates a new run for the latest failed or cancelled user entry; it does
 
 ### Streaming (SSE) or JSON
 
-The `messages` and `retry` endpoints return `text/event-stream` unless the request sends `Accept: application/json`, in which case the client gets the finished result. Events: `run_start`, `message_start`, `message_delta`, `reasoning_delta`, `message_end`, `tool_start`, `tool_end`, `approval_required`, `step_retry`, `run_end`, `error` (compaction turns add `compaction_start`, `compaction_progress`, and `compaction_end`; see [Memories and Conversation Context](memory-and-context.md#46-watching-a-compaction-happen)). Assistant deltas are transport-only: the assistant entry is stored at `message_end`. `reasoning_delta` carries the provider's thinking text when it returns any; it is display-only, stored bounded in `data`, and never sent back to the provider. The response disables proxy buffering.
+The `messages` and `retry` endpoints return `text/event-stream` unless the request sends `Accept: application/json`, in which case the client gets the finished result. Events: `run_start`, `message_start`, `message_delta`, `reasoning_delta`, `tool_call_delta`, `message_end`, `tool_start`, `tool_end`, `approval_required`, `step_retry`, `run_end`, `error` (compaction turns add `compaction_start`, `compaction_progress`, and `compaction_end`; see [Memories and Conversation Context](memory-and-context.md#46-watching-a-compaction-happen)). Assistant deltas are transport-only: the assistant entry is stored at `message_end`. `reasoning_delta` carries the provider's thinking text when it returns any; it is display-only, stored bounded in `data`, and never sent back to the provider. `tool_call_delta` (`call_index`, `name`, `arguments_delta`) streams a raw JSON fragment of a tool call's arguments while the model writes it, from every provider (OpenAI-format `tool_calls` deltas, Anthropic `input_json_delta`, Gemini Interactions `arguments_delta`); the chat uses it to show a `run_code` program as it is written. `call_index` matches the call's later `parallel_index`, `name` arrives on a call's first fragment, and the fragments of one index concatenate to the arguments. It is display only and never stored; the call runs only from the complete, validated arguments, and a `step_retry` with `discarded: true` drops it. Each provider client reports text, reasoning, and argument fragments to one stream listener (the Observer pattern); a fragment counts as streamed output, so after one the slot's backup endpoint no longer takes over. The response disables proxy buffering.
 
 ### Recovery of interrupted runs
 
@@ -134,15 +134,24 @@ Recurrence presets only, never cron syntax: `daily` (a time), `weekdays` (Monday
 - **Run now** fires the schedule once as soon as the worker sees it, even while it is paused, and never moves the next regular run.
 - **Unread.** Every firing marks the conversation unread, even when the agent finds nothing new; there is no silent mode.
 - **Chat allowance.** An account out of chat allowance gets a visible `ui.notice` (reason `schedule_failed`, `usage_limit_exceeded`) and no run. A disabled account's schedules do not fire; deleting the account deletes them.
-- The agent has no tool to create or change schedules.
+- The agent manages schedules too, from any conversation, with `manage_schedule` ([below](#the-agent-manages-schedules)).
 
 The notification is a new `pi.user` entry, appended like every other entry. Its `model` is one strict `<scheduled_task name=... scheduled_for=... time_zone=...>` block holding the instruction (escaped), plus one trusted instruction line: do the task now and reply with the result even if nothing changed. Its time context uses the schedule's time zone. Its `data.schedule` (`schedule_id`, `name`, `scheduled_for`, `time_zone`, `manual`, `merged_count`, `expired_run_id`, `expired_approval_ids`) marks it as not written by you, so the chat shows a divider instead of a message bubble and every "last real user message" rule ignores it, like `data.wakeup`.
 
 ### Approvals in scheduled runs
 
-By default every approval rule applies unchanged: a scheduled run that needs a decision waits with its card. One opt-in per schedule changes that: **`allow_mail_calendar_writes`** (off by default). When it is on, in runs that schedule started (`origin = schedule`, its `schedule_id`), all five Google actions that normally ask (`gmail_send`, `gmail_trash`, `calendar_create_event`, `calendar_update_event`, `calendar_delete_event`) run without a card. The backend decides from the run row and the schedule row, never from a model argument; a run you start by typing in that conversation always asks, and so does a run whose schedule was deleted. Each such call's stored result carries `auto_approved: "schedule"` so the transcript shows it ran without asking. Other approvals (library changes, `save_memory`, MCP) are unaffected.
+By default every approval rule applies unchanged: a scheduled run that needs a decision waits with its card. Per-action opt-ins per schedule change that: **`auto_approve`**, a list naming each of the five Google actions that normally ask (`gmail_send`, `gmail_trash`, `calendar_create_event`, `calendar_update_event`, `calendar_delete_event`), empty by default. In runs that schedule started (`origin = schedule`, its `schedule_id`), an action the list names runs without a card; every other one still asks. The Schedules page sets them with one checkbox per action under the risk warning; the agent can only ask for them ([below](#the-agent-manages-schedules)). The backend decides from the run row and the schedule row, never from a model argument; a run you start by typing in that conversation always asks, and so does a run whose schedule was deleted. Each such call's stored result carries `auto_approved: "schedule"` so the transcript shows it ran without asking. Other approvals (library changes, `save_memory`, MCP) are unaffected.
 
 Deleting a schedule expires the pending approvals of its waiting run with the reason `schedule_deleted`. An expired approval carries `expired_reason` (`newer_run` or `schedule_deleted`) so its card can say why.
+
+### The agent manages schedules
+
+The `manage_schedule` tool ([reference](./agent-tools.md#manage_schedule)) lists, creates, changes, pauses, resumes, and deletes the account's schedules by id, through the same `AgentScheduleService` and schemas as `/api/v1/agent/schedules`, so presets, time zone, limits, and the 50-per-account cap are identical. A new schedule without a `time_zone` takes the browser zone stored on the current turn's message (`data.client_timezone`), else `APSOR_TIMEZONE`. Results show each schedule's id, name, plain timetable, time zone, state, and next run in its own zone, with its `/schedules/<id>` address. Two rules hold:
+
+- **The model never grants mail and calendar actions.** The tool has no `auto_approve` argument. `request_mail_calendar_writes: true` makes the whole create or update wait for one approval card: the schedule as it would be (an update shows each changed field as before and after) and the five actions, pre-ticked. The person unticks what they do not want and approves once; the backend applies the schedule with exactly the ticked actions, sent as `grants` in the body of `POST /api/v1/agent/approvals/{id}/approve` and accepted only for this kind of approval (`400 invalid_request` otherwise). Declining applies nothing (`schedule_request_rejected`). `request_mail_calendar_writes: false` clears every action at once, without a card.
+- **A schedule's own run may only list.** In a run with `origin = 'schedule'`, read from the run row, `create`, `update`, and `delete` fail with `agent_schedule_run_write_error` and change nothing, so a schedule can never create or change schedules by itself.
+
+Any other call runs at once, without a card. A chat that ran the tool refreshes the Schedules page.
 
 ## The tool catalog
 
@@ -164,6 +173,7 @@ The agent reaches these tools through `run_code` (`backend/app/module/agent/doma
 - `text_edit` - edits or creates a plain-text file.
 - `move_file_directory` - moves or renames a file or folder subtree.
 - `trash` - sends a file or folder to the paper basket, lists, searches and restores. It can never delete forever or empty the basket.
+- `manage_schedule` - lists, creates, changes, and deletes the person's [schedules](#the-agent-manages-schedules) by id; asking for mail and calendar permissions waits for one approval card.
 
 **Computing and presenting**
 
@@ -195,7 +205,7 @@ Every tool that acts on one existing file takes its `file_id`: `read_file(file_i
 When a call needs a person's decision, the backend creates an `agent_approval` row (`status`: `pending`, `approved`, `rejected`, `expired`; with the validated `arguments`, a safe `preview` card, and the `resume_state` needed to continue the loop), moves the run to `waiting`, sends an `approval_required` event, and ends the stream with `run_end {status: "waiting"}`. No tool result exists yet.
 
 - **Approve** (`POST /api/v1/agent/approvals/{id}/approve`) claims the row once, runs the call with backend authorisation, appends the real result, and resumes the loop at the next model step.
-- **Reject** appends a rejection result (`memory_rejected`, `declined_by_user`, `mcp_call_rejected`) and resumes without changing anything; the model sees it was declined and continues.
+- **Reject** appends a rejection result (`memory_rejected`, `declined_by_user`, `mcp_call_rejected`, `google_action_rejected`, `schedule_request_rejected`) and resumes without changing anything; the model sees it was declined and continues.
 - Approvals resolve earliest first (`409 agent_approval_out_of_order`); a repeated, expired or orphaned resolution is `409 agent_approval_not_pending`.
 - **Stale approvals.** Every file-change preview carries a `fingerprint` of what the dry run saw. On approval the backend recomputes it in the same transaction before running; if the file or tree changed meanwhile, the call is refused with `approval_stale` and nothing is written.
 
@@ -209,7 +219,8 @@ Which calls ask:
 | `move_file_directory` | `ask_before_move` is on, or the move changes who can see a shared file (always) |
 | `trash` `delete` / `restore` | `ask_before_trash` is on (`list` and `search` never ask) |
 | `mcp` call | the MCP Library does not set that tool to Allow |
-| `gmail_send`, `gmail_trash`, `calendar_create_event`, `calendar_update_event`, `calendar_delete_event` | always, except in a run started by a schedule that opted in to them ([daily schedules](#approvals-in-scheduled-runs)) |
+| `gmail_send`, `gmail_trash`, `calendar_create_event`, `calendar_update_event`, `calendar_delete_event` | always, except in a run started by a schedule whose `auto_approve` names that action ([daily schedules](#approvals-in-scheduled-runs)) |
+| `manage_schedule` | only with `request_mail_calendar_writes: true` (one card for the whole request; the person ticks the granted actions) |
 
 **Inside `run_code`.** A program's call that needs approval pauses the whole program. Its interpreter dump is stored on the approval row (`sandbox_snapshot`, owner-only, cleared when the approval is resolved or expires), and the card shows the nested call with its usual preview. Approving runs the call and restores the program in a fresh sandbox with the result; rejecting raises `PermissionError` in the program with the usual rejection text. The program then runs on until it ends, which stores its `run_code` result, or pauses on another call, which becomes the next approval in the same place. The pause survives a restart.
 

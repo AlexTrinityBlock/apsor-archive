@@ -2,8 +2,9 @@
 
 This extractor mirrors ``AnthropicVisionExtractor``: it receives the rendered
 system prompt from ``FileService`` and returns the same ``VisionDocument``
-shape. The image bytes travel as one ``inline_data`` part next to the short
-extraction instruction, in JSON mode (``response_mime_type``), and the
+shape. The image bytes travel as one ``image`` content item of the
+interaction's ``user_input`` step next to the short extraction instruction,
+in JSON mode (``response_mime_type``), and the
 answer is read by the shared ``vision_document_from_json``.
 
 The output caps are the same as the other vision paths: 4,096 tokens for one

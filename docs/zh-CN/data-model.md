@@ -466,11 +466,11 @@ agent_schedule 1 --- * agent_run.schedule_id（该定时任务启动的运行）
 
 - **用途：** 一个账号的每日定时任务：代理在设定的时间、于定时任务自己的对话中执行的常驻指令（[代理](./agent.md#每日定时任务)）。每个账号最多 50 个。
 - **访问：** 仅所有者（`agent_schedule_owner`，强制 RLS）。worker 的定时任务调度器在维护会话中认领到期的数据行（只有 id 与一个防护令牌），并在所有者的会话中触发它们。
-- **列：** `name`（1 到 120 个字符，也是对话的标题）、`instruction`（1 到 4,000 个字符）、`recurrence`（`daily`、`weekdays`、`weekly` 或 `interval`）、`time_of_day`（本地时间，日历型预设使用）、`weekdays`（仅 `weekly`：位掩码，第 0 位为星期一）、`interval_minutes`（仅 `interval`，5 到 1,440）、`time_zone`（IANA 名称）、`locale`（新对话使用的界面语言）、`enabled`、`allow_mail_calendar_writes`（Google 选择开放，默认 false）、`conversation_id`、`next_run_at`（下一次定期时间；暂停时为 NULL）、`anchor_at`（间隔的起算点）、`run_now_requested_at`（待处理的“立即运行”）、`retry_after`（被推迟的触发在此时再查看）、`history`（JSON：最近 10 次触发，`{at, scheduled_for, manual, merged_count, entry_id, conversation_id, run_id, error_code}`）、`attempt_token`、`lease_expires_at`、`created_at`、`updated_at`。
-- **不变式：** CHECK 约束固定周期的取值、每个预设使用哪些字段、文本长度，以及 `enabled = (next_run_at IS NOT NULL)`。部分索引 `ix_agent_schedule_due`（`next_run_at WHERE enabled`）与 `ix_agent_schedule_run_now` 供认领使用。
+- **列：** `name`（1 到 120 个字符，也是对话的标题）、`instruction`（1 到 4,000 个字符）、`recurrence`（`daily`、`weekdays`、`weekly` 或 `interval`）、`time_of_day`（本地时间，日历型预设使用）、`weekdays`（仅 `weekly`：位掩码，第 0 位为星期一）、`interval_minutes`（仅 `interval`，5 到 1,440）、`time_zone`（IANA 名称）、`locale`（新对话使用的界面语言）、`enabled`、`auto_approve`（文本数组：此定时任务的运行不经卡片即可执行的 Google 操作，以工具名称表示；默认为空）、`conversation_id`、`next_run_at`（下一次定期时间；暂停时为 NULL）、`anchor_at`（间隔的起算点）、`run_now_requested_at`（待处理的“立即运行”）、`retry_after`（被推迟的触发在此时再查看）、`history`（JSON：最近 10 次触发，`{at, scheduled_for, manual, merged_count, entry_id, conversation_id, run_id, error_code}`）、`attempt_token`、`lease_expires_at`、`created_at`、`updated_at`。
+- **不变式：** CHECK 约束固定周期的取值、每个预设使用哪些字段、文本长度、`enabled = (next_run_at IS NOT NULL)`，以及 `auto_approve` 只能列出 `gmail_send`、`gmail_trash`、`calendar_create_event`、`calendar_update_event` 或 `calendar_delete_event`（migration `c3f7a2e9d5b1` 取代了单一的 `allow_mail_calendar_writes` 开关：true 变成全部五个）。部分索引 `ix_agent_schedule_due`（`next_run_at WHERE enabled`）与 `ix_agent_schedule_run_now` 供认领使用。
 - **关联：** `user_id` 指向 `app_user`（`ON DELETE CASCADE`，所以账号硬删除会一并移除）；`(conversation_id, user_id)` 指向 `agent_conversation`（`SET NULL (conversation_id)`）。删除定时任务会保留它的对话与运行。
 
-触发追加的通知是一条 `pi.user` 条目，它的 `data.schedule`（`schedule_id`、`name`、`scheduled_for`、`time_zone`、`manual`、`merged_count`、`expired_run_id`、`expired_approval_ids`）标明这不是本人写的内容。定时任务的选择开放让 Google 工具不经卡片执行时，其结果带有 `data.auto_approved = "schedule"`。
+触发追加的通知是一条 `pi.user` 条目，它的 `data.schedule`（`schedule_id`、`name`、`scheduled_for`、`time_zone`、`manual`、`merged_count`、`expired_run_id`、`expired_approval_ids`）标明这不是本人写的内容。定时任务的 `auto_approve` 让 Google 工具不经卡片执行时，其结果带有 `data.auto_approved = "schedule"`。只有本人能设置 `auto_approve`：在定时任务页面上，或在批准代理的 `manage_schedule` 请求卡片时于卡片上勾选操作。
 
 ### `agent_web_source`
 

@@ -4,6 +4,7 @@
  * Apsor Archive
  * OpenAPI spec version: 0.1.0
  */
+import type { AgentScheduleCreateSchemaAutoApproveItem } from './agentScheduleCreateSchemaAutoApproveItem';
 import type { AgentScheduleCreateSchemaLocale } from './agentScheduleCreateSchemaLocale';
 import type { AgentScheduleCreateSchemaRecurrence } from './agentScheduleCreateSchemaRecurrence';
 
@@ -11,8 +12,11 @@ import type { AgentScheduleCreateSchemaRecurrence } from './agentScheduleCreateS
  * Create a schedule; it starts enabled unless ``enabled`` is false.
  */
 export interface AgentScheduleCreateSchema {
-  /** In this schedule's runs, send and trash mail and change calendar events without an approval card. */
-  allow_mail_calendar_writes?: boolean;
+  /**
+     * The Google actions (by tool) this schedule's runs may take without an approval card; empty asks before each one.
+     * @maxItems 5
+     */
+  auto_approve?: AgentScheduleCreateSchemaAutoApproveItem[];
   enabled?: boolean;
   /**
      * @minLength 1

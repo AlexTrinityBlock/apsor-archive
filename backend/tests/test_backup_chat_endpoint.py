@@ -33,6 +33,9 @@ from app.infrastructure.ai.user_models import (
     slot_endpoints,
 )
 from app.module.agent.dependencies import AgentModelPlan
+from app.module.agent.protocol.chat_generator_protocol import (
+    CallbackStreamListener,
+)
 from app.module.knowledge.domain.provider_runtime_domain import ProviderConfig
 from app.module.knowledge.exception.domain_error import (
     AiContextWindowError,
@@ -327,7 +330,7 @@ def test_streamed_chat_primary_failure_switches_before_output(
             [],
             model="primary-model",
             stream=True,
-            on_text_delta=on_delta,
+            listener=CallbackStreamListener(on_text=on_delta),
         )
     )
     assert result.text == "from backup"
@@ -411,7 +414,10 @@ def test_no_switch_after_streamed_output(monkeypatch: pytest.MonkeyPatch) -> Non
     with pytest.raises(AiProviderError):
         asyncio.run(
             _chain().complete_chat(
-                [{"role": "user", "content": "hi"}], [], stream=True, on_text_delta=on_delta
+                [{"role": "user", "content": "hi"}],
+                [],
+                stream=True,
+                listener=CallbackStreamListener(on_text=on_delta),
             )
         )
     assert deltas == ["partial"]

@@ -231,6 +231,27 @@ export const chat = {
     compaction: "（已摘要這段對話）",
   },
   approval: {
+    schedule: {
+      eyebrow: "排程",
+      aria: "排程請求",
+      createTitle: "要建立排程「{name}」嗎？",
+      updateTitle: "要修改排程「{name}」嗎？",
+      name: "名稱",
+      instruction: "要做什麼",
+      repeats: "重複",
+      zone: "時區",
+      next: "下次執行",
+      state: "狀態",
+      on: "開啟",
+      paused: "已暫停",
+      none: "—",
+      permissions: "不經詢問的郵件與日曆動作",
+      permissionsIntro:
+        "助理也請求讓「{name}」自行做這些事。不想要的請取消勾選；沒有勾選的動作仍會先問你。",
+      approve: "核准",
+      approveAria: "核准排程請求 {id}",
+      rejectAria: "拒絕排程請求 {id}",
+    },
     google: {
       eyebrow: "Google",
       gmail: "Gmail",
@@ -445,6 +466,12 @@ export const chat = {
     badgeNotMoved: "未移動",
     badgeFailed: "失敗",
   },
+  scheduleStep: {
+    list: "排程",
+    create: "建立排程",
+    update: "修改排程",
+    delete: "刪除排程",
+  },
   trashStep: {
     label: "紙簍",
     setting: "正在放到紙簍…",
@@ -504,6 +531,7 @@ export const chat = {
     showAllOutput: "顯示全部輸出",
     showAllResult: "顯示完整結果",
     showLess: "收合",
+    writing: "正在撰寫工具調用指令…",
   },
   toolSearch: {
     searchLabel: "搜尋工具",
@@ -767,6 +795,7 @@ export const chat = {
     inspect: "檢視這個工具步驟",
     resultEyebrow: "田野筆記 · 工具結果",
     resultFallback: "工具結果",
+    writingCall: "正在撰寫工具調用…",
     resultNote: "完整的工具結果仍記錄在對話紀錄中。",
     argumentsUsed: "使用的參數",
     diagnostics: "工具診斷（{count}）",

@@ -17,7 +17,9 @@ maps those onto the archive's provider errors:
 * ``finish_reason == "length"`` with no output is ``AiOutputLimitError``.
 
 Streaming tool-call arguments are accumulated by index and only parsed after
-the stream completes; partial JSON is never persisted.
+the stream completes; partial JSON is never persisted. Each fragment is also
+passed to the caller's ``ChatStreamListener`` (``on_tool_call_delta``) for
+display.
 
 The provider factory chooses the request dialect with constructor flags. The
 ``deepseek`` and ``openai-compatible`` kinds send ``temperature`` and the
@@ -59,8 +61,9 @@ from app.infrastructure.ai.token_counting import (
 )
 from app.module.agent.protocol.chat_generator_protocol import (
     ChatResult,
+    ChatStreamListener,
     ChatToolCall,
-    TextDeltaCallback,
+    ToolCallDelta,
 )
 from app.module.knowledge.exception.domain_error import (
     AiContextWindowError,
@@ -584,24 +587,19 @@ class DeepSeekClient:
         *,
         model: str | None = None,
         stream: bool = False,
-        on_text_delta: TextDeltaCallback | None = None,
-        on_reasoning_delta: TextDeltaCallback | None = None,
+        listener: ChatStreamListener | None = None,
     ) -> ChatResult:
-        """Run one chat completion, optionally streaming text deltas."""
+        """Run one chat completion, optionally streaming to ``listener``."""
         payload = self._base_payload(model, chat=True)
         payload["messages"] = _without_extra_content(openai_tool_image_messages(messages))
         if tools:
             payload["tools"] = tools
             payload["tool_choice"] = "auto"
-        should_stream = stream or on_text_delta is not None or on_reasoning_delta is not None
+        should_stream = stream or listener is not None
         payload["stream"] = should_stream
         if should_stream:
             payload["stream_options"] = {"include_usage": True}
-            return await self._stream_chat(
-                payload,
-                on_text_delta,
-                on_reasoning_delta,
-            )
+            return await self._stream_chat(payload, listener or ChatStreamListener())
         return await self._chat_once(payload)
 
     async def _chat_once(self, payload: dict[str, Any]) -> ChatResult:
@@ -766,8 +764,7 @@ class DeepSeekClient:
     async def _stream_chat(
         self,
         payload: dict[str, Any],
-        on_text_delta: TextDeltaCallback | None,
-        on_reasoning_delta: TextDeltaCallback | None,
+        listener: ChatStreamListener,
     ) -> ChatResult:
         content_parts: list[str] = []
         reasoning_parts: list[str] = []
@@ -888,19 +885,18 @@ class DeepSeekClient:
                                     reasoning_piece = _reasoning_field(delta.model_extra or {})
                                     if reasoning_piece:
                                         reasoning_parts.append(reasoning_piece)
-                                        if on_reasoning_delta is not None:
-                                            await on_reasoning_delta(reasoning_piece)
+                                        await listener.on_reasoning(reasoning_piece)
                                     piece = delta.content
                                     if isinstance(piece, str) and piece:
                                         content_parts.append(piece)
-                                        if on_text_delta is not None:
-                                            await on_text_delta(piece)
+                                        await listener.on_text(piece)
                                     raw_calls = delta.tool_calls
                                     if isinstance(raw_calls, list):
-                                        _accumulate_tool_calls(
+                                        for call_delta in _accumulate_tool_calls(
                                             call_slots,
                                             [_to_dict(call) or call for call in raw_calls],
-                                        )
+                                        ):
+                                            await listener.on_tool_call_delta(call_delta)
                                 reason = choice.finish_reason
                                 if isinstance(reason, str) and reason:
                                     finish_reason = reason
@@ -1066,8 +1062,7 @@ class NullTextGenerator:
         *,
         model: str | None = None,
         stream: bool = False,
-        on_text_delta: TextDeltaCallback | None = None,
-        on_reasoning_delta: TextDeltaCallback | None = None,
+        listener: ChatStreamListener | None = None,
     ) -> ChatResult:
         raise AiNotConfiguredError()
 
@@ -1710,7 +1705,13 @@ def _parse_object_before_trailing_junk(raw: str, position: int) -> dict[str, Any
 def _accumulate_tool_calls(
     slots: dict[int, dict[str, str]],
     raw_calls: list[object],
-) -> None:
+) -> list[ToolCallDelta]:
+    """Fold one chunk's tool-call deltas into ``slots``; return the display deltas.
+
+    A display delta is returned for every argument fragment, and once when a
+    call is first named, with the name on the call's first delta.
+    """
+    deltas: list[ToolCallDelta] = []
     for position, raw in enumerate(raw_calls):
         if not isinstance(raw, dict):
             continue
@@ -1724,9 +1725,11 @@ def _accumulate_tool_calls(
         if not isinstance(function, dict):
             continue
         name_piece = function.get("name")
+        first_name: str | None = None
         if isinstance(name_piece, str) and name_piece:
             if not slot["name"]:
                 slot["name"] = name_piece
+                first_name = name_piece
             elif name_piece.startswith(slot["name"]):
                 slot["name"] = name_piece
             elif not slot["name"].startswith(name_piece):
@@ -1734,6 +1737,11 @@ def _accumulate_tool_calls(
         arguments_piece = function.get("arguments")
         if isinstance(arguments_piece, str):
             slot["arguments"] += arguments_piece
+        else:
+            arguments_piece = ""
+        if arguments_piece or first_name is not None:
+            deltas.append(ToolCallDelta(index=index, name=first_name, arguments=arguments_piece))
+    return deltas
 
 
 def _streamed_tool_calls_complete(slots: dict[int, dict[str, str]]) -> bool:

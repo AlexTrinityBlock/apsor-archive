@@ -45,12 +45,14 @@ from app.module.agent.domain.plot_spec_domain import (
     PlotLimits,
     sanitize_plot_figure,
 )
+from app.module.agent.domain.schedule_domain import SCHEDULE_GRANTS
 from app.module.agent.domain.tool_args import (
     CalculateArgs,
     CompanionActionArgs,
     DownloadUrlArgs,
     HistoryMessageArgs,
     HistoryMessageScopedArgs,
+    ManageScheduleArgs,
     McpArgs,
     McpCallArgs,
     McpToolsArgs,
@@ -80,6 +82,7 @@ from app.module.agent.domain.tool_catalog import (
     GOOGLE_TOOL_NAMES,
     MCP_TOOL_NAMES,
     MOVE_TOOL_NAME,
+    SCHEDULE_TOOL_NAME,
     TOOL_SPECS,
     TOOLS_VERSION,
     TRASH_TOOL_NAME,
@@ -110,6 +113,7 @@ from app.module.agent.exception.domain_error import (
     AgentApprovalStaleError,
     AgentCompanionUnavailableError,
     AgentError,
+    AgentScheduleApprovalRequiredError,
     AgentSelfScopeUnavailableError,
     AgentTextEditUnavailableError,
     AgentUrlDownloadUnavailableError,
@@ -148,6 +152,10 @@ from app.module.agent.service.memory_read_tools import (
     memory_read_items,
 )
 from app.module.agent.service.move_tool import move_source, run_move
+from app.module.agent.service.schedule_tool import (
+    run_manage_schedule,
+    schedule_request_preview,
+)
 from app.module.agent.service.self_memory_tools import (
     is_self_scope,
     self_history_grep,
@@ -483,6 +491,10 @@ class AgentToolRegistry:
             except Exception:
                 logger.warning("mcp confirmation lookup failed; the call will report it")
                 return False
+        if name == SCHEDULE_TOOL_NAME:
+            # Only a request for mail and calendar permissions asks; every
+            # other schedule action runs at once.
+            return schedule_requests_grants(arguments)
         if name in GOOGLE_APPROVAL_TOOL_NAMES:
             # Sending mail, trashing it, and changing the calendar ask (a schedule
             # that opted in skips the card in its own runs; see AgentService._plan_call).
@@ -539,6 +551,29 @@ class AgentToolRegistry:
     async def google_preview(self, name: str, arguments: Mapping[str, Any]) -> dict[str, Any]:
         """The approval card of a Google action, enriched when Google can be read."""
         return await google_approval_preview(name, arguments, self.google)
+
+    async def schedule_preview(
+        self,
+        arguments: Mapping[str, Any],
+        *,
+        run_id: int | None,
+    ) -> tuple[dict[str, Any] | None, ToolOutcome | None]:
+        """The approval card of a schedule request, or the error it would end with."""
+        started = time.perf_counter()
+        try:
+            parsed = ManageScheduleArgs.model_validate(dict(arguments))
+            async with self.service_scope() as services:
+                preview = await schedule_request_preview(parsed, services, run_id=run_id)
+        except ValidationError as exc:
+            name = SCHEDULE_TOOL_NAME
+            return None, _error(
+                name, _validation_code(exc), _format_validation(exc, name), _elapsed_ms(started)
+            )
+        except (KnowledgeError, AgentError) as exc:
+            return None, _error(
+                SCHEDULE_TOOL_NAME, _exception_code(exc), str(exc), _elapsed_ms(started)
+            )
+        return {**preview, "tools_version": TOOLS_VERSION}, None
 
     async def mcp_available(self) -> bool:
         """Whether the account has an enabled MCP server with a usable tool."""
@@ -603,8 +638,14 @@ class AgentToolRegistry:
         vision_enabled: bool = False,
         expected_fingerprint: str | None = None,
         legacy_path: bool = False,
+        schedule_grants: Sequence[str] | None = None,
     ) -> ToolOutcome:
         """Execute one tool call and never raise for an expected failure.
+
+        ``schedule_grants`` are the Google actions the person ticked when
+        approving a ``manage_schedule`` request; ``None`` with ``approved``
+        grants everything the request asked for. They are never read from the
+        model and only take effect on an approved request.
 
         ``expected_fingerprint`` comes from an approved library change's card:
         the call recomputes it first and refuses with ``approval_stale`` when
@@ -671,6 +712,14 @@ class AgentToolRegistry:
                     MOVE_ACCESS_APPROVAL_REQUIRED,
                     _elapsed_ms(started),
                 )
+            if name == SCHEDULE_TOOL_NAME and schedule_requests_grants(parsed.model_dump()):
+                # A permission request runs only through the person's approval.
+                return _error(
+                    name,
+                    "approval_required",
+                    AgentScheduleApprovalRequiredError().args[0],
+                    _elapsed_ms(started),
+                )
         if name in MCP_TOOL_NAMES:
             if self.mcp is None:
                 return _error(
@@ -712,6 +761,11 @@ class AgentToolRegistry:
                         images=images,
                         legacy_path=legacy,
                         turn=companion,
+                        schedule_grants=(
+                            (list(SCHEDULE_GRANTS) if schedule_grants is None else schedule_grants)
+                            if approved
+                            else None
+                        ),
                     )
                 # The companion's own memories recalled beside this result.
                 with timer.phase("lore"):
@@ -1037,6 +1091,7 @@ async def _dispatch(
     images: _ImageContext | None = None,
     legacy_path: bool = False,
     turn: CompanionTurnContext | None = None,
+    schedule_grants: Sequence[str] | None = None,
 ) -> tuple[str, dict[str, Any], dict[str, Any] | None]:
     """Run one validated call; every tool is always the latest (archive-tools-v38).
 
@@ -1083,6 +1138,13 @@ async def _dispatch(
         return await run_move(args, services)
     if name == DOWNLOAD_URL_TOOL_NAME and isinstance(args, DownloadUrlArgs):
         return await _download_url(args, services, turn)
+    if name == SCHEDULE_TOOL_NAME and isinstance(args, ManageScheduleArgs):
+        return await run_manage_schedule(
+            args,
+            services,
+            run_id=turn.run_id if turn is not None else None,
+            granted=schedule_grants,
+        )
     if name == "present_resource" and isinstance(args, PresentResourceArgs):
         return await _present_resource(args, services)
     if name == "calculate" and isinstance(args, CalculateArgs):
@@ -3831,6 +3893,15 @@ def _exception_code(exc: Exception) -> str:
 
 # save_memory's subject for the agent's own memory (no approval).
 MEMORY_SUBJECT_AGENT = "agent"
+
+
+def schedule_requests_grants(arguments: Mapping[str, Any] | None) -> bool:
+    """Whether a manage_schedule call asks for mail and calendar permissions."""
+    return (
+        isinstance(arguments, Mapping)
+        and arguments.get("request_mail_calendar_writes") is True
+        and arguments.get("action") in {"create", "update"}
+    )
 
 
 def _writes_agent_memory(name: str, arguments: Mapping[str, Any] | None) -> bool:

@@ -23,8 +23,10 @@ import {
   type IntervalUnit,
   type Preset,
   type ScheduleDraft,
+  type ScheduleGrant,
 } from "../schedule-rules";
 import { previewText, weekdayName } from "../schedule-text";
+import { GrantList } from "./GrantList";
 
 const PRESET_KEYS: Readonly<Record<Preset, TranslationKey>> = {
   daily: "schedules.form.repeatDaily",
@@ -301,10 +303,7 @@ export function ScheduleFields({
         ) : null}
       </p>
 
-      <GoogleField
-        checked={draft.allowGoogle}
-        onChange={(allowGoogle) => set({ allowGoogle })}
-      />
+      <GoogleField grants={draft.grants} onChange={(grants) => set({ grants })} />
     </div>
   );
 }
@@ -409,16 +408,15 @@ function ZoneField({
   );
 }
 
-/** The mail and calendar opt-in; its consequence is shown before it is ticked. */
+/** The mail and calendar opt-ins; their consequence is shown before any is ticked. */
 function GoogleField({
-  checked,
+  grants,
   onChange,
 }: {
-  readonly checked: boolean;
-  readonly onChange: (checked: boolean) => void;
+  readonly grants: readonly ScheduleGrant[];
+  readonly onChange: (grants: ScheduleGrant[]) => void;
 }) {
   const { t } = useI18n();
-  const id = useId();
   const connectors = useListConnectors({ query: { retry: false } });
   const connected =
     connectors.data === undefined ||
@@ -428,19 +426,8 @@ function GoogleField({
   return (
     <fieldset className="schedule-google">
       <legend className="field-label">{t("schedules.form.googleLegend")}</legend>
-      <label className="schedule-check">
-        <input
-          type="checkbox"
-          checked={checked}
-          aria-describedby={`${id}-warning`}
-          onChange={(event) => onChange(event.currentTarget.checked)}
-        />
-        <span>{t("schedules.form.googleAuto")}</span>
-      </label>
-      <p className="schedule-warning" id={`${id}-warning`}>
-        <Icon name="info" size={13} />
-        {t("schedules.form.googleWarning")}
-      </p>
+      <p className="field-help">{t("schedules.form.googleAuto")}</p>
+      <GrantList value={grants} onChange={onChange} />
       {connected ? null : (
         <p className="field-help">
           {before}

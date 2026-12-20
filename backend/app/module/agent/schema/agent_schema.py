@@ -19,6 +19,7 @@ from app.module.agent.domain.companion_persona_domain import (
     entry_speaker,
     strip_speaker_attribution,
 )
+from app.module.agent.schema.schedule_schema import AgentScheduleGrant
 
 AgentConversationStatus = Literal["active", "archived"]
 AgentProvider = Literal["deepseek", "openai-compatible", "anthropic", "openai", "gemini"]
@@ -387,6 +388,22 @@ class AgentRunSchema(BaseModel):
     total_tokens: int
     cached_tokens: int
     api_calls: int
+
+
+class AgentApprovalDecisionSchema(BaseModel):
+    """Optional body of an approval: what the person chose on the card."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    grants: list[AgentScheduleGrant] | None = Field(
+        default=None,
+        max_length=5,
+        description=(
+            "A schedule request only: the Google actions the schedule's runs may take "
+            "without asking, as ticked on the card (empty grants none). Omitted grants "
+            "everything the request asked for. Refused for any other approval."
+        ),
+    )
 
 
 class AgentApprovalSchema(BaseModel):

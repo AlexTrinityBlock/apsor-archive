@@ -4,6 +4,7 @@
  * Apsor Archive
  * OpenAPI spec version: 0.1.0
  */
+import type { AgentScheduleDetailSchemaAutoApproveItem } from './agentScheduleDetailSchemaAutoApproveItem';
 import type { AgentScheduleDetailSchemaLocale } from './agentScheduleDetailSchemaLocale';
 import type { AgentScheduleDetailSchemaRecurrence } from './agentScheduleDetailSchemaRecurrence';
 import type { AgentScheduleRunSchema } from './agentScheduleRunSchema';
@@ -12,7 +13,8 @@ import type { AgentScheduleRunSchema } from './agentScheduleRunSchema';
  * One schedule with its recent runs (at most 10, newest first).
  */
 export interface AgentScheduleDetailSchema {
-  allow_mail_calendar_writes: boolean;
+  /** The Google actions this schedule's runs take without an approval card. */
+  auto_approve: AgentScheduleDetailSchemaAutoApproveItem[];
   /** The schedule's conversation; null until it first runs. */
   conversation_id: number | null;
   created_at: string;

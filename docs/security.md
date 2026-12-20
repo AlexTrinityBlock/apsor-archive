@@ -544,13 +544,17 @@ protected.
   `calendar.events`. `gmail_send`, `gmail_trash`, and the three calendar writes
   wait for the person's approval card, independent of any other approval
   setting, and the card shows the message or event. The one exception is a
-  daily schedule's opt-in (`agent_schedule.allow_mail_calendar_writes`, off by
-  default): in runs that schedule started, all five run without a card. The
-  backend decides from the run's `origin = schedule` and `schedule_id` and the
-  schedule row, never from a model argument; a run the person starts always
-  asks, and each such result is stored with `auto_approved = "schedule"`.
-  Because a scheduled run reads untrusted mail with nobody watching, the opt-in
-  is a deliberate owner choice with a visible warning
+  daily schedule's per-action opt-ins (`agent_schedule.auto_approve`, empty by
+  default): in runs that schedule started, each action it names runs without a
+  card. The backend decides from the run's `origin = schedule` and
+  `schedule_id` and the schedule row, never from a model argument; a run the
+  person starts always asks, and each such result is stored with
+  `auto_approved = "schedule"`. The agent's `manage_schedule` tool has no way to
+  set them: it can only ask, on one approval card where the person ticks the
+  actions, and a run a schedule started may only list schedules, so a schedule
+  can never create or widen schedules by itself. Because a scheduled run reads
+  untrusted mail with nobody watching, each opt-in is a deliberate owner choice
+  with a visible warning
   ([agent](./agent.md#approvals-in-scheduled-runs)). Forwarding sends text only
   and calendar writes notify guests. Calendar and mail content is wrapped as
   untrusted third-party data (`<google_result ... trust="untrusted">`), so a

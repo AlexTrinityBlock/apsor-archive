@@ -4,9 +4,9 @@ An AI endpoint stores one default ``reasoning_effort``. The provider clients
 send it verbatim: the Anthropic client as ``output_config.effort``, the
 OpenAI-format client (provider kinds ``deepseek``, ``openai``, and
 ``openai-compatible``) as the Chat Completions ``reasoning_effort`` field, and
-the Gemini client (provider kind ``gemini``) as ``thinking_config``: a
-``thinking_level`` for Gemini 3 and later, a ``thinking_budget`` for Gemini
-2.5 (see ``GEMINI_25_BUDGETS``). An empty value omits the field; on a
+the Gemini client (provider kind ``gemini``, the Interactions API) as
+``generation_config.thinking_level`` on every Gemini model. An empty value
+omits the field; on a
 ``deepseek`` endpoint the client then sends ``thinking: {"type": "disabled"}``
 instead, so "omit" means "thinking off" there and "the provider's default"
 everywhere else.
@@ -29,8 +29,8 @@ Sources (checked 2026-12-05):
 * OpenAI: https://developers.openai.com/api/docs/guides/reasoning and the
   per-model pages under https://developers.openai.com/api/docs/models
 * Google Gemini (OpenAI compatibility): https://aistudio.google.com/docs/openai
-* Google Gemini (native ``gemini`` kind, checked 2026-12-18):
-  https://aistudio.google.com/docs/thinking?generate-content=true
+* Google Gemini (native ``gemini`` kind, Interactions API, checked 2026-12-20):
+  https://aistudio.google.com/docs/thinking
 * xAI Grok: https://docs.grok.com/docs/guides/reasoning
 * DeepSeek: https://api-docs.deepseek.com/guides/thinking_mode
 """
@@ -46,17 +46,6 @@ OPENAI_WIRE = ("deepseek", "openai", "openai-compatible")
 # The native Gemini client (``google-genai`` SDK, ``thinking_config``).
 GEMINI_NATIVE = ("gemini",)
 
-# Gemini 2.5 takes a token ``thinking_budget`` instead of a level. The native
-# client maps these effort names onto it; ``none`` (budget 0) turns thinking
-# off, which 2.5 Pro does not allow. Budgets are inside every 2.5 model's
-# documented range (Flash-Lite accepts 512 to 24,576).
-GEMINI_25_BUDGETS: dict[str, int] = {
-    "none": 0,
-    "low": 1024,
-    "medium": 8192,
-    "high": 24576,
-}
-
 # Provider kinds whose client turns an omitted effort into "thinking disabled"
 # rather than the provider's own default.
 OMIT_DISABLES_THINKING_PROVIDERS: tuple[str, ...] = ("deepseek",)
@@ -66,7 +55,7 @@ _DATE_SUFFIX = r"(?:[-@]\d{8})?"
 ANTHROPIC_SOURCE = "https://platform.claude.com/docs/en/build-with-claude/effort"
 OPENAI_SOURCE = "https://developers.openai.com/api/docs/guides/reasoning"
 GEMINI_SOURCE = "https://aistudio.google.com/docs/openai"
-GEMINI_NATIVE_SOURCE = "https://aistudio.google.com/docs/thinking?generate-content=true"
+GEMINI_NATIVE_SOURCE = "https://aistudio.google.com/docs/thinking"
 GROK_SOURCE = "https://docs.grok.com/docs/guides/reasoning"
 DEEPSEEK_SOURCE = "https://api-docs.deepseek.com/guides/thinking_mode"
 
@@ -404,8 +393,7 @@ EFFORT_PRESETS: tuple[EffortPreset, ...] = (
         source_url=GEMINI_NATIVE_SOURCE,
     ),
     EffortPreset(
-        # A thinking budget, not a level (see ``GEMINI_25_BUDGETS``); 2.5 Pro
-        # cannot turn thinking off.
+        # 2.5 Pro cannot turn thinking off.
         key="gemini-native-2-5-pro",
         family="Gemini 2.5 Pro",
         providers=GEMINI_NATIVE,
@@ -416,11 +404,13 @@ EFFORT_PRESETS: tuple[EffortPreset, ...] = (
         source_url=GEMINI_NATIVE_SOURCE,
     ),
     EffortPreset(
+        # The Interactions API has no token budget, so thinking cannot be
+        # turned off by effort; Flash-Lite's default is off.
         key="gemini-native-2-5",
         family="Gemini 2.5 Flash / Flash-Lite",
         providers=GEMINI_NATIVE,
         pattern=r"gemini-2\.5-[\w.-]+",
-        efforts=("none", "low", "medium", "high"),
+        efforts=("low", "medium", "high"),
         provider_default=None,
         recommended="medium",
         source_url=GEMINI_NATIVE_SOURCE,
@@ -512,7 +502,6 @@ def omit_disables_thinking(provider: str) -> bool:
 
 __all__ = [
     "EFFORT_PRESETS",
-    "GEMINI_25_BUDGETS",
     "OMIT_DISABLES_THINKING_PROVIDERS",
     "EffortPreset",
     "effort_preset_for",

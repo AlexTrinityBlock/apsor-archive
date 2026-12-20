@@ -5,6 +5,7 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { AgentScheduleRunSchema } from './agentScheduleRunSchema';
+import type { AgentScheduleSchemaAutoApproveItem } from './agentScheduleSchemaAutoApproveItem';
 import type { AgentScheduleSchemaLocale } from './agentScheduleSchemaLocale';
 import type { AgentScheduleSchemaRecurrence } from './agentScheduleSchemaRecurrence';
 
@@ -12,7 +13,8 @@ import type { AgentScheduleSchemaRecurrence } from './agentScheduleSchemaRecurre
  * A schedule and what it did last.
  */
 export interface AgentScheduleSchema {
-  allow_mail_calendar_writes: boolean;
+  /** The Google actions this schedule's runs take without an approval card. */
+  auto_approve: AgentScheduleSchemaAutoApproveItem[];
   /** The schedule's conversation; null until it first runs. */
   conversation_id: number | null;
   created_at: string;

@@ -75,7 +75,7 @@ stateDiagram-v2
 
 ### 串流（SSE）或 JSON
 
-`messages` 與 `retry` 端點預設回傳 `text/event-stream`；若請求帶有 `Accept: application/json`，用戶端則取得完成後的結果。事件：`run_start`、`message_start`、`message_delta`、`reasoning_delta`、`message_end`、`tool_start`、`tool_end`、`approval_required`、`step_retry`、`run_end`、`error`（壓縮回合另有 `compaction_start`、`compaction_progress` 與 `compaction_end`；見[記憶與對話上下文](memory-and-context.md#46-看著壓縮進行)）。助理的 delta 只用於傳輸：助理項目在 `message_end` 才存入。`reasoning_delta` 在提供者回傳思考文字時承載該文字；它只供顯示，以有上限的長度存在 `data`，絕不會送回給提供者。回應會停用代理伺服器的緩衝。
+`messages` 與 `retry` 端點預設回傳 `text/event-stream`；若請求帶有 `Accept: application/json`，用戶端則取得完成後的結果。事件：`run_start`、`message_start`、`message_delta`、`reasoning_delta`、`tool_call_delta`、`message_end`、`tool_start`、`tool_end`、`approval_required`、`step_retry`、`run_end`、`error`（壓縮回合另有 `compaction_start`、`compaction_progress` 與 `compaction_end`；見[記憶與對話上下文](memory-and-context.md#46-看著壓縮進行)）。助理的 delta 只用於傳輸：助理項目在 `message_end` 才存入。`reasoning_delta` 在提供者回傳思考文字時承載該文字；它只供顯示，以有上限的長度存在 `data`，絕不會送回給提供者。`tool_call_delta`（`call_index`、`name`、`arguments_delta`）在模型撰寫工具呼叫時串流其參數的一段原始 JSON 片段，所有提供者皆然（OpenAI 格式的 `tool_calls` delta、Anthropic 的 `input_json_delta`、Gemini Interactions 的 `arguments_delta`）；聊天用它在 `run_code` 程式撰寫時即顯示出來。`call_index` 與該呼叫其後的 `parallel_index` 相同，`name` 在呼叫的第一段片段上抵達，同一索引的片段串接起來就是參數。它只供顯示且永不儲存；呼叫只以完整且經過驗證的參數執行，`discarded: true` 的 `step_retry` 會捨棄它。每個提供者用戶端都把文字、推理與參數片段回報給同一個串流監聽者（觀察者模式）；片段算是已串流的輸出，因此出現片段後，插槽的備援端點就不再接手。回應會停用代理伺服器的緩衝。
 
 ### 中斷執行的復原
 
@@ -134,15 +134,24 @@ stateDiagram-v2
 - **立即執行**會在 worker 看到時讓排程觸發一次，即使排程已暫停也一樣，而且絕不移動下一次的定期執行。
 - **未讀。** 每次觸發都會把對話標為未讀，即使代理沒有發現任何新東西；沒有靜默模式。
 - **聊天額度。** 用完聊天額度的帳號會得到一則可見的 `ui.notice`（原因 `schedule_failed`、`usage_limit_exceeded`），且不會啟動執行。停用帳號的排程不會觸發；刪除帳號會一併刪除它們。
-- 代理沒有建立或修改排程的工具。
+- 代理也能在任何對話中以 `manage_schedule` 管理排程（[見下文](#代理管理排程)）。
 
 通知是一筆新的 `pi.user` 項目，與其他項目一樣只附加。它的 `model` 是一個嚴格的 `<scheduled_task name=... scheduled_for=... time_zone=...>` 區塊，內含（已跳脫的）指示，外加一行可信的指示：現在就執行任務，即使沒有任何變化也要回覆結果。它的時間上下文使用排程的時區。它的 `data.schedule`（`schedule_id`、`name`、`scheduled_for`、`time_zone`、`manual`、`merged_count`、`expired_run_id`、`expired_approval_ids`）標示這不是你寫的內容，所以聊天會顯示分隔列而不是訊息氣泡，每條「最後一則真正的使用者訊息」規則也會忽略它，與 `data.wakeup` 相同。
 
 ### 排程執行中的核准
 
-預設情況下，所有核准規則都照常適用：需要決定的排程執行會帶著卡片等待。每個排程有一個可選開關能改變這點：**`allow_mail_calendar_writes`**（預設關閉）。開啟時，在該排程啟動的執行中（`origin = schedule`，帶有它的 `schedule_id`），平常會詢問的全部五個 Google 動作（`gmail_send`、`gmail_trash`、`calendar_create_event`、`calendar_update_event`、`calendar_delete_event`）都不經卡片直接執行。後端依據執行列與排程列決定，絕不依據模型的引數；你在該對話中打字啟動的執行一律會詢問，排程已被刪除的執行也一樣。每個這類呼叫儲存的結果都帶有 `auto_approved: "schedule"`，讓對話紀錄顯示它未經詢問就執行。其他核准（檔案庫修改、`save_memory`、MCP）不受影響。
+預設情況下，所有核准規則都照常適用：需要決定的排程執行會帶著卡片等待。每個排程可逐一動作選擇開放，改變這點：**`auto_approve`**，一份清單，列出平常會詢問的五個 Google 動作（`gmail_send`、`gmail_trash`、`calendar_create_event`、`calendar_update_event`、`calendar_delete_event`）中的各項，預設為空。在該排程啟動的執行中（`origin = schedule`，帶有它的 `schedule_id`），清單列出的動作不經卡片直接執行；其他動作仍會詢問。排程頁面在風險警告下方以每個動作一個核取方塊設定它們；代理只能請求它們（[見下文](#代理管理排程)）。後端依據執行列與排程列決定，絕不依據模型的引數；你在該對話中打字啟動的執行一律會詢問，排程已被刪除的執行也一樣。每個這類呼叫儲存的結果都帶有 `auto_approved: "schedule"`，讓對話紀錄顯示它未經詢問就執行。其他核准（檔案庫修改、`save_memory`、MCP）不受影響。
 
 刪除排程會讓其等待中執行的待處理核准以原因 `schedule_deleted` 過期。過期的核准帶有 `expired_reason`（`newer_run` 或 `schedule_deleted`），讓卡片能說明原因。
+
+### 代理管理排程
+
+`manage_schedule` 工具（[參考](./agent-tools.md#manage_schedule)）以 id 列出、建立、修改、暫停、恢復與刪除帳號的排程，使用與 `/api/v1/agent/schedules` 相同的 `AgentScheduleService` 與 schema，因此預設、時區、限制與每個帳號 50 個的上限都完全相同。沒有 `time_zone` 的新排程會採用本輪訊息上儲存的瀏覽器時區（`data.client_timezone`），否則採用 `APSOR_TIMEZONE`。結果會顯示每個排程的 id、名稱、白話的時間表、時區、狀態，以及以其自身時區表示的下一次執行，並附上它的 `/schedules/<id>` 位址。有兩條規則：
+
+- **模型絕不授予郵件與日曆動作。** 工具沒有 `auto_approve` 引數。`request_mail_calendar_writes: true` 會讓整個建立或修改等待一張核准卡片：卡片顯示排程將呈現的樣子（修改會把每個變更的欄位以修改前與修改後並列）以及預先勾選的五個動作。使用者取消勾選不想要的動作，並核准一次；後端以恰好被勾選的動作套用排程，這些動作以 `grants` 放在 `POST /api/v1/agent/approvals/{id}/approve` 的請求本文中送出，且只有這種核准接受它（否則為 `400 invalid_request`）。拒絕則什麼都不套用（`schedule_request_rejected`）。`request_mail_calendar_writes: false` 會一次清除所有動作，不需卡片。
+- **排程自己的執行只能列出。** 在 `origin = 'schedule'` 的執行中（依執行列判斷），`create`、`update` 與 `delete` 會以 `agent_schedule_run_write_error` 失敗且不做任何修改，因此排程永遠無法自行建立或修改排程。
+
+其他呼叫都會立即執行，不需卡片。執行過這個工具的聊天會重新整理排程頁面。
 
 ## 工具目錄
 
@@ -164,6 +173,7 @@ stateDiagram-v2
 - `text_edit` - 編輯或建立純文字檔。
 - `move_file_directory` - 移動或重新命名檔案或資料夾子樹。
 - `trash` - 把檔案或資料夾放進紙簍，並可列出、搜尋與還原。它永遠無法永久刪除或清空紙簍。
+- `manage_schedule` - 以 id 列出、建立、修改與刪除使用者的[排程](#代理管理排程)；請求郵件與日曆權限時會等待一張核准卡片。
 
 **計算與呈現**
 
@@ -195,7 +205,7 @@ stateDiagram-v2
 當呼叫需要人來決定時，後端會建立一筆 `agent_approval` 列（`status`：`pending`、`approved`、`rejected`、`expired`；帶有驗證過的 `arguments`、安全的 `preview` 卡片，以及繼續迴圈所需的 `resume_state`），把執行改為 `waiting`，送出 `approval_required` 事件，並以 `run_end {status: "waiting"}` 結束串流。此時還沒有任何工具結果。
 
 - **核准**（`POST /api/v1/agent/approvals/{id}/approve`）只認領該列一次，以後端授權執行呼叫，附加真實結果，並在下一個模型步驟恢復迴圈。
-- **拒絕**會附加拒絕結果（`memory_rejected`、`declined_by_user`、`mcp_call_rejected`），不做任何修改就恢復；模型會看到被拒絕並繼續。
+- **拒絕**會附加拒絕結果（`memory_rejected`、`declined_by_user`、`mcp_call_rejected`、`google_action_rejected`、`schedule_request_rejected`），不做任何修改就恢復；模型會看到被拒絕並繼續。
 - 核准依最早者優先處理（`409 agent_approval_out_of_order`）；重複、已過期或孤立的處理回應 `409 agent_approval_not_pending`。
 - **過期的核准。** 每個檔案修改預覽都帶有 `fingerprint`，記錄試跑時看到的狀態。核准時，後端在執行前於同一交易中重新計算；若期間檔案或目錄樹已改變，呼叫會以 `approval_stale` 被拒絕，且不寫入任何東西。
 
@@ -209,7 +219,8 @@ stateDiagram-v2
 | `move_file_directory` | `ask_before_move` 開啟，或這次移動會改變誰能看到已分享的檔案（一律詢問） |
 | `trash` 的 `delete` / `restore` | `ask_before_trash` 開啟（`list` 與 `search` 從不詢問） |
 | `mcp` 呼叫 | MCP 資料庫未把該工具設為 Allow |
-| `gmail_send`、`gmail_trash`、`calendar_create_event`、`calendar_update_event`、`calendar_delete_event` | 一律詢問，除非是由選擇開放這些動作的排程所啟動的執行（[每日排程](#排程執行中的核准)） |
+| `gmail_send`、`gmail_trash`、`calendar_create_event`、`calendar_update_event`、`calendar_delete_event` | 一律詢問，除非是由 `auto_approve` 列出該動作的排程所啟動的執行（[每日排程](#排程執行中的核准)） |
+| `manage_schedule` | 只在 `request_mail_calendar_writes: true` 時（整個請求一張卡片；使用者勾選要授予的動作） |
 
 **在 `run_code` 之內。** 程式中需要核准的呼叫會暫停整個程式。它的直譯器傾印儲存在核准列上（`sandbox_snapshot`，僅擁有者，核准被處理或過期時清除），卡片會以平常的預覽顯示該巢狀呼叫。核准時會執行該呼叫，並帶著結果在新的沙箱中還原程式；拒絕時會在程式內以平常的拒絕文字引發 `PermissionError`。接著程式繼續執行，直到結束（這會儲存它的 `run_code` 結果），或在另一個呼叫上暫停（該呼叫會在同一處成為下一個核准）。暫停能撐過重新啟動。
 

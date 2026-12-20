@@ -24,6 +24,7 @@ import type {
   AgentScheduleRunSchema,
 } from "../generated-apis-types/schemas";
 import { translateApiError, useI18n } from "../i18n";
+import { GrantList } from "./component/GrantList";
 import { RunStatus } from "./component/RunStatus";
 import { ScheduleDialog } from "./component/ScheduleDialog";
 import { useScheduleCopy } from "./hook/useScheduleCopy";
@@ -32,6 +33,7 @@ import { useStoreSchedule } from "./hook/useStoreSchedule";
 import {
   isRunActive,
   lastRunState,
+  normalizeGrants,
   runState,
   scheduleTiming,
 } from "./schedule-rules";
@@ -273,12 +275,20 @@ function ScheduleDetail({ schedule }: { readonly schedule: AgentScheduleDetailSc
         </Panel>
 
         <Panel eyebrow={t("schedules.detail.googleHeading")} className="schedule-panel">
-          <p className="schedule-google-state">
-            <Icon name={schedule.allow_mail_calendar_writes ? "info" : "lock"} size={14} />
-            {schedule.allow_mail_calendar_writes
-              ? t("schedules.detail.googleAuto")
-              : t("schedules.detail.googleAsks")}
-          </p>
+          {schedule.auto_approve.length === 0 ? (
+            <p className="schedule-google-state">
+              <Icon name="lock" size={14} />
+              {t("schedules.detail.googleAsks")}
+            </p>
+          ) : (
+            <>
+              <p className="schedule-google-state">
+                <Icon name="info" size={14} />
+                {t("schedules.detail.googleAuto")}
+              </p>
+              <GrantList value={normalizeGrants(schedule.auto_approve)} />
+            </>
+          )}
         </Panel>
 
         <Panel eyebrow={t("schedules.detail.recentHeading")} className="schedule-panel">

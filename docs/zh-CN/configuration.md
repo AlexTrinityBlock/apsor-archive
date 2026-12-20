@@ -259,15 +259,15 @@ blink 会漏掉较多相关项目。完整数字见[分块与检索](./chunks-an
 | Gemini | Gemini 4 Neon/Hydrogen、Helium | `low`–`xhigh`（Helium 另有 `minimal`） | `high` |
 | Gemini | Gemini 4 Carbon、3.8 Flash、3.6 Flash、3.1 Pro、3 Pro | 按模型，`minimal`/`low`–`high` | 按模型 |
 | Gemini | Gemini 3.5/3.1 Flash-Lite、3 Flash | `minimal`–`high` | 按模型 |
-| Gemini | Gemini 2.5 Pro/Flash/Flash-Lite | `none`（Pro 除外）、`low`、`medium`、`high` | 动态 |
+| Gemini | Gemini 2.5 Pro/Flash/Flash-Lite | `low`、`medium`、`high` | 动态 |
 
 目录的每一行都引用了提供商文档。目录以外的模型，例如网关别名、Qwen 或
 Moonshot，仍是自由文本。
 
-在 `gemini` 端点上，力度会转成 SDK 的 `thinking_config`：Gemini 3 以后以
-`thinking_level` 接收；Gemini 2.5 接收 `thinking_budget`（`none` 0、`low`
-1,024、`medium` 8,192、`high` 24,576 个令牌），而以自由文本输入的整数在任何
-模型上都以预算发送。在 `openai` 和 `gemini` 端点上，简短的后台调用（摘要、
+在 `gemini` 端点上，力度在每个模型上都会转成 Interactions API 的
+`generation_config.thinking_level`（按模型支持 `minimal`、`low`、`medium`、
+`high`、`xhigh`）。Interactions API 没有令牌 `thinking_budget`，因此 `none`
+或整数的力度在那里无法表达：它会被省略并在日志中留下警告，改用模型默认值。在 `openai` 和 `gemini` 端点上，简短的后台调用（摘要、
 标题）会请求模型文档所列的最低力度，因为在那里省略力度表示使用模型默认值，
 而不是不思考。
 
@@ -388,18 +388,26 @@ Claude API 两者都接受。SDK 的 `X-Stainless-*` 遥测标头会被省略，
 DeepSeek 的 `thinking` 开关。`openai-compatible` 和 `deepseek` 的请求内容不变。
 
 Gemini 适配器通过 Google 官方的 `google-genai` Python SDK
-（`client.aio.models.generate_content` 和 `generate_content_stream`）调用
-Gemini API，绝不使用手写的 HTTP 或 SSE 客户端。SDK 的重试已关闭（只尝试一次），
+（`client.aio.interactions.create`，流式或非流式）调用 Gemini 的
+**Interactions API**，绝不使用手写的 HTTP 或 SSE 客户端。每次调用（聊天或后台）
+都是无状态的：发送 `store=False` 并把整段对话作为 `input` 步骤发送，从不使用
+`previous_interaction_id` 或后台模式，且 SDK 的自动续接已关闭，因此 PostgreSQL
+仍是唯一的对话记录，一次请求就是一次调用。SDK 的重试已关闭（只尝试一次），
 超时为端点的超时，基础 URL 通过 `HttpOptions` 传入，不跟随重定向，丢弃 SDK
 的 `x-goog-api-client` 遥测标头，密钥一律显式传入，并移除 SDK 的
 `GOOGLE_GENAI_*` 和 `GOOGLE_GEMINI_BASE_URL` 环境变量，因此密钥的去向只由端点
-行决定。SDK 的 `ClientError` 和 `ServerError`
-对应到上方的状态列表，传输错误属于传输情况，上下文长度的 400 走上下文窗口路径，
-没有输出的 `MAX_TOKENS` 是输出上限，安全或复述拦截则报告为不可重试、并指出
-拦截原因的提供商错误。工具调用会往返传递 Gemini 的**思考签名**：函数调用（以及
-最终回复）上的不透明签名会随助手消息存入对话，并按 Gemini 3 以后的要求，在同一
-部分发回。由其他端点产生的工具调用（例如备用切换之前）则改为附上 Google 文档
-所述的 `skip_thought_signature_validator` 值。
+行决定。SDK 的状态错误对应到上方的状态列表（重定向是会切换备用的失败），
+传输错误属于传输情况，上下文长度的 400 走上下文窗口路径，没有输出的 `incomplete`
+交互是输出上限（有输出时以 `length` 结束），安全或政策拦截报告为不可重试、并指出
+拦截原因的提供商错误，流中的 `error` 事件或在 `interaction.completed` 之前结束
+的流则是提供商失败。聊天会在文本、思考摘要（`thinking_summaries: "auto"`）和
+函数调用参数（`stream_function_call_arguments`）到达时即流式传输。工具调用会往返
+传递 Gemini 的**思考签名**：签名出现在 `thought` 步骤上，随助手消息存在其后的工具
+调用（或回复文本）上，并按 Gemini 3 以后的要求，在该调用或文本之前以 `thought`
+步骤发回。先前 `generate_content` 适配器存下的签名形式相同，以同样方式重发。由其他
+端点产生的工具调用（例如备用切换之前）则改为附上 Google 文档所述的
+`skip_thought_signature_validator` 值。以 400 拒绝输出上限、思考设置或流式函数
+调用参数的模型，会不带该设置重试一次，并记住该端点与模型。
 
 备用也失败时，错误会指出真正失败的端点（备用），而不是槽位的第一个端点。
 其细节会在 `attempts` 中列出之前各端点的失败。
@@ -1154,7 +1162,7 @@ GitHub-Flavored Markdown 措辞，响应也会带回警告。
 
 #### 代理定时任务
 
-每个账号最多可保留 50 个定时任务，由 worker 在设定的时间以无头运行触发（[代理](./agent.md#每日定时任务)）。周期、时区与 Google 选择开放是每个定时任务各自的设置，在定时任务页面设置；循环的时间是每个部署各自的设置。
+每个账号最多可保留 50 个定时任务，由 worker 在设定的时间以无头运行触发（[代理](./agent.md#每日定时任务)）。周期、时区与逐项的 Google 选择开放是每个定时任务各自的设置，在定时任务页面设置（或通过代理的 `manage_schedule`，它只能请求这些选择开放）；循环的时间是每个部署各自的设置。
 
 | 变量 | 默认值 | 含义 |
 |---|---|---|

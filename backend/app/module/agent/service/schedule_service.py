@@ -7,6 +7,7 @@ the schedule is switched on, and cleared while it is paused. "Run now" sets
 ``run_now_requested_at`` and never moves ``next_run_at``.
 """
 
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
@@ -14,7 +15,9 @@ from app.module.agent.domain.schedule_domain import (
     MAX_SCHEDULES_PER_ACCOUNT,
     RECURRENCE_WEEKLY,
     Recurrence,
+    ScheduleDraft,
     next_occurrence,
+    normalize_grants,
 )
 from app.module.agent.exception.domain_error import (
     AgentScheduleInvalidError,
@@ -24,6 +27,7 @@ from app.module.agent.exception.domain_error import (
 from app.module.agent.model.agent_schedule_model import AgentScheduleModel
 from app.module.agent.protocol.schedule_protocol import (
     AgentScheduleRepositoryProtocol,
+    ScheduleRunFacts,
     ScheduleRunState,
 )
 from app.module.agent.schema.schedule_schema import (
@@ -66,6 +70,130 @@ def _next_run(schedule: AgentScheduleModel, now: datetime) -> datetime | None:
             anchor=schedule.anchor_at,
         ),
         now,
+    )
+
+
+def _new_schedule(payload: AgentScheduleCreateSchema, now: datetime) -> AgentScheduleModel:
+    schedule = AgentScheduleModel(
+        name=payload.name,
+        instruction=payload.instruction,
+        recurrence=payload.recurrence,
+        time_of_day=payload.time_of_day,
+        weekdays=days_to_mask(payload.weekdays),
+        interval_minutes=payload.interval_minutes,
+        time_zone=payload.time_zone,
+        locale=payload.locale,
+        enabled=payload.enabled,
+        auto_approve=normalize_grants(payload.auto_approve),
+        anchor_at=now,
+        history=[],
+        created_at=now,
+        updated_at=now,
+    )
+    schedule.next_run_at = _next_run(schedule, now)
+    return schedule
+
+
+def _draft(schedule: AgentScheduleModel) -> ScheduleDraft:
+    return ScheduleDraft(
+        name=schedule.name,
+        instruction=schedule.instruction,
+        recurrence=schedule.recurrence,
+        time_of_day=schedule.time_of_day,
+        weekdays=schedule.weekdays,
+        interval_minutes=schedule.interval_minutes,
+        time_zone=schedule.time_zone,
+        enabled=schedule.enabled,
+        auto_approve=tuple(normalize_grants(schedule.auto_approve)),
+        next_run_at=schedule.next_run_at,
+    )
+
+
+@dataclass(frozen=True)
+class _UpdatePlan:
+    """The fields an update leaves, and whether the timetable restarts."""
+
+    draft: ScheduleDraft
+    locale: str
+    # The anchor moves to now (the timing changed or the schedule was switched on).
+    reanchor: bool
+    # ``next_run_at`` is recomputed (also when the schedule is paused).
+    reschedule: bool
+
+
+def _plan_update(
+    schedule: AgentScheduleModel, payload: AgentScheduleUpdateSchema, now: datetime
+) -> _UpdatePlan:
+    """Decide every field of an update without touching the row."""
+    changes: dict[str, Any] = payload.model_dump(exclude_unset=True)
+    for name in ("name", "instruction", "recurrence", "time_zone", "locale"):
+        if changes.get(name) is None:
+            changes.pop(name, None)
+    for name in ("enabled", "auto_approve"):
+        if name in changes and changes[name] is None:
+            changes.pop(name)
+    recurrence = changes.get("recurrence", schedule.recurrence)
+    if "recurrence" in changes and recurrence != schedule.recurrence:
+        # A new preset starts from the fields this request gives.
+        time_of_day = changes.get("time_of_day")
+        weekdays = changes.get("weekdays")
+        interval = changes.get("interval_minutes")
+    else:
+        time_of_day = changes.get("time_of_day", schedule.time_of_day)
+        weekdays = changes.get("weekdays", mask_to_days(schedule.weekdays))
+        interval = changes.get("interval_minutes", schedule.interval_minutes)
+    problem = recurrence_problem(recurrence, time_of_day, weekdays, interval)
+    if problem is not None:
+        raise AgentScheduleInvalidError(problem)
+
+    mask = days_to_mask(weekdays) if recurrence == RECURRENCE_WEEKLY else None
+    time_zone = changes.get("time_zone", schedule.time_zone)
+    before = (
+        schedule.recurrence,
+        schedule.time_of_day,
+        schedule.weekdays,
+        schedule.interval_minutes,
+        schedule.time_zone,
+    )
+    timing = before != (recurrence, time_of_day, mask, interval, time_zone)
+    switched_on = changes.get("enabled") is True and not schedule.enabled
+    enabled = changes.get("enabled", schedule.enabled)
+    reschedule = timing or switched_on or not enabled
+    next_run_at = schedule.next_run_at
+    if reschedule:
+        next_run_at = (
+            next_occurrence(
+                Recurrence(
+                    kind=recurrence,
+                    time_zone=time_zone,
+                    time_of_day=time_of_day,
+                    weekdays=mask,
+                    interval_minutes=interval,
+                    anchor=now if timing or switched_on else schedule.anchor_at,
+                ),
+                now,
+            )
+            if enabled
+            else None
+        )
+    return _UpdatePlan(
+        draft=ScheduleDraft(
+            name=changes.get("name", schedule.name),
+            instruction=changes.get("instruction", schedule.instruction),
+            recurrence=recurrence,
+            time_of_day=time_of_day,
+            weekdays=mask,
+            interval_minutes=interval,
+            time_zone=time_zone,
+            enabled=enabled,
+            auto_approve=tuple(
+                normalize_grants(changes.get("auto_approve", schedule.auto_approve))
+            ),
+            next_run_at=next_run_at,
+        ),
+        locale=changes.get("locale", schedule.locale),
+        reanchor=timing or switched_on,
+        reschedule=reschedule,
     )
 
 
@@ -132,83 +260,38 @@ class AgentScheduleService:
 
     async def create(self, payload: AgentScheduleCreateSchema) -> AgentScheduleDetailSchema:
         await self.repository.lock_account()
-        if await self.repository.count() >= MAX_SCHEDULES_PER_ACCOUNT:
-            raise AgentScheduleLimitError(MAX_SCHEDULES_PER_ACCOUNT)
+        await self._check_limit()
         now = utcnow()
-        schedule = AgentScheduleModel(
-            name=payload.name,
-            instruction=payload.instruction,
-            recurrence=payload.recurrence,
-            time_of_day=payload.time_of_day,
-            weekdays=days_to_mask(payload.weekdays),
-            interval_minutes=payload.interval_minutes,
-            time_zone=payload.time_zone,
-            locale=payload.locale,
-            enabled=payload.enabled,
-            allow_mail_calendar_writes=payload.allow_mail_calendar_writes,
-            anchor_at=now,
-            history=[],
-            created_at=now,
-            updated_at=now,
-        )
-        schedule.next_run_at = _next_run(schedule, now)
+        schedule = _new_schedule(payload, now)
         return await self._detail(await self.repository.add(schedule))
+
+    async def preview_create(self, payload: AgentScheduleCreateSchema) -> ScheduleDraft:
+        """What ``create`` would store now, without storing it (the limit is checked)."""
+        await self._check_limit()
+        return _draft(_new_schedule(payload, utcnow()))
 
     async def update(
         self, schedule_id: int, payload: AgentScheduleUpdateSchema
     ) -> AgentScheduleDetailSchema:
         schedule = await self._owned(schedule_id, lock=True)
-        changes: dict[str, Any] = payload.model_dump(exclude_unset=True)
-        for name in ("name", "instruction", "recurrence", "time_zone", "locale"):
-            if changes.get(name) is None:
-                changes.pop(name, None)
-        for name in ("enabled", "allow_mail_calendar_writes"):
-            if name in changes and changes[name] is None:
-                changes.pop(name)
-        recurrence = changes.get("recurrence", schedule.recurrence)
-        if "recurrence" in changes and recurrence != schedule.recurrence:
-            # A new preset starts from the fields this request gives.
-            time_of_day = changes.get("time_of_day")
-            weekdays = changes.get("weekdays")
-            interval = changes.get("interval_minutes")
-        else:
-            time_of_day = changes.get("time_of_day", schedule.time_of_day)
-            weekdays = changes.get("weekdays", mask_to_days(schedule.weekdays))
-            interval = changes.get("interval_minutes", schedule.interval_minutes)
-        problem = recurrence_problem(recurrence, time_of_day, weekdays, interval)
-        if problem is not None:
-            raise AgentScheduleInvalidError(problem)
-
         now = utcnow()
-        renamed = "name" in changes and changes["name"] != schedule.name
-        mask = days_to_mask(weekdays) if recurrence == RECURRENCE_WEEKLY else None
-        time_zone = changes.get("time_zone", schedule.time_zone)
-        before = (
-            schedule.recurrence,
-            schedule.time_of_day,
-            schedule.weekdays,
-            schedule.interval_minutes,
-            schedule.time_zone,
-        )
-        timing = before != (recurrence, time_of_day, mask, interval, time_zone)
-        switched_on = changes.get("enabled") is True and not schedule.enabled
-        schedule.name = changes.get("name", schedule.name)
-        schedule.instruction = changes.get("instruction", schedule.instruction)
-        schedule.recurrence = recurrence
-        schedule.time_of_day = time_of_day
-        schedule.weekdays = mask
-        schedule.interval_minutes = interval
-        schedule.time_zone = time_zone
-        schedule.locale = changes.get("locale", schedule.locale)
-        schedule.enabled = changes.get("enabled", schedule.enabled)
-        schedule.allow_mail_calendar_writes = changes.get(
-            "allow_mail_calendar_writes", schedule.allow_mail_calendar_writes
-        )
-        if timing or switched_on:
+        plan = _plan_update(schedule, payload, now)
+        renamed = plan.draft.name != schedule.name
+        schedule.name = plan.draft.name
+        schedule.instruction = plan.draft.instruction
+        schedule.recurrence = plan.draft.recurrence
+        schedule.time_of_day = plan.draft.time_of_day
+        schedule.weekdays = plan.draft.weekdays
+        schedule.interval_minutes = plan.draft.interval_minutes
+        schedule.time_zone = plan.draft.time_zone
+        schedule.locale = plan.locale
+        schedule.enabled = plan.draft.enabled
+        schedule.auto_approve = list(plan.draft.auto_approve)
+        if plan.reanchor:
             # An interval counts from this edit; a calendar preset ignores it.
             schedule.anchor_at = now
-        if timing or switched_on or not schedule.enabled:
-            schedule.next_run_at = _next_run(schedule, now)
+        if plan.reschedule:
+            schedule.next_run_at = plan.draft.next_run_at
             schedule.retry_after = None
         schedule.updated_at = now
         if renamed and schedule.conversation_id is not None:
@@ -216,6 +299,17 @@ class AgentScheduleService:
                 schedule.conversation_id, schedule.name, now=now
             )
         return await self._detail(schedule)
+
+    async def preview_update(
+        self, schedule_id: int, payload: AgentScheduleUpdateSchema
+    ) -> tuple[ScheduleDraft, ScheduleDraft]:
+        """The schedule now and as ``update`` would leave it, without changing it."""
+        schedule = await self._owned(schedule_id)
+        return _draft(schedule), _plan_update(schedule, payload, utcnow()).draft
+
+    async def run_facts(self, run_id: int) -> ScheduleRunFacts | None:
+        """Who started the run and the person's clock on its message (owner-scoped)."""
+        return await self.repository.run_facts(run_id)
 
     async def delete(self, schedule_id: int) -> None:
         """Delete the schedule; its conversation stays, and a waiting run's approvals expire."""
@@ -231,6 +325,10 @@ class AgentScheduleService:
         return await self._detail(schedule)
 
     # ----- helpers ------------------------------------------------------
+
+    async def _check_limit(self) -> None:
+        if await self.repository.count() >= MAX_SCHEDULES_PER_ACCOUNT:
+            raise AgentScheduleLimitError(MAX_SCHEDULES_PER_ACCOUNT)
 
     async def _owned(self, schedule_id: int, *, lock: bool = False) -> AgentScheduleModel:
         schedule = await self.repository.get(schedule_id, lock=lock)
@@ -261,7 +359,7 @@ class AgentScheduleService:
             time_zone=schedule.time_zone,
             locale=schedule.locale,  # type: ignore[arg-type]
             enabled=schedule.enabled,
-            allow_mail_calendar_writes=schedule.allow_mail_calendar_writes,
+            auto_approve=normalize_grants(schedule.auto_approve),  # type: ignore[arg-type]
             conversation_id=schedule.conversation_id,
             next_run_at=schedule.next_run_at,
             run_now_requested_at=schedule.run_now_requested_at,

@@ -139,7 +139,7 @@ from app.module.agent.domain.run_code_domain import (
     invalid_code_argument,
     run_code_definition,
 )
-from app.module.agent.domain.schedule_domain import AUTO_APPROVED_BY_SCHEDULE
+from app.module.agent.domain.schedule_domain import AUTO_APPROVED_BY_SCHEDULE, normalize_grants
 from app.module.agent.domain.self_compaction_domain import (
     CARRIED_FROM_KEY,
     COMPACTION_RUN_KEY,
@@ -174,6 +174,7 @@ from app.module.agent.domain.tool_catalog import (
     GOOGLE_APPROVAL_TOOL_NAMES,
     MCP_TOOL_NAMES,
     PROMPT_VERSION,
+    SCHEDULE_TOOL_NAME,
     TOOLS_VERSION,
     display_arguments,
     latest_tool_definitions,
@@ -195,6 +196,7 @@ from app.module.agent.domain.xml_domain import (
     xml_text,
 )
 from app.module.agent.exception.domain_error import (
+    AgentApprovalGrantsInvalidError,
     AgentApprovalNotFoundError,
     AgentCompactionFailedError,
     AgentConversationArchivedError,
@@ -218,10 +220,12 @@ from app.module.agent.model.agent_model import (
 from app.module.agent.protocol.agent_repository_protocol import AgentRepositoryProtocol
 from app.module.agent.protocol.chat_file_protocol import ChatFilesProtocol
 from app.module.agent.protocol.chat_generator_protocol import (
+    CallbackStreamListener,
     ChatGeneratorProtocol,
     ChatResult,
     ChatToolCall,
     ContextTokenCounterProtocol,
+    ToolCallDelta,
 )
 from app.module.agent.protocol.code_sandbox_protocol import CodeSandboxProtocol
 from app.module.agent.protocol.companion_protocol import (
@@ -1699,6 +1703,18 @@ class AgentService:
         result: tuple[dict[str, Any] | None, ToolOutcome | None] = await preview(name, arguments)
         return result
 
+    async def _schedule_preview(
+        self, arguments: dict[str, Any]
+    ) -> tuple[dict[str, Any] | None, ToolOutcome | None]:
+        """The approval card of a schedule request (the run row decides what it may do)."""
+        preview = getattr(self.tool_registry, "schedule_preview", None)
+        if preview is None:
+            return None, None
+        result: tuple[dict[str, Any] | None, ToolOutcome | None] = await preview(
+            arguments, run_id=self._plan_run_id
+        )
+        return result
+
     async def _call_needs_approval(self, call: ChatToolCall) -> bool:
         if call.name in META_TOOL_NAMES or call.name == RUN_CODE_NAME:
             # run_code asks for each of its calls that needs it; the retired
@@ -1714,7 +1730,7 @@ class AgentService:
         """Whether this run's schedule lets ``tool_name`` run without approval."""
         if self._plan_run_id is None or tool_name not in GOOGLE_APPROVAL_TOOL_NAMES:
             return False
-        return await self.repository.schedule_allows_google_writes(self._plan_run_id)
+        return await self.repository.schedule_auto_approves(self._plan_run_id, tool_name)
 
     async def _plan_call(self, call: ChatToolCall) -> CallPlan:
         """Decide how one call proceeds: run it, ask the person, or settle it now.
@@ -1736,6 +1752,7 @@ class AgentService:
             call.name in MCP_CALL_TOOLS
             or call.name in FILE_CHANGE_TOOLS
             or call.name in GOOGLE_APPROVAL_TOOL_NAMES
+            or call.name == SCHEDULE_TOOL_NAME
             or self.config.save_memory_requires_approval
         ):
             return CallPlan(approved=True)
@@ -1754,6 +1771,10 @@ class AgentService:
                 return CallPlan(outcome=self._with_parameters_hint(call, doomed))
         elif call.name in GOOGLE_APPROVAL_TOOL_NAMES:
             preview = await self._google_preview(call.name, arguments)
+        elif call.name == SCHEDULE_TOOL_NAME:
+            preview, doomed = await self._schedule_preview(arguments)
+            if doomed is not None:
+                return CallPlan(outcome=self._with_parameters_hint(call, doomed))
         return CallPlan(
             approval=arguments,
             preview=preview or _approval_preview(call.name, arguments),
@@ -3651,16 +3672,23 @@ class AgentService:
         approval_id: int,
         *,
         approved: bool,
+        grants: Sequence[str] | None = None,
     ) -> AgentApprovalTurn:
         """Resolve exactly one pending approval and prepare its resumed loop.
 
         The approval row is claimed before the write executes, so a duplicate or
         concurrent resolution can never double-write. A rejected write appends a
         clear error tool result and resumes without touching memory.
+
+        ``grants`` are the Google actions the person ticked on a schedule
+        request's card; they are refused (``400``) for any other approval or a
+        rejection, and omitted they grant everything the request asked for.
         """
         approval = await self.repository.get_approval(approval_id)
         if approval is None:
             raise AgentApprovalNotFoundError(approval_id)
+        if grants is not None and (not approved or approval.tool_name != SCHEDULE_TOOL_NAME):
+            raise AgentApprovalGrantsInvalidError()
         conversation_row = await self.repository.get_conversation(approval.conversation_id)
         if conversation_row is None:
             raise AgentConversationNotFoundError(approval.conversation_id)
@@ -3700,6 +3728,8 @@ class AgentService:
             )
             if _approved_before_file_ids(claimed.tool_name, claimed.preview):
                 extra["legacy_path"] = True
+            if claimed.tool_name == SCHEDULE_TOOL_NAME and grants is not None:
+                extra["schedule_grants"] = normalize_grants(list(grants))
             outcome = await self.tool_registry.execute(
                 call.name,
                 call.arguments,
@@ -4155,7 +4185,14 @@ class AgentService:
         agent_status: str,
         tools: list[dict[str, Any]] | None = None,
     ) -> AsyncIterator[AgentStreamEvent]:
-        """Run one provider call and yield transport-only text deltas.
+        """Run one provider call and yield its transport-only stream events.
+
+        The provider's streamed output arrives through a ``ChatStreamListener``
+        and becomes ``message_delta``, ``reasoning_delta``, and
+        ``tool_call_delta`` events (``call_index``, ``name``,
+        ``arguments_delta``: a raw JSON fragment of a tool call's arguments,
+        display only). None of them is stored; a tool call still runs only
+        from the result's complete, validated arguments.
 
         ``agent_status`` is the provider-only status feedback block. It is
         always the single last message, after the frozen system prefix and every
@@ -4195,19 +4232,40 @@ class AgentService:
                     outcome.text += text
                     await queue.put(("delta", text))
 
-                async def on_delta(
-                    delta: str,
-                    attribution: SpeakerAttributionFilter = attribution,
-                ) -> None:
-                    await emit_text(attribution.feed(delta))
-
-                async def on_reasoning(delta: str) -> None:
+                async def emit_reasoning(delta: str) -> None:
                     nonlocal emitted
                     emitted = True
                     outcome.open_reasoning()
                     outcome.reasoning += delta
                     await queue.put(("reasoning", delta))
 
+                async def emit_tool_call(delta: ToolCallDelta) -> None:
+                    # Display only: never stored, and the call still runs
+                    # from the result's complete, validated arguments.
+                    nonlocal emitted
+                    emitted = True
+                    await queue.put(
+                        (
+                            "tool_call_delta",
+                            {
+                                "call_index": delta.index,
+                                "name": delta.name,
+                                "arguments_delta": delta.arguments,
+                            },
+                        )
+                    )
+
+                async def on_text(
+                    delta: str,
+                    attribution: SpeakerAttributionFilter = attribution,
+                ) -> None:
+                    await emit_text(attribution.feed(delta))
+
+                listener = CallbackStreamListener(
+                    on_text=on_text,
+                    on_reasoning=emit_reasoning,
+                    on_tool_call_delta=emit_tool_call,
+                )
                 attempt_started = time.monotonic()
                 try:
                     result = await self.chat_generator.complete_chat(
@@ -4215,8 +4273,7 @@ class AgentService:
                         provider_tools,
                         model=model,
                         stream=True,
-                        on_text_delta=on_delta,
-                        on_reasoning_delta=on_reasoning,
+                        listener=listener,
                     )
                 except AiProviderError as exc:
                     duration_ms = int((time.monotonic() - attempt_started) * 1000)
@@ -4358,6 +4415,12 @@ class AgentService:
                     yield AgentStreamEvent(
                         "reasoning_delta",
                         {"entry_id": None, "delta": payload},
+                    )
+                    continue
+                if kind == "tool_call_delta":
+                    yield AgentStreamEvent(
+                        "tool_call_delta",
+                        dict(payload) if isinstance(payload, dict) else {},
                     )
                     continue
                 if kind == "retry":
@@ -6002,6 +6065,8 @@ def _rejection_outcome(tool_name: str, approval_id: int) -> ToolOutcome:
         return _file_change_rejection_outcome(tool_name, approval_id)
     if tool_name in GOOGLE_APPROVAL_TOOL_NAMES:
         return _google_rejection_outcome(tool_name, approval_id)
+    if tool_name == SCHEDULE_TOOL_NAME:
+        return _schedule_rejection_outcome(tool_name, approval_id)
     detail = "The user rejected the proposed memory action. No memory was saved or deprecated."
     return ToolOutcome(
         content=f"<error{attributes({'code': 'memory_rejected'})}>{xml_text(detail)}</error>",
@@ -6062,6 +6127,28 @@ def _google_rejection_outcome(tool_name: str, approval_id: int) -> ToolOutcome:
         "try it again unless they ask."
     )
     code = "google_action_rejected"
+    return ToolOutcome(
+        content=f"<error{attributes({'code': code})}>{xml_text(detail)}</error>",
+        data={
+            "tool": tool_name,
+            "status": "error",
+            "error_code": code,
+            "detail": detail,
+            "approval_id": approval_id,
+        },
+        status="error",
+        error_code=code,
+    )
+
+
+def _schedule_rejection_outcome(tool_name: str, approval_id: int) -> ToolOutcome:
+    """The person declined a schedule request: nothing was created or changed."""
+    detail = (
+        "The person declined this schedule request, so nothing was created or changed. "
+        "You may make the same call again without request_mail_calendar_writes: its "
+        "runs then ask before sending or trashing mail or changing the calendar."
+    )
+    code = "schedule_request_rejected"
     return ToolOutcome(
         content=f"<error{attributes({'code': code})}>{xml_text(detail)}</error>",
         data={

@@ -13,7 +13,10 @@ from app.module.agent.router.conversation_router import (
     _sse,
     _wants_json,
 )
-from app.module.agent.schema.agent_schema import AgentTurnResultSchema
+from app.module.agent.schema.agent_schema import (
+    AgentApprovalDecisionSchema,
+    AgentTurnResultSchema,
+)
 from app.module.agent.service.agent_service import AgentService
 
 router = APIRouter(
@@ -31,13 +34,19 @@ router = APIRouter(
 )
 async def approve_approval(
     approval_id: int,
+    payload: AgentApprovalDecisionSchema | None = None,
     accept: Annotated[str | None, Header(alias="Accept")] = None,
     agent_service: AgentService = Depends(get_agent_service),
 ) -> Response:
-    """Execute the approved write once and resume the waiting run."""
+    """Execute the approved write once and resume the waiting run.
+
+    ``grants`` is accepted only for a schedule request (``manage_schedule``):
+    the Google actions the person ticked; any other approval refuses it.
+    """
     approval_turn = await agent_service.resolve_approval(
         approval_id,
         approved=True,
+        grants=payload.grants if payload is not None else None,
     )
     if _wants_json(accept):
         result = await agent_service.collect_approval(approval_turn)

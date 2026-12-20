@@ -29,6 +29,7 @@ from app.module.agent.domain.tool_args import (
     CompanionActionArgs,
     DownloadUrlArgs,
     HistoryMessageScopedArgs,
+    ManageScheduleArgs,
     McpArgs,
     McpCallArgs,
     McpToolsArgs,
@@ -399,7 +400,14 @@ _PROMPT_VERSION_PREFIX = "archive-agent-v"
 # (<tool_status> group google_workspace) while root has not configured Google,
 # the account has not connected it, the connection needs reconnecting, or the
 # needed scope was not granted.
-TOOLS_VERSION = "archive-tools-v44"
+# v45 (schedules): manage_schedule lists, creates, updates, and deletes the
+# person's daily schedules (the Schedules page) by schedule id; results show
+# the plain timetable and the next run in the schedule's zone. It needs no
+# card, except that request_mail_calendar_writes=true waits for one approval
+# of the whole request, where the person ticks which Google actions the
+# schedule's runs may take without asking. The model can never grant them
+# itself, and a run a schedule started may only list.
+TOOLS_VERSION = "archive-tools-v45"
 # The first tools version whose conversations replay strict, well-formed XML
 # context wrappers. Earlier conversations keep their legacy rendering so their
 # replayed history, and the provider prompt cache, stay byte-identical.
@@ -411,6 +419,7 @@ TRASH_TOOL_NAME = "trash"
 TEXT_EDIT_TOOL_NAME = "text_edit"
 MOVE_TOOL_NAME = "move_file_directory"
 DOWNLOAD_URL_TOOL_NAME = "download_url"
+SCHEDULE_TOOL_NAME = "manage_schedule"
 GMAIL_TOOL_NAMES = frozenset(
     {"gmail_search", "gmail_read", "gmail_draft", "gmail_send", "gmail_modify", "gmail_trash"}
 )
@@ -556,7 +565,8 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
             "questions, since the archive often holds the owner's own notes and "
             "preferences. Hits are short windows of their sources: open a whole "
             "source with read_file, read_memory, read_summary, or history_message. "
-            "Cite archive sources as [file:id#chunk], [memory:id], [summary:id], "
+            "Cite archive sources bare, never in backticks or quotes, as "
+            "[file:id#chunk], [memory:id], [summary:id], "
             "and [history:id]; a page may go beside a file label, as (p. 12), never "
             'inside it. scope "self" searches your own memory instead: the '
             "story memories (the librarians' shared story: your life, looks, wing, "
@@ -881,6 +891,17 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         ),
         args_model=McpArgs,
         summary="Use the owner's connected MCP tools",
+    ),
+    ToolSpec(
+        name=SCHEDULE_TOOL_NAME,
+        description=(
+            "The person's schedules: tasks you run on your own at set times, each in "
+            "its own conversation. Use it when they want something done regularly, or "
+            "to see, change, pause, or remove a schedule. List first to find an id."
+        ),
+        args_model=ManageScheduleArgs,
+        summary="List, create, change, or delete schedules",
+        required_fields=("action",),
     ),
     ToolSpec(
         name="gmail_search",

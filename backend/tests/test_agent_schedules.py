@@ -45,6 +45,14 @@ DAILY: dict[str, Any] = {
     "time_zone": "Asia/Taipei",
 }
 
+ALL_GRANTS = [
+    "gmail_send",
+    "gmail_trash",
+    "calendar_create_event",
+    "calendar_update_event",
+    "calendar_delete_event",
+]
+
 GOOGLE_CALLS: list[tuple[str, dict[str, Any], str]] = [
     ("gmail_send", {"to": ["bob@example.com"], "subject": "Brief", "body": "Hi"}, "gmail_send"),
     ("gmail_trash", {"message_id": "m1"}, "gmail_trash"),
@@ -177,7 +185,7 @@ class _NoAllowance:
 
 def test_create_list_get_update_and_delete(client: TestClient) -> None:
     created = _create(client)
-    assert created["enabled"] is True and created["allow_mail_calendar_writes"] is False
+    assert created["enabled"] is True and created["auto_approve"] == []
     assert created["time_of_day"] == "08:00:00" and created["weekdays"] is None
     assert created["conversation_id"] is None and created["last_run"] is None
     assert created["recent_runs"] == [] and created["next_run_at"] is not None
@@ -643,7 +651,7 @@ def test_an_opted_in_schedule_runs_google_actions_without_a_card(
         client,
         owner_engine,
         [tool_call_result(name, arguments, call_id="g1"), text_result("Done.")],
-        allow_mail_calendar_writes=True,
+        auto_approve=ALL_GRANTS,
     )
     assert _execute(client)
     assert _row(owner_engine, "agent_run", outcome.run_id)["status"] == "completed"
@@ -655,6 +663,41 @@ def test_an_opted_in_schedule_runs_google_actions_without_a_card(
     ]
     assert result["data"]["status"] == "ok", result["data"]
     assert result["data"]["auto_approved"] == "schedule"
+
+
+@pytest.mark.parametrize(("name", "arguments", "port"), GOOGLE_CALLS)
+def test_each_google_action_is_granted_on_its_own(
+    client: TestClient,
+    owner_engine: Engine,
+    bus: InMemoryRunEventBus,
+    name: str,
+    arguments: dict[str, Any],
+    port: str,
+) -> None:
+    """Every grant except this tool's: the action still waits for its card."""
+    workspace = connect(client)
+    _, outcome, _ = _fired(
+        client,
+        owner_engine,
+        [tool_call_result(name, arguments, call_id="g1"), text_result("Done.")],
+        auto_approve=[grant for grant in ALL_GRANTS if grant != name],
+    )
+    assert _execute(client)
+    assert _row(owner_engine, "agent_run", outcome.run_id)["status"] == "waiting"
+    assert port not in workspace.names()
+
+
+def test_grants_are_validated_normalized_and_cleared(client: TestClient) -> None:
+    created = _create(client, auto_approve=["calendar_delete_event", "gmail_send", "gmail_send"])
+    assert created["auto_approve"] == ["gmail_send", "calendar_delete_event"]
+    bad = client.post(SCHEDULES, json={**DAILY, "auto_approve": ["gmail_delete"]})
+    assert bad.status_code == 400 and bad.json()["error"] == "invalid_request"
+    legacy = client.post(SCHEDULES, json={**DAILY, "allow_mail_calendar_writes": True})
+    assert legacy.status_code == 400
+    cleared = client.patch(f"{SCHEDULES}/{created['id']}", json={"auto_approve": []}).json()
+    assert cleared["auto_approve"] == []
+    kept = client.patch(f"{SCHEDULES}/{created['id']}", json={"name": "Renamed"}).json()
+    assert kept["auto_approve"] == []
 
 
 @pytest.mark.parametrize(("name", "arguments", "port"), GOOGLE_CALLS)
@@ -692,7 +735,7 @@ def test_a_program_call_is_auto_approved_and_marked(
         client,
         owner_engine,
         [tool_call_result("run_code", {"code": code}, call_id="rc1"), text_result("Sent.")],
-        allow_mail_calendar_writes=True,
+        auto_approve=ALL_GRANTS,
     )
     assert _execute(client)
     assert _row(owner_engine, "agent_run", outcome.run_id)["status"] == "completed"
@@ -710,9 +753,7 @@ def test_a_person_typed_run_in_the_schedule_conversation_still_asks(
     client: TestClient, owner_engine: Engine, bus: InMemoryRunEventBus
 ) -> None:
     workspace = connect(client)
-    _, outcome, _ = _fired(
-        client, owner_engine, [text_result("Morning!")], allow_mail_calendar_writes=True
-    )
+    _, outcome, _ = _fired(client, owner_engine, [text_result("Morning!")], auto_approve=ALL_GRANTS)
     assert _execute(client)
     _generator(
         client,
@@ -739,7 +780,7 @@ def test_a_deleted_schedules_runs_no_longer_auto_approve(
     client: TestClient, owner_engine: Engine, bus: InMemoryRunEventBus
 ) -> None:
     connect(client)
-    schedule = _create(client, allow_mail_calendar_writes=True)
+    schedule = _create(client, auto_approve=ALL_GRANTS)
     _due(owner_engine, schedule["id"])
     _generator(
         client,

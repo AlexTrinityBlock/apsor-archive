@@ -33,6 +33,22 @@ describe("toolStepLabel", () => {
     expect(toolStepLabel("call_tool", null, t)).toBe("call_tool");
   });
 
+  test("names each schedule action", () => {
+    expect(toolStepLabel("manage_schedule", null, t, { action: "create" })).toBe(
+      "chat.scheduleStep.create",
+    );
+    expect(toolStepLabel("manage_schedule", null, t, { action: "update" })).toBe(
+      "chat.scheduleStep.update",
+    );
+    expect(toolStepLabel("manage_schedule", null, t, { action: "delete" })).toBe(
+      "chat.scheduleStep.delete",
+    );
+    expect(toolStepLabel("manage_schedule", null, t, { action: "list" })).toBe(
+      "chat.scheduleStep.list",
+    );
+    expect(toolStepLabel("manage_schedule", null, t)).toBe("chat.scheduleStep.list");
+  });
+
   test("falls back to the generic result label for a missing tool", () => {
     expect(toolStepLabel(null, null, t)).toBe("chat.tool.resultFallback");
   });
