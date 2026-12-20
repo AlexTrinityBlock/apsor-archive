@@ -107,14 +107,14 @@ describe("runCodeSummary", () => {
     expect(summary("en", "ok", 0)).toBe("Tool call script");
     expect(summary("en", "ok", 1)).toBe("Tool call script · 1 tool call");
     expect(summary("en", "ok", 2)).toBe("Tool call script · 2 tool calls");
-    expect(summary("en", "running", 1)).toBe("Running a program… · 1 tool call");
-    expect(summary("en", "error", 0)).toBe("Program failed");
+    expect(summary("en", "running", 1)).toBe("Running tool call script… · 1 tool call");
+    expect(summary("en", "error", 0)).toBe("Tool call script failed");
   });
 
   test("reads naturally in Chinese", () => {
     expect(summary("zh-TW", "ok", 2)).toBe("工具調用指令 · 呼叫 2 個工具");
-    expect(summary("zh-TW", "running", 0)).toBe("正在執行程式…");
-    expect(summary("zh-CN", "error", 1)).toBe("程序执行失败 · 调用 1 个工具");
+    expect(summary("zh-TW", "running", 0)).toBe("正在執行工具調用指令…");
+    expect(summary("zh-CN", "error", 1)).toBe("工具调用指令执行失败 · 调用 1 个工具");
   });
 });
 
