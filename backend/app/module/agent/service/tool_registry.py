@@ -484,7 +484,8 @@ class AgentToolRegistry:
                 logger.warning("mcp confirmation lookup failed; the call will report it")
                 return False
         if name in GOOGLE_APPROVAL_TOOL_NAMES:
-            # Sending mail, trashing it, and changing the calendar always ask.
+            # Sending mail, trashing it, and changing the calendar ask (a schedule
+            # that opted in skips the card in its own runs; see AgentService._plan_call).
             return True
         if await self._asks_before(name, arguments) is not None:
             return True

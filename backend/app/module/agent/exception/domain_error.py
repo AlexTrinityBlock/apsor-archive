@@ -253,3 +253,18 @@ class AgentHistoryMessageNotFoundError(AgentError):
 class SavedQuestionNotFoundError(AgentError):
     def __init__(self, question_id: int) -> None:
         super().__init__(f"Saved question {question_id} was not found.")
+
+
+class AgentScheduleNotFoundError(AgentError):
+    def __init__(self, schedule_id: int) -> None:
+        super().__init__(f"Schedule {schedule_id} was not found.")
+
+
+class AgentScheduleLimitError(AgentError):
+    def __init__(self, limit: int) -> None:
+        super().__init__(f"An account can keep at most {limit} schedules.")
+        self.limit = limit
+
+
+class AgentScheduleInvalidError(AgentError):
+    """A schedule whose fields do not fit its recurrence (``400 invalid_request``)."""

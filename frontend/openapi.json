@@ -406,6 +406,22 @@
             "title": "Created At",
             "type": "string"
           },
+          "expired_reason": {
+            "anyOf": [
+              {
+                "enum": [
+                  "newer_run",
+                  "schedule_deleted"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Why an expired approval expired, when a schedule caused it: newer_run (the schedule ran again) or schedule_deleted.",
+            "title": "Expired Reason"
+          },
           "id": {
             "title": "Id",
             "type": "integer"
@@ -1576,7 +1592,8 @@
             "default": "user",
             "enum": [
               "user",
-              "wakeup"
+              "wakeup",
+              "schedule"
             ],
             "title": "Origin",
             "type": "string"
@@ -1604,6 +1621,17 @@
               }
             ],
             "title": "Request Id"
+          },
+          "schedule_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schedule Id"
           },
           "started_at": {
             "format": "date-time",
@@ -1650,6 +1678,677 @@
           "api_calls"
         ],
         "title": "AgentRunSchema",
+        "type": "object"
+      },
+      "AgentScheduleCreateSchema": {
+        "additionalProperties": false,
+        "description": "Create a schedule; it starts enabled unless ``enabled`` is false.",
+        "properties": {
+          "allow_mail_calendar_writes": {
+            "default": false,
+            "description": "In this schedule's runs, send and trash mail and change calendar events without an approval card.",
+            "title": "Allow Mail Calendar Writes",
+            "type": "boolean"
+          },
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "instruction": {
+            "maxLength": 4000,
+            "minLength": 1,
+            "title": "Instruction",
+            "type": "string"
+          },
+          "interval_minutes": {
+            "anyOf": [
+              {
+                "maximum": 1440.0,
+                "minimum": 5.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "interval only: minutes between runs, counted from when it is saved.",
+            "title": "Interval Minutes"
+          },
+          "locale": {
+            "default": "en",
+            "description": "Interface language of the schedule's conversation.",
+            "enum": [
+              "en",
+              "zh-TW",
+              "zh-CN"
+            ],
+            "title": "Locale",
+            "type": "string"
+          },
+          "name": {
+            "maxLength": 120,
+            "minLength": 1,
+            "title": "Name",
+            "type": "string"
+          },
+          "recurrence": {
+            "enum": [
+              "daily",
+              "weekdays",
+              "weekly",
+              "interval"
+            ],
+            "title": "Recurrence",
+            "type": "string"
+          },
+          "time_of_day": {
+            "anyOf": [
+              {
+                "format": "time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Local HH:MM in time_zone; daily, weekdays, and weekly only.",
+            "title": "Time Of Day"
+          },
+          "time_zone": {
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Time Zone",
+            "type": "string"
+          },
+          "weekdays": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "maxItems": 7,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "weekly only: ISO day numbers, 1 is Monday ... 7 is Sunday.",
+            "title": "Weekdays"
+          }
+        },
+        "required": [
+          "name",
+          "instruction",
+          "recurrence",
+          "time_zone"
+        ],
+        "title": "AgentScheduleCreateSchema",
+        "type": "object"
+      },
+      "AgentScheduleDetailSchema": {
+        "description": "One schedule with its recent runs (at most 10, newest first).",
+        "properties": {
+          "allow_mail_calendar_writes": {
+            "title": "Allow Mail Calendar Writes",
+            "type": "boolean"
+          },
+          "conversation_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The schedule's conversation; null until it first runs.",
+            "title": "Conversation Id"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "instruction": {
+            "title": "Instruction",
+            "type": "string"
+          },
+          "interval_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interval Minutes"
+          },
+          "last_run": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentScheduleRunSchema"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "locale": {
+            "enum": [
+              "en",
+              "zh-TW",
+              "zh-CN"
+            ],
+            "title": "Locale",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "next_run_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The next regular run; null while paused.",
+            "title": "Next Run At"
+          },
+          "recent_runs": {
+            "items": {
+              "$ref": "#/components/schemas/AgentScheduleRunSchema"
+            },
+            "title": "Recent Runs",
+            "type": "array"
+          },
+          "recurrence": {
+            "enum": [
+              "daily",
+              "weekdays",
+              "weekly",
+              "interval"
+            ],
+            "title": "Recurrence",
+            "type": "string"
+          },
+          "run_now_requested_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A Run now request the worker has not started yet.",
+            "title": "Run Now Requested At"
+          },
+          "time_of_day": {
+            "anyOf": [
+              {
+                "format": "time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Time Of Day"
+          },
+          "time_zone": {
+            "title": "Time Zone",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "weekdays": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weekdays"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "instruction",
+          "recurrence",
+          "time_of_day",
+          "weekdays",
+          "interval_minutes",
+          "time_zone",
+          "locale",
+          "enabled",
+          "allow_mail_calendar_writes",
+          "conversation_id",
+          "next_run_at",
+          "run_now_requested_at",
+          "last_run",
+          "created_at",
+          "updated_at",
+          "recent_runs"
+        ],
+        "title": "AgentScheduleDetailSchema",
+        "type": "object"
+      },
+      "AgentScheduleRunSchema": {
+        "description": "One firing of a schedule, newest first in ``recent_runs``.\n\n``status`` is the run's status, or ``failed`` for a firing that started no\nrun (``error_code`` says why, for example ``usage_limit_exceeded``).\n``entry_id`` is the divider (or notice) entry in ``conversation_id``.",
+        "properties": {
+          "at": {
+            "format": "date-time",
+            "title": "At",
+            "type": "string"
+          },
+          "conversation_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Conversation Id"
+          },
+          "entry_id": {
+            "title": "Entry Id",
+            "type": "integer"
+          },
+          "error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error Code"
+          },
+          "manual": {
+            "description": "Started with Run now.",
+            "title": "Manual",
+            "type": "boolean"
+          },
+          "merged_count": {
+            "description": "Missed occurrences combined into this firing (0 when on time).",
+            "title": "Merged Count",
+            "type": "integer"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          },
+          "scheduled_for": {
+            "format": "date-time",
+            "title": "Scheduled For",
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "running",
+              "waiting",
+              "completed",
+              "failed",
+              "cancelled"
+            ],
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "at",
+          "scheduled_for",
+          "status",
+          "error_code",
+          "entry_id",
+          "conversation_id",
+          "run_id",
+          "manual",
+          "merged_count"
+        ],
+        "title": "AgentScheduleRunSchema",
+        "type": "object"
+      },
+      "AgentScheduleSchema": {
+        "description": "A schedule and what it did last.",
+        "properties": {
+          "allow_mail_calendar_writes": {
+            "title": "Allow Mail Calendar Writes",
+            "type": "boolean"
+          },
+          "conversation_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The schedule's conversation; null until it first runs.",
+            "title": "Conversation Id"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "instruction": {
+            "title": "Instruction",
+            "type": "string"
+          },
+          "interval_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interval Minutes"
+          },
+          "last_run": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AgentScheduleRunSchema"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "locale": {
+            "enum": [
+              "en",
+              "zh-TW",
+              "zh-CN"
+            ],
+            "title": "Locale",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "next_run_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The next regular run; null while paused.",
+            "title": "Next Run At"
+          },
+          "recurrence": {
+            "enum": [
+              "daily",
+              "weekdays",
+              "weekly",
+              "interval"
+            ],
+            "title": "Recurrence",
+            "type": "string"
+          },
+          "run_now_requested_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A Run now request the worker has not started yet.",
+            "title": "Run Now Requested At"
+          },
+          "time_of_day": {
+            "anyOf": [
+              {
+                "format": "time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Time Of Day"
+          },
+          "time_zone": {
+            "title": "Time Zone",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "weekdays": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weekdays"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "instruction",
+          "recurrence",
+          "time_of_day",
+          "weekdays",
+          "interval_minutes",
+          "time_zone",
+          "locale",
+          "enabled",
+          "allow_mail_calendar_writes",
+          "conversation_id",
+          "next_run_at",
+          "run_now_requested_at",
+          "last_run",
+          "created_at",
+          "updated_at"
+        ],
+        "title": "AgentScheduleSchema",
+        "type": "object"
+      },
+      "AgentScheduleUpdateSchema": {
+        "additionalProperties": false,
+        "description": "Change any subset of a schedule's fields (PATCH).",
+        "properties": {
+          "allow_mail_calendar_writes": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Allow Mail Calendar Writes"
+          },
+          "enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Enabled"
+          },
+          "instruction": {
+            "anyOf": [
+              {
+                "maxLength": 4000,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Instruction"
+          },
+          "interval_minutes": {
+            "anyOf": [
+              {
+                "maximum": 1440.0,
+                "minimum": 5.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Interval Minutes"
+          },
+          "locale": {
+            "anyOf": [
+              {
+                "enum": [
+                  "en",
+                  "zh-TW",
+                  "zh-CN"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Locale"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 120,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "recurrence": {
+            "anyOf": [
+              {
+                "enum": [
+                  "daily",
+                  "weekdays",
+                  "weekly",
+                  "interval"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Recurrence"
+          },
+          "time_of_day": {
+            "anyOf": [
+              {
+                "format": "time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Time Of Day"
+          },
+          "time_zone": {
+            "anyOf": [
+              {
+                "maxLength": 64,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Time Zone"
+          },
+          "weekdays": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "integer"
+                },
+                "maxItems": 7,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Weekdays"
+          }
+        },
+        "title": "AgentScheduleUpdateSchema",
         "type": "object"
       },
       "AgentSettingsReadSchema": {
@@ -7741,6 +8440,37 @@
           "resources"
         ],
         "title": "ListResponseSchema[AgentConversationSchema]",
+        "type": "object"
+      },
+      "ListResponseSchema_AgentScheduleSchema_": {
+        "properties": {
+          "items_per_page": {
+            "title": "Items Per Page",
+            "type": "integer"
+          },
+          "resources": {
+            "items": {
+              "$ref": "#/components/schemas/AgentScheduleSchema"
+            },
+            "title": "Resources",
+            "type": "array"
+          },
+          "start_index": {
+            "title": "Start Index",
+            "type": "integer"
+          },
+          "total_results": {
+            "title": "Total Results",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total_results",
+          "start_index",
+          "items_per_page",
+          "resources"
+        ],
+        "title": "ListResponseSchema[AgentScheduleSchema]",
         "type": "object"
       },
       "ListResponseSchema_CompanionSchema_": {
@@ -19779,6 +20509,239 @@
           }
         },
         "summary": "Ask Saved Question",
+        "tags": [
+          "agent"
+        ]
+      }
+    },
+    "/api/v1/agent/schedules": {
+      "get": {
+        "description": "List the account's schedules (at most 50) with what each did last.",
+        "operationId": "listAgentSchedules",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListResponseSchema_AgentScheduleSchema_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "List Schedules",
+        "tags": [
+          "agent"
+        ]
+      },
+      "post": {
+        "description": "Create a schedule; its conversation is created when it first runs.",
+        "operationId": "createAgentSchedule",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentScheduleCreateSchema"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentScheduleDetailSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Schedule",
+        "tags": [
+          "agent"
+        ]
+      }
+    },
+    "/api/v1/agent/schedules/{schedule_id}": {
+      "delete": {
+        "description": "Delete a schedule; its conversation stays, and a pending approval expires.",
+        "operationId": "deleteAgentSchedule",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "schedule_id",
+            "required": true,
+            "schema": {
+              "title": "Schedule Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Schedule",
+        "tags": [
+          "agent"
+        ]
+      },
+      "get": {
+        "description": "Return one schedule with its recent runs (newest first, at most 10).",
+        "operationId": "getAgentSchedule",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "schedule_id",
+            "required": true,
+            "schema": {
+              "title": "Schedule Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentScheduleDetailSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Schedule",
+        "tags": [
+          "agent"
+        ]
+      },
+      "patch": {
+        "description": "Change any of a schedule's fields; a rename also renames its conversation.",
+        "operationId": "updateAgentSchedule",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "schedule_id",
+            "required": true,
+            "schema": {
+              "title": "Schedule Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AgentScheduleUpdateSchema"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentScheduleDetailSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Schedule",
+        "tags": [
+          "agent"
+        ]
+      }
+    },
+    "/api/v1/agent/schedules/{schedule_id}/run": {
+      "post": {
+        "description": "Run the schedule once now, even while paused; the next regular run does not move.",
+        "operationId": "runAgentScheduleNow",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "schedule_id",
+            "required": true,
+            "schema": {
+              "title": "Schedule Id",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentScheduleDetailSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Run Schedule Now",
         "tags": [
           "agent"
         ]

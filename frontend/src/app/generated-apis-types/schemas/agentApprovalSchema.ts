@@ -5,6 +5,7 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { AgentApprovalSchemaArguments } from './agentApprovalSchemaArguments';
+import type { AgentApprovalSchemaExpiredReason } from './agentApprovalSchemaExpiredReason';
 import type { AgentApprovalSchemaPreview } from './agentApprovalSchemaPreview';
 import type { AgentApprovalSchemaStatus } from './agentApprovalSchemaStatus';
 
@@ -18,6 +19,8 @@ export interface AgentApprovalSchema {
   arguments: AgentApprovalSchemaArguments;
   conversation_id: number;
   created_at: string;
+  /** Why an expired approval expired, when a schedule caused it: newer_run (the schedule ran again) or schedule_deleted. */
+  expired_reason?: AgentApprovalSchemaExpiredReason;
   id: number;
   preview: AgentApprovalSchemaPreview;
   requested_at: string;

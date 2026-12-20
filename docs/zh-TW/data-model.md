@@ -46,7 +46,7 @@
 | 4 | 記憶與摘要 | `memory`、`memory_summary` |
 | 5 | 匯入與維護工作 | `file_ingest_job`、`file_index_rebuild_job`、`url_download` |
 | 6 | 紙簍、分享與清理 | `trash_entry`、`file_share`、`storage_cleanup_run`、`storage_cleanup_notice`、`storage_cleanup_tombstone` |
-| 7 | 代理人對話 | `agent_conversation`、`agent_entry`、`agent_run`、`agent_approval`、`chat_upload_backfill`、`agent_web_source`、`saved_question` |
+| 7 | 代理人對話 | `agent_conversation`、`agent_entry`、`agent_run`、`agent_approval`、`chat_upload_backfill`、`agent_web_source`、`saved_question`、`agent_schedule` |
 | 8 | 代理人工具與整合 | `mcp_server`、`mcp_server_tool`、`mcp_lan_host`、`connector_oauth_client`、`connector_connection`、`auth_identity`、`connector_oauth_state` |
 | 9 | 夥伴與圖書館員 | 19 張 `companion*` 資料表 |
 | 10 | 供應商與全域設定 | `chat_provider_config`、`embedding_provider_config`、`web_search_provider_config`、`web_fetch_provider_config`、`provider_error_notice`、`agent_config`、`ingest_config`、`file_index_config`、`vector_search_config`、`system_prompt_section` |
@@ -410,6 +410,8 @@ agent_conversation 1 --- * agent_entry（不可變日誌）
         |  1 --- * agent_approval（待決定項，用來讓等待中的執行繼續）
         |  1 --- * agent_web_source（被引用的網頁）
         *<-- saved_question.conversation_id
+        *<-- agent_schedule.conversation_id（一個排程的對話）
+agent_schedule 1 --- * agent_run.schedule_id（該排程啟動的執行）
 ```
 
 ### `agent_conversation`
@@ -431,15 +433,16 @@ agent_conversation 1 --- * agent_entry（不可變日誌）
 
 - **用途：** 一次提交的持久執行狀態。
 - **存取：** 僅擁有者。
-- **欄位：** `conversation_id`、`request_id`（每場對話的冪等鍵）、`user_entry_id`、`purpose`（`message` 或 `compaction`）、`status`（`running`、`waiting`、`completed`、`failed` 或 `cancelled`）、`abort_requested`、`last_entry_id`、`error_code`、`error_detail`、token 用量計數器（`prompt_tokens`、`completion_tokens`、`total_tokens`、`cached_tokens`、`api_calls`）、`origin`（`user` 或 `wakeup`）、`headless`（由 worker 執行、沒有瀏覽器連著；核准後繼續會讓它變回 `false`）、`attempt_token` 與 `lease_expires_at`（無頭執行器的防護與租約），以及時間戳記。
+- **欄位：** `conversation_id`、`request_id`（每場對話的冪等鍵）、`user_entry_id`、`purpose`（`message` 或 `compaction`）、`status`（`running`、`waiting`、`completed`、`failed` 或 `cancelled`）、`abort_requested`、`last_entry_id`、`error_code`、`error_detail`、token 用量計數器（`prompt_tokens`、`completion_tokens`、`total_tokens`、`cached_tokens`、`api_calls`）、`origin`（`user`、`wakeup` 或 `schedule`）、`schedule_id`（啟動 `schedule` 執行的排程；排程刪除後為 NULL）、`headless`（由 worker 執行、沒有瀏覽器連著；核准後繼續會讓它變回 `false`）、`attempt_token` 與 `lease_expires_at`（無頭執行器的防護與租約），以及時間戳記。
 - **不變式：** 一場對話至多一個 `running` 的執行（`uq_agent_run_running`），且請求 id 在其中唯一。
-- **連結：** 複合鍵指向 `agent_conversation`（`CASCADE`）與 `agent_entry`。
+- **不變式（續）：** 只有 `origin` 為 `schedule` 的執行才會設定 `schedule_id`（`ck_agent_run_schedule_origin`）。
+- **連結：** 複合鍵指向 `agent_conversation`（`CASCADE`）與 `agent_entry`；`(schedule_id, user_id)` 指向 `agent_schedule`（`SET NULL (schedule_id)`）。
 
 ### `agent_approval`
 
 - **用途：** 需要確認的工具呼叫所對應的持久人工決定（例如帳號要求「先問我」時的寫入）。執行會等待；核准或拒絕後才繼續。
 - **存取：** 僅擁有者。
-- **欄位：** `conversation_id`、`run_id`、`tool_call_id`、`tool_name`、`status`（`pending`、`approved`、`rejected` 或 `expired`）、`arguments`（已驗證的 JSON）、`preview`（可安全顯示）、`resume_state`（繼續同一個執行所需的迴圈快照）、`resolved_by_entry_id`、`requested_at`、`resolved_at`，以及 `sandbox_snapshot`（bytea，可為空）。當呼叫在 `run_code` 程式內等待時，`tool_call_id` 是 `run_code` 呼叫，`tool_name`、`arguments` 與 `preview` 描述巢狀呼叫，`resume_state.run_code` 保存程式的狀態（程式碼、目前為止的輸出、等待中的呼叫、尚待詢問的呼叫），`sandbox_snapshot` 則是 Monty 直譯器傾印（最多 16 MiB）。傾印會在核准被處理或過期時清除（遷移 `d4b8e1f6a2c3`）。
+- **欄位：** `conversation_id`、`run_id`、`tool_call_id`、`tool_name`、`status`（`pending`、`approved`、`rejected` 或 `expired`）、`arguments`（已驗證的 JSON）、`preview`（可安全顯示）、`resume_state`（繼續同一個執行所需的迴圈快照）、`resolved_by_entry_id`、`requested_at`、`resolved_at`，以及 `sandbox_snapshot`（bytea，可為空）。當呼叫在 `run_code` 程式內等待時，`tool_call_id` 是 `run_code` 呼叫，`tool_name`、`arguments` 與 `preview` 描述巢狀呼叫，`resume_state.run_code` 保存程式的狀態（程式碼、目前為止的輸出、等待中的呼叫、尚待詢問的呼叫），`sandbox_snapshot` 則是 Monty 直譯器傾印（最多 16 MiB）。傾印會在核准被處理或過期時清除（遷移 `d4b8e1f6a2c3`）。當核准因排程而過期時，`expired_reason` 說明原因：`newer_run`（排程再次觸發）或 `schedule_deleted`；其他情況為 NULL。
 - **不變式：** 每個 `(run_id, tool_call_id)` 至多一筆待決核准。逐字紀錄維持僅附加：助理的工具呼叫已儲存，真正的工具結果只在核准被處理時才附加。暫停中程式的核准依其在步驟中的位置排序（`resume_state.parallel_index`），因此再次暫停的程式會保有它的順位。傾印未經驗證，因此只存在於這個僅擁有者的資料列中，且只載入新的沙箱；該沙箱除了三個主機函式之外，沒有任何主機存取。
 
 ### `chat_upload_backfill`
@@ -458,6 +461,16 @@ agent_conversation 1 --- * agent_entry（不可變日誌）
 - **欄位：** `conversation_id`、`origin_run_id`（工具呼叫啟動該工作的執行；共用它的資料列會一起投遞）、`source_kind`（`url_download`）、`source_id`、`wakeup_key`（`url_download:<id>`）、`status`（`pending`、`waiting_barrier`、`delivered`、`merged`、`canceled` 或 `failed`）、`payload`（JSON：告訴 agent 的終止狀態、檔案 id、路徑、大小與錯誤）、`reason`（資料列為何沒有啟動執行就結束）、`created_at`、`deliver_after`（調度器何時再看一次）、`delivered_at`、`delivered_run_id`、`attempt_token` 與 `lease_expires_at`。
 - **不變式：** `UNIQUE (user_id, wakeup_key)` 讓重複的終止轉換不會插入任何東西（冪等）。觸發器也會把該執行處於 `waiting_barrier` 的資料列的 `deliver_after` 移到現在，讓屏障在下一個下載結束時重新查看。
 - **連結：** `user_id` 指向 `app_user`（`ON DELETE CASCADE`，所以帳號硬刪除會一併移除），並以擁有者安全的複合鍵指向 `agent_conversation`（`CASCADE`）與 `agent_run`（`origin_run_id` 為 `CASCADE`；`delivered_run_id` 為 `SET NULL`）。
+
+### `agent_schedule`
+
+- **用途：** 一個帳號的每日排程：代理在設定的時間、於排程自己的對話中執行的常駐指示（[代理](./agent.md#每日排程)）。每個帳號最多 50 個。
+- **存取：** 僅擁有者（`agent_schedule_owner`，強制 RLS）。worker 的排程調度器在維護工作階段中認領到期的資料列（只有 id 與一個防護權杖），並在擁有者的工作階段中觸發它們。
+- **欄位：** `name`（1 到 120 個字元，也是對話的標題）、`instruction`（1 到 4,000 個字元）、`recurrence`（`daily`、`weekdays`、`weekly` 或 `interval`）、`time_of_day`（當地時間，日曆型預設使用）、`weekdays`（僅 `weekly`：位元遮罩，位元 0 為星期一）、`interval_minutes`（僅 `interval`，5 到 1,440）、`time_zone`（IANA 名稱）、`locale`（新對話使用的介面語言）、`enabled`、`allow_mail_calendar_writes`（Google 選擇開放，預設 false）、`conversation_id`、`next_run_at`（下一次定期時間；暫停時為 NULL）、`anchor_at`（間隔的起算點）、`run_now_requested_at`（待處理的「立即執行」）、`retry_after`（被延後的觸發在此時再查看）、`history`（JSON：最近 10 次觸發，`{at, scheduled_for, manual, merged_count, entry_id, conversation_id, run_id, error_code}`）、`attempt_token`、`lease_expires_at`、`created_at`、`updated_at`。
+- **不變式：** CHECK 約束固定週期的值、每個預設使用哪些欄位、文字長度，以及 `enabled = (next_run_at IS NOT NULL)`。部分索引 `ix_agent_schedule_due`（`next_run_at WHERE enabled`）與 `ix_agent_schedule_run_now` 供認領使用。
+- **連結：** `user_id` 指向 `app_user`（`ON DELETE CASCADE`，所以帳號硬刪除會一併移除）；`(conversation_id, user_id)` 指向 `agent_conversation`（`SET NULL (conversation_id)`）。刪除排程會保留它的對話與執行。
+
+觸發附加的通知是一筆 `pi.user` 條目，它的 `data.schedule`（`schedule_id`、`name`、`scheduled_for`、`time_zone`、`manual`、`merged_count`、`expired_run_id`、`expired_approval_ids`）標示這不是本人寫的內容。排程的選擇開放讓 Google 工具不經卡片執行時，其結果帶有 `data.auto_approved = "schedule"`。
 
 ### `agent_web_source`
 

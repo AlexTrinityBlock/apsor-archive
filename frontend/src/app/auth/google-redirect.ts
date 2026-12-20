@@ -23,7 +23,6 @@ const GOOGLE_REDIRECT_ERROR_KEYS: Readonly<Record<string, TranslationKey>> = {
   google_id_token_invalid: "connectors.redirect.google_id_token_invalid",
   google_account_in_use: "connectors.redirect.google_account_in_use",
   google_account_disabled: "connectors.redirect.google_account_disabled",
-  google_root_password_only: "connectors.redirect.google_root_password_only",
   google_session_mismatch: "connectors.redirect.google_session_mismatch",
   google_no_refresh_token: "connectors.redirect.google_no_refresh_token",
   google_not_configured: "connectors.redirect.google_not_configured",

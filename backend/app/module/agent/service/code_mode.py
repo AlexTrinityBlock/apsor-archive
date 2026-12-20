@@ -73,12 +73,15 @@ class CallPlan:
     that would fail); ``approval`` holds the validated arguments of a call the
     person must approve, with its card's ``preview``; ``approved`` marks a call
     the backend itself authorizes (no human gate for it in this run).
+    ``auto_approved`` names why a call that normally asks runs without a card
+    (``schedule``: the run's schedule opted in); its stored result records it.
     """
 
     outcome: ToolOutcome | None = None
     approval: dict[str, Any] | None = None
     preview: dict[str, Any] | None = None
     approved: bool = False
+    auto_approved: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -137,6 +140,11 @@ def nested_answer(tool_id: str, outcome: ToolOutcome, *, rejected: bool = False)
         return HostValue(outcome.content)
     exc_type = "PermissionError" if rejected else exception_type(outcome.error_code)
     return HostError(exc_type, nested_error_message(tool_id, outcome.content))
+
+
+def with_auto_approved(outcome: ToolOutcome, reason: str) -> ToolOutcome:
+    """Mark a stored result whose call ran without the person's approval card."""
+    return replace(outcome, data={**outcome.data, "auto_approved": reason})
 
 
 def _raw(arguments: Mapping[str, Any]) -> str:
@@ -308,8 +316,17 @@ class CodeModeHost:
             )
             return HostDefer()
 
+        if plan.auto_approved is not None and not self.allow_approval:
+            # Where nobody could have been asked (the compaction turn), a call
+            # that normally asks is not run on the schedule's opt-in either.
+            outcome = self.port.unapprovable(nested.name)
+            self._record_call(nested, outcome, ordinal)
+            return HostError("PermissionError", nested_error_message(tool_id, outcome.content))
+
         async def run() -> HostAnswer:
             outcome = await self.port.execute(nested, plan.approved, self.share)
+            if plan.auto_approved is not None:
+                outcome = with_auto_approved(outcome, plan.auto_approved)
             self._record_call(nested, outcome, ordinal)
             return nested_answer(tool_id, outcome)
 
@@ -560,4 +577,5 @@ __all__ = [
     "invalid_code_outcome",
     "nested_answer",
     "run_program",
+    "with_auto_approved",
 ]

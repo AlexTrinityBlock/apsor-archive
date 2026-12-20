@@ -145,6 +145,7 @@ worker 用 `SELECT ... FOR UPDATE SKIP LOCKED` 領取最舊的排隊工作：已
 | 向量維護 | `vector-maintenance` | 重新嵌入時連續處理；閒置或暫停時 30 秒 | 僅 worker |
 | 網址下載 | `url-downloads` | 每 1 秒輪詢；同時最多 2 個下載 | worker；API 開發模式 |
 | Agent 喚醒 | `agent-wakeups` | `APSOR_AGENT_WAKEUP_POLL_SECONDS`（2 秒）；下載結束時會立即催促 | worker；API 開發模式 |
+| Agent 排程 | `agent-schedules` | `APSOR_AGENT_SCHEDULE_POLL_SECONDS`（2 秒） | worker；API 開發模式 |
 | 無頭 agent 執行 | `agent-headless-runs` | 每 1 秒輪詢，調度器建立執行時立即催促；同時最多 4 個 | worker；API 開發模式 |
 
 某個週期失敗時會記錄日誌（只含 id 與數量，絕不含內容），迴圈繼續；一個壞項目絕不會讓迴圈停下。
@@ -215,6 +216,22 @@ worker 用 `SELECT ... FOR UPDATE SKIP LOCKED` 領取最舊的排隊工作：已
 *無頭執行器。* 它輪詢沒有嘗試權杖的 `headless` 執行（`ix_agent_run_headless_running`），每 1 秒一次，調度器建立執行時立即進行，同時最多執行 `APSOR_AGENT_HEADLESS_CONCURRENCY`（4）個。在維護工作階段中認領時回傳執行 id 與新的 `attempt_token`，租約為 `APSOR_AGENT_HEADLESS_LEASE_SECONDS`（60 秒）。接著在任何請求之外建立擁有者的 `AgentService`，驅動一般的輪次迴圈；每個 `AgentStreamEvent` 都以盡力而為的方式發佈到每個執行一個的 Valkey 頻道，供附加端點使用。心跳大約每秒一次，更新租約（以權杖防護）並讀取 `abort_requested`；收到停止請求就取消迴圈，執行結算為 `cancelled`。暫停等待核准的執行在此以 `waiting` 結束；由核准端點以綁定請求的方式繼續。租約到期（worker 當掉）的執行會以 `interrupted` 失敗，絕不重跑。執行結算後會設定對話的 `background_activity_at`。
 
 *失敗。* 失敗的週期會被記錄（只有 id 與數量），迴圈繼續。若無法連到模型（未指派端點、端點停用、額度），執行會以對應的代碼失敗，使用者在聊天中看到失敗。喚醒資料列與執行都是擁有者典藏中的私有資料列，會隨帳號一起移除。產品行為見 [代理](./agent.md#喚醒與無頭執行)。
+
+### 4.14 Agent 排程
+
+*做什麼*（`backend/app/module/agent/service/schedule_dispatcher.py`）。把每個帳號到期的排程（[代理](./agent.md#每日排程)）觸發到排程自己的對話中，沿用喚醒路徑：一筆通知項目與一個無頭 `agent_run`（`origin = schedule`、`schedule_id`），由上述的無頭執行器執行。它與喚醒迴圈一起啟動（`start_agent_wakeups`）；設定 `APSOR_AGENT_SCHEDULE_ENABLED=false` 時不會建立它，也不會觸發任何排程（資料列會保留）。API 絕不執行它，`APSOR_INGEST_WORKER_ENABLED` 開發模式除外。
+
+*節奏。* 每 `APSOR_AGENT_SCHEDULE_POLL_SECONDS`（2 秒）尋找一次到期的排程。排程在啟用且 `next_run_at` 已到，或有等待中的「立即執行」請求（`run_now_requested_at`）時到期；被延後的排程會等到 `retry_after`。*方式。* 在維護工作階段中認領時回傳 id、擁有者的角色、帳號是否啟用，以及新的嘗試權杖（`FOR UPDATE SKIP LOCKED`，租約為 `APSOR_AGENT_HEADLESS_LEASE_SECONDS`，至少 30 秒）。其餘一切都在擁有者自己的工作階段中執行：
+
+1. **對話。** 若排程的對話已不存在（已刪除或封存），會先以排程名稱為標題建立新的對話，在它自己的簡短工作階段中、於觸發交易之前完成。
+2. **觸發交易。** 排程被鎖定，並與認領的權杖比對（遺失租約時不觸發任何東西）。對話中有 `running` 的執行時，觸發會延後 `APSOR_AGENT_SCHEDULE_RETRY_SECONDS`（15 秒）；`next_run_at` 不變。`waiting` 的執行會被取消，其核准過期（`expired_reason = newer_run`）。
+3. **合併。** 定期觸發會計算它錯過的次數（`merged_count`），並把 `next_run_at` 移到現在之後的下一個時間。「立即執行」的觸發則保持 `next_run_at` 不變。
+4. **額度。** 用完聊天額度的帳號會得到 `schedule_failed` 通知，不會啟動執行。
+5. 否則它會附加一筆通知項目並建立無頭執行；項目、執行、推進後的排程，以及觸發在 `history` 中的那一行（最近 10 次觸發）一起提交，所以排程恰好觸發一次。
+
+停用帳號的到期時間會被略過（`next_run_at` 繼續前進，對話紀錄不寫入任何東西）。
+
+*失敗。* 失敗的週期會被記錄（只有 id 與數量），迴圈繼續；租約到期後，之後的週期會再次認領該排程。排程是私有資料列（`agent_schedule`，僅擁有者的 RLS），會隨帳號一起移除。刪除排程會保留它的對話與執行（`schedule_id` 變為 NULL）。
 
 ## 5. 明確的維護指令
 

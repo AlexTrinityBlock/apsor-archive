@@ -172,7 +172,6 @@ export const connectors = {
     google_id_token_invalid: "无法验证 Google 的响应，请再试一次。",
     google_account_in_use: "这个 Google 账号已连接到另一个档案馆账号。",
     google_account_disabled: "与这个 Google 账号连接的档案馆账号已停用。请联系管理员。",
-    google_root_password_only: "管理员账号只能用密码登录。",
     google_session_mismatch: "Google 响应时，你登录的是另一个账号。请重新登录后再试一次。",
     google_no_refresh_token: "Google 没有授予长期访问权限。请在你的 Google 账号“第三方应用”中移除这个档案馆，再重新连接。",
     google_not_configured: "这个档案馆尚未设置 Google。请联系管理员。",

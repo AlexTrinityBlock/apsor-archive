@@ -100,6 +100,17 @@
    Switch
    -------------------------------------------------------------------------- */
 
+/* A row switch's 44 px hit area (component/EnableSwitch.tsx). */
+.enable-switch {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  cursor: pointer;
+}
+
 .switch-field {
   display: flex;
   align-items: flex-start;

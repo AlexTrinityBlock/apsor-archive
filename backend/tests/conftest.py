@@ -109,6 +109,7 @@ PRIVATE_TABLES: tuple[str, ...] = (
     "agent_conversation",
     "agent_entry",
     "agent_run",
+    "agent_schedule",
     "agent_web_source",
     "agent_wakeup",
     "chat_upload_backfill",

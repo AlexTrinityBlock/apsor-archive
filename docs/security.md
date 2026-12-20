@@ -521,8 +521,8 @@ protected.
   so sign-in can find the account before a user context exists, so like
   `user_session` it sits outside RLS. One subject belongs to at most one account
   and an account has at most one identity. It only signs in an already linked,
-  active, non-root account: **there is no automatic sign-up**, and root signs in
-  only with its password. Linking is refused while impersonating, and sign-in
+  active account, root included (root's password keeps working): **there is no
+  automatic sign-up**. Linking is refused while impersonating, and sign-in
   uses the same throttle as password login.
 - **The OAuth flow** uses the official `google-auth`, `google-auth-oauthlib`, and
   `google-api-python-client` libraries, never hand-written OAuth or REST. It uses
@@ -542,8 +542,16 @@ protected.
 - **Agent tools.** The scopes are `gmail.modify` (read, organize, draft, send,
   trash; **mail is never permanently deleted**, "delete" is Gmail's Trash) and
   `calendar.events`. `gmail_send`, `gmail_trash`, and the three calendar writes
-  always wait for the person's approval card, independent of any other approval
-  setting, and the card shows the message or event. Forwarding sends text only
+  wait for the person's approval card, independent of any other approval
+  setting, and the card shows the message or event. The one exception is a
+  daily schedule's opt-in (`agent_schedule.allow_mail_calendar_writes`, off by
+  default): in runs that schedule started, all five run without a card. The
+  backend decides from the run's `origin = schedule` and `schedule_id` and the
+  schedule row, never from a model argument; a run the person starts always
+  asks, and each such result is stored with `auto_approved = "schedule"`.
+  Because a scheduled run reads untrusted mail with nobody watching, the opt-in
+  is a deliberate owner choice with a visible warning
+  ([agent](./agent.md#approvals-in-scheduled-runs)). Forwarding sends text only
   and calendar writes notify guests. Calendar and mail content is wrapped as
   untrusted third-party data (`<google_result ... trust="untrusted">`), so a
   hostile email cannot give the agent orders; the approval gate is what limits

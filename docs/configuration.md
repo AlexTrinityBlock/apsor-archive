@@ -1402,3 +1402,13 @@ When background work the agent started (a `download_url` download) finishes, the
 | `APSOR_AGENT_WAKEUP_RETRY_SECONDS` | `5` | How long a wake-up waits before looking again while the conversation has an active run. |
 | `APSOR_AGENT_HEADLESS_LEASE_SECONDS` | `60` | Lease of a headless run in the worker, renewed about every second; a run whose lease runs out fails as `interrupted` (5 to 3,600). |
 | `APSOR_AGENT_HEADLESS_CONCURRENCY` | `4` | Headless runs one worker executes at once (1 to 32). |
+
+#### Agent schedules
+
+Each account can keep up to 50 schedules that the worker fires at set times as headless runs ([the agent](./agent.md#daily-schedules)). The recurrence, time zone, and Google opt-in are per schedule, set on the Schedules page; timing of the loop is per deployment.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `APSOR_AGENT_SCHEDULE_ENABLED` | `true` | Turns the schedule dispatcher on. Off: no schedule fires (schedules are kept, and the API still edits them). |
+| `APSOR_AGENT_SCHEDULE_POLL_SECONDS` | `2` | How often the dispatcher looks for due schedules and Run now requests (above 0, at most 60). |
+| `APSOR_AGENT_SCHEDULE_RETRY_SECONDS` | `15` | How long a due firing waits before looking again while its conversation still has a running run (above 0, at most 3,600). |

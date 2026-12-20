@@ -72,7 +72,7 @@ the migration tool.
 | 4 | Memories and summaries | `memory`, `memory_summary` |
 | 5 | Ingestion and maintenance jobs | `file_ingest_job`, `file_index_rebuild_job`, `url_download` |
 | 6 | Paper basket, sharing, and cleanup | `trash_entry`, `file_share`, `storage_cleanup_run`, `storage_cleanup_notice`, `storage_cleanup_tombstone` |
-| 7 | Agent conversations | `agent_conversation`, `agent_entry`, `agent_run`, `agent_approval`, `chat_upload_backfill`, `agent_web_source`, `saved_question` |
+| 7 | Agent conversations | `agent_conversation`, `agent_entry`, `agent_run`, `agent_approval`, `chat_upload_backfill`, `agent_web_source`, `saved_question`, `agent_schedule` |
 | 8 | Agent tools and integrations | `mcp_server`, `mcp_server_tool`, `mcp_lan_host`, `connector_oauth_client`, `connector_connection`, `auth_identity`, `connector_oauth_state` |
 | 9 | Companions and librarians | 19 `companion*` tables |
 | 10 | Providers and global configuration | `chat_provider_config`, `embedding_provider_config`, `web_search_provider_config`, `web_fetch_provider_config`, `provider_error_notice`, `agent_config`, `ingest_config`, `file_index_config`, `vector_search_config`, `system_prompt_section` |
@@ -802,6 +802,8 @@ agent_conversation 1 --- * agent_entry (immutable log)
         |  1 --- * agent_approval (pending decisions, resume a waiting run)
         |  1 --- * agent_web_source (cited web pages)
         *<-- saved_question.conversation_id
+        *<-- agent_schedule.conversation_id (one schedule's conversation)
+agent_schedule 1 --- * agent_run.schedule_id (runs the schedule started)
 ```
 
 ### `agent_conversation`
@@ -849,13 +851,17 @@ agent_conversation 1 --- * agent_entry (immutable log)
   `waiting`, `completed`, `failed`, or `cancelled`), `abort_requested`,
   `last_entry_id`, `error_code`, `error_detail`, token usage counters
   (`prompt_tokens`, `completion_tokens`, `total_tokens`, `cached_tokens`,
-  `api_calls`), `origin` (`user` or `wakeup`), `headless` (the worker runs it,
+  `api_calls`), `origin` (`user`, `wakeup`, or `schedule`), `schedule_id` (the
+  schedule that started a `schedule` run; NULL once it is deleted), `headless` (the worker runs it,
   no browser attached; a resumed approval makes it `false` again),
   `attempt_token` and `lease_expires_at` (the fence and lease of the headless
   executor), and timestamps.
 - **Invariants:** a conversation has at most one `running` run
   (`uq_agent_run_running`), and a request id is unique within it.
-- **Links:** composite keys to `agent_conversation` (`CASCADE`) and `agent_entry`.
+- **Invariants (continued):** `schedule_id` is set only on a run whose
+  `origin` is `schedule` (`ck_agent_run_schedule_origin`).
+- **Links:** composite keys to `agent_conversation` (`CASCADE`) and `agent_entry`;
+  `(schedule_id, user_id)` to `agent_schedule` (`SET NULL (schedule_id)`).
 
 ### `agent_approval`
 
@@ -873,7 +879,9 @@ agent_conversation 1 --- * agent_entry (immutable log)
   holds the program's state (code, output so far, the waiting call, calls
   still to ask), and `sandbox_snapshot` is the Monty interpreter dump
   (at most 16 MiB). The dump is cleared when the approval is resolved or
-  expires (migration `d4b8e1f6a2c3`).
+  expires (migration `d4b8e1f6a2c3`). `expired_reason` says why an approval
+  expired when a schedule caused it: `newer_run` (the schedule fired again) or
+  `schedule_deleted`; otherwise NULL.
 - **Invariants:** at most one pending approval per `(run_id, tool_call_id)`. The
   transcript stays append-only: the assistant's tool call is already stored, and
   the real tool result is appended only when the approval is resolved. A
@@ -930,6 +938,42 @@ image that could not be moved keeps its old `{id, ...}` shape.
   delete removes it), and owner-safe composite keys to `agent_conversation`
   (`CASCADE`) and `agent_run` (`origin_run_id` `CASCADE`; `delivered_run_id`
   `SET NULL`).
+
+### `agent_schedule`
+
+- **Purpose:** one account's daily schedule: a standing instruction the agent
+  carries out at set times in the schedule's own conversation
+  ([agent](./agent.md#daily-schedules)). At most 50 per account.
+- **Access:** owner only (`agent_schedule_owner`, forced RLS). The worker's
+  schedule dispatcher claims due rows in the maintenance session (ids and a
+  fence token only) and fires them in the owner's session.
+- **Columns:** `name` (1 to 120 characters, also the conversation's title),
+  `instruction` (1 to 4,000 characters), `recurrence` (`daily`, `weekdays`,
+  `weekly`, or `interval`), `time_of_day` (local time, calendar presets),
+  `weekdays` (`weekly` only: a bitmask, bit 0 is Monday), `interval_minutes`
+  (`interval` only, 5 to 1,440), `time_zone` (IANA name), `locale` (the
+  interface language a new conversation uses), `enabled`,
+  `allow_mail_calendar_writes` (the Google opt-in, default false),
+  `conversation_id`, `next_run_at` (the next regular occurrence; NULL while
+  paused), `anchor_at` (where an interval counts from), `run_now_requested_at`
+  (a pending "Run now"), `retry_after` (a postponed firing looks again then),
+  `history` (JSON: the last 10 firings, `{at, scheduled_for, manual,
+  merged_count, entry_id, conversation_id, run_id, error_code}`),
+  `attempt_token`, `lease_expires_at`, `created_at`, `updated_at`.
+- **Invariants:** CHECK constraints fix the recurrence values and which fields
+  each preset uses, the text lengths, and `enabled = (next_run_at IS NOT NULL)`.
+  The partial indexes `ix_agent_schedule_due` (`next_run_at WHERE enabled`) and
+  `ix_agent_schedule_run_now` serve the claim.
+- **Links:** `user_id` to `app_user` (`ON DELETE CASCADE`, so account hard
+  delete removes it); `(conversation_id, user_id)` to `agent_conversation`
+  (`SET NULL (conversation_id)`). Deleting a schedule keeps its conversation
+  and runs.
+
+The notification a firing appends is a `pi.user` entry whose `data.schedule`
+(`schedule_id`, `name`, `scheduled_for`, `time_zone`, `manual`,
+`merged_count`, `expired_run_id`, `expired_approval_ids`) marks it as not
+written by the person. A Google tool result a schedule's opt-in ran without a
+card carries `data.auto_approved = "schedule"`.
 
 ### `agent_web_source`
 

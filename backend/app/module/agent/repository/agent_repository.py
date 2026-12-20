@@ -66,7 +66,49 @@ from app.module.agent.model.agent_model import (
     AgentEntryModel,
     AgentRunModel,
 )
+from app.module.agent.model.agent_schedule_model import AgentScheduleModel
 from app.module.agent.repository.web_source_repository import WebSourceRepository
+
+
+async def cancel_waiting_run(
+    session: AsyncSession,
+    run: AgentRunModel,
+    *,
+    user_id: int,
+    now: datetime,
+    detail: str,
+    expired_reason: str | None = None,
+) -> list[int]:
+    """Settle a locked ``waiting`` run as cancelled and expire its pending approvals.
+
+    A waiting run has no loop to stop, so the stop happens here, in the
+    caller's transaction. Returns the ids of the approvals that expired.
+    """
+    expired = (
+        await session.execute(
+            update(AgentApprovalModel)
+            .where(
+                AgentApprovalModel.run_id == run.id,
+                AgentApprovalModel.user_id == user_id,
+                AgentApprovalModel.status == "pending",
+            )
+            .values(
+                status="expired",
+                resolved_at=now,
+                sandbox_snapshot=None,
+                expired_reason=expired_reason,
+            )
+            .returning(AgentApprovalModel.id)
+            .execution_options(synchronize_session=False)
+        )
+    ).all()
+    run.status = RUN_CANCELLED
+    run.abort_requested = True
+    run.error_code = "aborted"
+    run.error_detail = detail
+    run.finished_at = now
+    run.lease_expires_at = None
+    return sorted(int(row.id) for row in expired)
 
 
 class AgentRepository:
@@ -1635,6 +1677,30 @@ class AgentRepository:
             )
             return (await session.execute(statement)).scalar_one_or_none()
 
+    async def schedule_allows_google_writes(self, run_id: int) -> bool:
+        """Whether the run's own schedule opted in to Google actions without a card.
+
+        Read from the run row (``origin = 'schedule'`` and its ``schedule_id``)
+        and that schedule's row, both owner-scoped; never from a model argument.
+        A run the person started, or whose schedule was deleted, never qualifies.
+        """
+        async with self._read() as session:
+            statement = (
+                select(AgentScheduleModel.allow_mail_calendar_writes)
+                .join(
+                    AgentRunModel,
+                    (AgentRunModel.schedule_id == AgentScheduleModel.id)
+                    & (AgentRunModel.user_id == AgentScheduleModel.user_id),
+                )
+                .where(
+                    AgentRunModel.id == run_id,
+                    AgentRunModel.user_id == self.user_id,
+                    AgentRunModel.origin == "schedule",
+                    AgentScheduleModel.user_id == self.user_id,
+                )
+            )
+            return bool((await session.execute(statement)).scalar_one_or_none())
+
     async def request_cancel(
         self,
         conversation_id: int,
@@ -1666,21 +1732,13 @@ class AgentRepository:
             if run.status == RUN_RUNNING:
                 run.abort_requested = True
             elif run.status == RUN_WAITING:
-                await session.execute(
-                    update(AgentApprovalModel)
-                    .where(
-                        AgentApprovalModel.run_id == run.id,
-                        AgentApprovalModel.user_id == self.user_id,
-                        AgentApprovalModel.status == "pending",
-                    )
-                    .values(status="expired", resolved_at=now, sandbox_snapshot=None)
+                await cancel_waiting_run(
+                    session,
+                    run,
+                    user_id=self.user_id,
+                    now=now,
+                    detail="The person stopped the run.",
                 )
-                run.status = RUN_CANCELLED
-                run.abort_requested = True
-                run.error_code = "aborted"
-                run.error_detail = "The person stopped the run."
-                run.finished_at = now
-                run.lease_expires_at = None
             await session.flush()
             return run
 

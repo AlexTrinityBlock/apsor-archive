@@ -12,7 +12,10 @@ import { Badge } from "../../component/Badge";
 import { Button } from "../../component/Button";
 import { CopyButton } from "../../component/CopyButton";
 import { Icon } from "../../component/Icon";
-import type { AgentConversationDetailSchema } from "../../generated-apis-types/schemas";
+import type {
+  AgentConversationDetailSchema,
+  AgentScheduleSchema,
+} from "../../generated-apis-types/schemas";
 import { useI18n } from "../../i18n";
 import { clearLastChatConversation } from "../session-storage";
 
@@ -47,6 +50,8 @@ interface ChatHeaderProps {
   /** Saves a new title; rejects when the save fails so the edit stays open. */
   readonly onRename: (title: string) => Promise<void>;
   readonly contextActions: ReactNode;
+  /** The schedule that writes into this conversation, if one does. */
+  readonly schedule?: AgentScheduleSchema | null;
 }
 
 /**
@@ -68,6 +73,7 @@ export function ChatHeader({
   onNew,
   onRename,
   contextActions,
+  schedule = null,
 }: ChatHeaderProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -195,6 +201,7 @@ export function ChatHeader({
           </span>
         ) : null}
         {archived ? <Badge tone="ochre">{t("chat.header.archived")}</Badge> : null}
+        {schedule ? <ScheduleLine schedule={schedule} /> : null}
         {parentId !== null ? (
           <Link
             className="chat-header__fork"
@@ -287,6 +294,37 @@ export function ChatHeader({
         </div>
       </div>
     </header>
+  );
+}
+
+/**
+ * One quiet line for a schedule's conversation: which schedule writes here and
+ * when it runs next, with a link to its settings. Narrow screens keep only
+ * the link.
+ */
+function ScheduleLine({ schedule }: { readonly schedule: AgentScheduleSchema }) {
+  const { t, formatDateTime } = useI18n();
+  let text: string | null = null;
+  if (!schedule.enabled) {
+    text = t("chat.schedule.headerPaused");
+  } else if (schedule.next_run_at) {
+    text = t("chat.schedule.headerLine", {
+      name: schedule.name,
+      time: formatDateTime(schedule.next_run_at),
+    });
+  }
+  return (
+    <span className="chat-header__schedule" title={text ?? undefined}>
+      {text ? <span className="chat-header__schedule-text">{text}</span> : null}
+      <Link
+        className="chat-header__schedule-link"
+        to={`/schedules/${schedule.id}`}
+        aria-label={t("chat.schedule.settings")}
+      >
+        <Icon name="clock" size={12} />
+        <span className="chat-header__schedule-label">{t("chat.schedule.settings")}</span>
+      </Link>
+    </span>
   );
 }
 

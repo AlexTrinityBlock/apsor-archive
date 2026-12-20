@@ -172,7 +172,6 @@ export const connectors = {
     google_id_token_invalid: "無法驗證 Google 的回應，請再試一次。",
     google_account_in_use: "這個 Google 帳號已連結到另一個檔案館帳號。",
     google_account_disabled: "與這個 Google 帳號連結的檔案館帳號已停用。請洽管理員。",
-    google_root_password_only: "管理員帳號只能用密碼登入。",
     google_session_mismatch: "Google 回應時，你登入的是另一個帳號。請重新登入後再試一次。",
     google_no_refresh_token: "Google 沒有授予長期存取權。請在你的 Google 帳號「第三方應用程式」中移除這個檔案館，再重新連結。",
     google_not_configured: "這個檔案館尚未設定 Google。請洽管理員。",

@@ -379,10 +379,12 @@ def test_sign_in_refuses_unlinked_disabled_and_root_accounts(
     assert _error(location) == "google_account_disabled"
     assert browser.get("/api/v1/auth/me").status_code == 401
 
-    # Root may link Google for its tools but signs in only with its password.
+    # Root may sign in with Google too, once it has linked its own account.
     root_oauth = FakeGoogleOAuth(subject="google-sub-root", email="root@example.com")
     assert link(client, root_oauth) == LINKED
-    assert _error(_sign_in_with_google(browser, root_oauth)) == "google_root_password_only"
+    root_browser = client_factory()
+    assert _sign_in_with_google(root_browser, root_oauth) == "/"
+    assert root_browser.get("/api/v1/auth/me").json()["role"] == "root"
 
 
 def test_sign_in_redirects_stay_inside_the_app(

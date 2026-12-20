@@ -423,7 +423,8 @@ CALENDAR_TOOL_NAMES = frozenset(
     }
 )
 GOOGLE_TOOL_NAMES = GMAIL_TOOL_NAMES | CALENDAR_TOOL_NAMES
-# Google actions that always wait for the person's approval.
+# Google actions that wait for the person's approval (except in runs of a
+# schedule that opted in to them, decided in AgentService._plan_call).
 GOOGLE_APPROVAL_TOOL_NAMES = frozenset(
     {
         "gmail_send",

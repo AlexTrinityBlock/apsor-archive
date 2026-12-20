@@ -5710,6 +5710,70 @@ a.chat-file:hover {
   border-top: 0.7px solid var(--mono-grid);
 }
 
+/* A schedule's firing: the wake-up rule with a clock and the schedule's name. */
+.schedule-divider__label {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: 6px;
+  text-align: center;
+}
+
+.schedule-divider__label .icon {
+  flex: none;
+}
+
+/* A schedule's conversation: one quiet line in the header bar. */
+.chat-header__schedule {
+  display: inline-flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  color: var(--mono-muted);
+  font-size: 11.5px;
+}
+
+.chat-header__schedule-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.chat-header__schedule-link {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  min-height: 28px;
+  color: var(--mono-ink);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  white-space: nowrap;
+}
+
+/* An approval a schedule expired: the mark and badge go quiet, the content stays readable. */
+.chat-approval--expired .chat-result__mark {
+  opacity: 0.55;
+}
+
+@media (max-width: 900px) {
+  .chat-header__schedule-text {
+    display: none;
+  }
+}
+
+@media (max-width: 480px) {
+  .chat-header__schedule-label {
+    display: none;
+  }
+
+  .chat-header__schedule-link {
+    min-width: 32px;
+    justify-content: center;
+  }
+}
+
 .chat-session__title.is-unread {
   font-weight: 800;
 }

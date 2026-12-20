@@ -36,8 +36,11 @@ AgentEntryKind = Literal[
 ]
 AgentRunStatus = Literal["running", "waiting", "completed", "failed", "cancelled"]
 AgentRunPurpose = Literal["message", "compaction"]
-# ``wakeup``: started by the wake-up dispatcher after background work ended.
-AgentRunOrigin = Literal["user", "wakeup"]
+# ``wakeup``: started by the wake-up dispatcher after background work ended;
+# ``schedule``: started by the schedule dispatcher at a schedule's time.
+AgentRunOrigin = Literal["user", "wakeup", "schedule"]
+# Why an approval expired without a decision, when a schedule caused it.
+AgentApprovalExpiredReason = Literal["newer_run", "schedule_deleted"]
 AgentApprovalStatus = Literal["pending", "approved", "rejected", "expired"]
 # ``compaction``: the model-written summary of a compacted conversation segment.
 AgentHistoryRole = Literal["user", "assistant", "compaction"]
@@ -367,6 +370,8 @@ class AgentRunSchema(BaseModel):
     user_entry_id: int
     purpose: AgentRunPurpose = "message"
     origin: AgentRunOrigin = "user"
+    # The schedule that started a ``schedule`` run (null once it is deleted).
+    schedule_id: int | None = None
     # Executes in the worker with no browser request; attach to watch it live.
     headless: bool = False
     status: AgentRunStatus
@@ -402,6 +407,13 @@ class AgentApprovalSchema(BaseModel):
     arguments: dict[str, Any]
     preview: dict[str, Any]
     resolved_by_entry_id: int | None
+    expired_reason: AgentApprovalExpiredReason | None = Field(
+        default=None,
+        description=(
+            "Why an expired approval expired, when a schedule caused it: newer_run "
+            "(the schedule ran again) or schedule_deleted."
+        ),
+    )
     requested_at: datetime
     resolved_at: datetime | None
     created_at: datetime

@@ -17,6 +17,7 @@ import {
   type ToolPreviewHit,
 } from "../tool-preview";
 import { isDeclined } from "../file-approval";
+import { isScheduleAutoApproved } from "../schedule";
 import { readToolOutput, type ToolOutput } from "../tool-output";
 import { toolStepLabel } from "../tool-label";
 import { McpCallPreviewBody, McpListPreviewBody } from "./McpToolPreview";
@@ -538,6 +539,14 @@ function StepStatusBadge({
   );
 }
 
+/** A Google action a schedule's opt-in ran without an approval card. */
+function AutoRanBadge({ data }: { readonly data: unknown }) {
+  const { t } = useI18n();
+  return isScheduleAutoApproved(data) ? (
+    <Badge tone="neutral">{t("chat.approval.autoRan")}</Badge>
+  ) : null;
+}
+
 function DeclinedNote() {
   const { t } = useI18n();
   return (
@@ -711,6 +720,7 @@ function GenericToolStepCard({
         </div>
         <span className="chat-tool-step__badges">
           <StepStatusBadge status={meta.status} declined={declined} />
+          <AutoRanBadge data={meta.data} />
           {duration ? (
             <span className="chat-tool-step__duration">{duration}</span>
           ) : null}

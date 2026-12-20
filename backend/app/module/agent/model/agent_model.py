@@ -239,6 +239,10 @@ class AgentApprovalModel(Base):
             "status IN ('pending', 'approved', 'rejected', 'expired')",
             name="status_valid",
         ),
+        CheckConstraint(
+            "expired_reason IS NULL OR expired_reason IN ('newer_run', 'schedule_deleted')",
+            name="expired_reason_valid",
+        ),
         Index(
             "ix_agent_approval_conversation_status",
             "conversation_id",
@@ -292,6 +296,9 @@ class AgentApprovalModel(Base):
         LargeBinary, nullable=True, deferred=True
     )
     resolved_by_entry_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    # Why an approval expired without a decision, when a schedule caused it:
+    # ``newer_run`` (the schedule fired again) or ``schedule_deleted``.
+    expired_reason: Mapped[str | None] = mapped_column(String(32), nullable=True)
     requested_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=utcnow
     )
@@ -333,7 +340,18 @@ class AgentRunModel(Base):
             "purpose IN ('message', 'compaction')",
             name="purpose_valid",
         ),
-        CheckConstraint("origin IN ('user', 'wakeup')", name="origin_valid"),
+        ForeignKeyConstraint(
+            ["schedule_id", "user_id"],
+            ["agent_schedule.id", "agent_schedule.user_id"],
+            name="fk_agent_run_schedule_user",
+            ondelete="SET NULL (schedule_id)",
+            use_alter=True,
+        ),
+        CheckConstraint("origin IN ('user', 'wakeup', 'schedule')", name="origin_valid"),
+        CheckConstraint(
+            "schedule_id IS NULL OR origin = 'schedule'",
+            name="schedule_origin",
+        ),
         CheckConstraint(
             "prompt_tokens >= 0 AND completion_tokens >= 0 AND total_tokens >= 0 "
             "AND cached_tokens >= 0 AND api_calls >= 0",
@@ -407,13 +425,17 @@ class AgentRunModel(Base):
         server_default=text("false"),
     )
     # ``user`` answers the person (a message, a retry, a compaction);
-    # ``wakeup`` was started by the wake-up dispatcher after background work.
+    # ``wakeup`` was started by the wake-up dispatcher after background work;
+    # ``schedule`` was started by the schedule dispatcher at a schedule's time.
     origin: Mapped[str] = mapped_column(
         String(16),
         nullable=False,
         default="user",
         server_default="user",
     )
+    # The schedule that started a ``schedule`` run (NULL once it is deleted).
+    # Its per-schedule Google opt-in is read from here, never from the model.
+    schedule_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     # A headless run executes in the worker with no browser request. The
     # executor claims it once (``attempt_token``) and renews
     # ``lease_expires_at`` while it runs; a run whose lease runs out fails as

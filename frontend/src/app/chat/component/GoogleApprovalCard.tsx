@@ -1,6 +1,5 @@
 import type { ReactNode } from "react";
 
-import { Badge } from "../../component/Badge";
 import { Button } from "../../component/Button";
 import { Icon, type IconName } from "../../component/Icon";
 import { useI18n, type TranslationKey } from "../../i18n";
@@ -15,6 +14,12 @@ import {
   type SendPreview,
   type TrashPreview,
 } from "../google-approval";
+import {
+  ApprovalBadge,
+  ApprovalNotice,
+  blockedButtonProps,
+  isApprovalExpired,
+} from "./ApprovalState";
 
 interface GoogleApprovalCardProps {
   readonly approval: AgentApprovalSchema;
@@ -99,11 +104,12 @@ export function GoogleApprovalCard({
   const { t } = useI18n();
   const preview = readGooglePreview(approval);
   const copy = ACTION_COPY[preview.action] ?? FALLBACK_COPY;
-  const blocked = disabled || archived;
+  const expired = isApprovalExpired(approval);
+  const blocked = disabled || archived || expired;
   const detail = preview.detail;
   return (
     <article
-      className="chat-result chat-tool-step chat-approval chat-approval--google"
+      className={`chat-result chat-tool-step chat-approval chat-approval--google${expired ? " chat-approval--expired" : ""}`}
       role="group"
       aria-label={t(copy.title)}
     >
@@ -116,7 +122,7 @@ export function GoogleApprovalCard({
           <h3>{t(copy.title)}</h3>
         </div>
         <span className="chat-tool-step__badges">
-          <Badge tone="ochre">{t("chat.approval.pending")}</Badge>
+          <ApprovalBadge approval={approval} />
         </span>
       </header>
 
@@ -131,17 +137,14 @@ export function GoogleApprovalCard({
         <Icon name="info" size={14} />
         {ACTION_COPY[preview.action] ? t(copy.risk) : (preview.risk ?? t(copy.risk))}
       </p>
-      {archived ? (
-        <p className="chat-approval__notice" role="status">
-          {t("chat.approval.archived")}
-        </p>
-      ) : null}
+      <ApprovalNotice approval={approval} archived={archived} />
       <footer className="chat-approval__actions">
         <Button
           variant="secondary"
           size="sm"
           onClick={() => onResolve("reject")}
           disabled={blocked}
+          {...blockedButtonProps(approval, blocked)}
           aria-label={t("chat.approval.google.rejectAria", { id: approval.id })}
         >
           <Icon name="close" size={14} />
@@ -152,6 +155,7 @@ export function GoogleApprovalCard({
           size="sm"
           onClick={() => onResolve("approve")}
           disabled={blocked}
+          {...blockedButtonProps(approval, blocked)}
           aria-label={`${t(copy.approve)} · #${approval.id}`}
         >
           <Icon name="check" size={14} />

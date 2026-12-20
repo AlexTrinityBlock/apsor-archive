@@ -1385,19 +1385,47 @@ Each account can link **its own Google account** on the **Connectors** page,
 after root has set up a Google OAuth client once. Linking enables two things:
 
 - **Sign in with Google** on the login page, for accounts that have linked
-  Google. There is no automatic sign-up, root keeps using its password, and
-  attempts are throttled like password sign-in.
+  Google, root included (root's password keeps working). There is no automatic
+  sign-up, and attempts are throttled like password sign-in.
 - **Ten agent tools** for Gmail and Google Calendar. Searching and reading mail,
   drafting, labelling and archiving, and listing events run at once. Sending
   mail, moving mail to the Trash, and creating, changing, or deleting an
-  event always wait for your approval card. Mail is never permanently deleted,
-  forwarding sends the text only, and calendar changes notify guests.
+  event wait for your approval card (a schedule can opt out for its own runs;
+  see below). Mail is never permanently deleted, forwarding sends the text
+  only, and calendar changes notify guests.
 
 Mail and calendar content reaches the agent marked as untrusted data, and the
 tools hide themselves when Google is not set up or the connection needs to be
 redone. Disconnecting deletes the stored token and asks Google to revoke it.
 See [Google connector](./google.md) for setup and troubleshooting and
 [Agent tools](./agent-tools.md#google-tools) for each tool.
+
+#### Daily schedules
+
+The **Schedules** page lets each account give the agent standing instructions
+it carries out on its own, such as "summarise new mail every weekday at
+08:00". A schedule has a name, the instruction, and a timetable chosen from
+presets: every day, every weekday, chosen days of the week, or every few
+minutes or hours (at least 5 minutes). Times are in the schedule's time zone
+and follow daylight-saving changes. An account can keep up to 50 schedules.
+
+- Each schedule writes into **its own conversation** in Chat, named after it.
+  Every run adds a divider and the agent's reply and marks the conversation
+  unread, even when nothing changed. You can reply there like in any chat.
+- The agent has its usual tools. Approvals work as always: a run that needs
+  your decision waits with its card. If the schedule runs again first, the
+  card expires and the new run starts.
+- **Mail and calendar opt-in.** A schedule can be allowed to send and trash
+  mail and create, change, and delete calendar events **without asking**. It
+  is off by default, applies only to that schedule's own runs, and every such
+  action is marked "ran without asking" in the conversation. Emails the agent
+  reads could try to trick it, so turn it on only when you need it.
+- **Run now** runs a schedule once right away, even while it is paused,
+  without moving its next run. The detail page shows the next run, the last
+  run, and the last ten runs.
+- If the worker was down, the missed runs are combined into one. A run still
+  in progress delays the next one until it ends. Deleting a schedule keeps its
+  conversation. A disabled account's schedules do not run.
 
 #### Compaction and clearing
 

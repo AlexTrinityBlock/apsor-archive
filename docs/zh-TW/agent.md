@@ -119,6 +119,31 @@ stateDiagram-v2
 - **Worker 遺失。** 執行器每隔幾秒更新一次租約（`APSOR_AGENT_HEADLESS_LEASE_SECONDS`），並以嘗試權杖防護。若 worker 當掉，租約會到期，該執行會以 `interrupted` 失敗，與任何中斷的執行規則相同。無頭執行絕不會重跑，因為某個步驟可能只做到一半。此時喚醒本身已經是 `delivered`；請傳送訊息或使用重試來繼續。
 - **關閉。** 設定 `APSOR_AGENT_WAKEUP_ENABLED=false` 時，`download_url` 不記錄喚醒意願、不寫入喚醒資料列、也不執行調度器；工具結果不再承諾會被喚醒。
 
+## 每日排程
+
+**排程（schedule）** 是一項常駐指示，代理會在設定的時間自行執行，例如「每個工作日 08:00 摘要新郵件」。排程位於**排程**頁面（`/api/v1/agent/schedules`）；每個帳號最多保留 50 個。排程透過相同的喚醒路徑以完整的工具組啟動代理：一筆通知項目與一個無頭執行。
+
+### 排程何時觸發
+
+只提供週期預設，絕不使用 cron 語法：`daily`（一個時間）、`weekdays`（週一至週五，一個時間）、`weekly`（一或多個星期幾與一個時間），以及 `interval`（每 N 分鐘，至少 5、最多 1,440，從排程建立或上次修改時間設定時起算）。每個排程儲存一個 IANA `time_zone`，它的時間是該時區的當地時間：日光節約時間切換時被跳過的時間會往後移動相同的間隔（春季調快那晚的 02:30 會在 03:30 觸發），重複出現的時間只觸發一次。
+
+- **恰好一次。** worker 的排程調度器以 `FOR UPDATE SKIP LOCKED` 與受防護的租約領取到期的排程，並在同一個交易中附加通知、建立執行，以及推進 `next_run_at`。
+- **錯過的觸發會合併。** 若 worker 曾停止，排程會為所有錯過的時間只觸發一次（`merged_count`），`next_run_at` 則跳到現在之後的下一個時間。
+- **每個排程一個對話。** 第一次觸發會建立一個以排程名稱為標題的對話；之後每次觸發都附加到它，重新命名排程也會重新命名對話。若你刪除該對話，下一次觸發會開始新的對話。刪除排程會保留對話。
+- **仍在進行的執行。** 對話的執行為 `running` 時，觸發會等待（每次 `APSOR_AGENT_SCHEDULE_RETRY_SECONDS`），然後觸發一次；時間表不會移動。正在 `waiting` 核准的執行會結算為 `cancelled`，其核准以原因 `newer_run` 過期：新的觸發優先。
+- **立即執行**會在 worker 看到時讓排程觸發一次，即使排程已暫停也一樣，而且絕不移動下一次的定期執行。
+- **未讀。** 每次觸發都會把對話標為未讀，即使代理沒有發現任何新東西；沒有靜默模式。
+- **聊天額度。** 用完聊天額度的帳號會得到一則可見的 `ui.notice`（原因 `schedule_failed`、`usage_limit_exceeded`），且不會啟動執行。停用帳號的排程不會觸發；刪除帳號會一併刪除它們。
+- 代理沒有建立或修改排程的工具。
+
+通知是一筆新的 `pi.user` 項目，與其他項目一樣只附加。它的 `model` 是一個嚴格的 `<scheduled_task name=... scheduled_for=... time_zone=...>` 區塊，內含（已跳脫的）指示，外加一行可信的指示：現在就執行任務，即使沒有任何變化也要回覆結果。它的時間上下文使用排程的時區。它的 `data.schedule`（`schedule_id`、`name`、`scheduled_for`、`time_zone`、`manual`、`merged_count`、`expired_run_id`、`expired_approval_ids`）標示這不是你寫的內容，所以聊天會顯示分隔列而不是訊息氣泡，每條「最後一則真正的使用者訊息」規則也會忽略它，與 `data.wakeup` 相同。
+
+### 排程執行中的核准
+
+預設情況下，所有核准規則都照常適用：需要決定的排程執行會帶著卡片等待。每個排程有一個可選開關能改變這點：**`allow_mail_calendar_writes`**（預設關閉）。開啟時，在該排程啟動的執行中（`origin = schedule`，帶有它的 `schedule_id`），平常會詢問的全部五個 Google 動作（`gmail_send`、`gmail_trash`、`calendar_create_event`、`calendar_update_event`、`calendar_delete_event`）都不經卡片直接執行。後端依據執行列與排程列決定，絕不依據模型的引數；你在該對話中打字啟動的執行一律會詢問，排程已被刪除的執行也一樣。每個這類呼叫儲存的結果都帶有 `auto_approved: "schedule"`，讓對話紀錄顯示它未經詢問就執行。其他核准（檔案庫修改、`save_memory`、MCP）不受影響。
+
+刪除排程會讓其等待中執行的待處理核准以原因 `schedule_deleted` 過期。過期的核准帶有 `expired_reason`（`newer_run` 或 `schedule_deleted`），讓卡片能說明原因。
+
 ## 工具目錄
 
 代理透過 `run_code` 取得這些工具（目錄位於 `backend/app/module/agent/domain/tool_catalog.py`）。每個一行；參數、結果與錯誤碼請見 [agent-tools.md](./agent-tools.md)。
@@ -184,6 +209,7 @@ stateDiagram-v2
 | `move_file_directory` | `ask_before_move` 開啟，或這次移動會改變誰能看到已分享的檔案（一律詢問） |
 | `trash` 的 `delete` / `restore` | `ask_before_trash` 開啟（`list` 與 `search` 從不詢問） |
 | `mcp` 呼叫 | MCP 資料庫未把該工具設為 Allow |
+| `gmail_send`、`gmail_trash`、`calendar_create_event`、`calendar_update_event`、`calendar_delete_event` | 一律詢問，除非是由選擇開放這些動作的排程所啟動的執行（[每日排程](#排程執行中的核准)） |
 
 **在 `run_code` 之內。** 程式中需要核准的呼叫會暫停整個程式。它的直譯器傾印儲存在核准列上（`sandbox_snapshot`，僅擁有者，核准被處理或過期時清除），卡片會以平常的預覽顯示該巢狀呼叫。核准時會執行該呼叫，並帶著結果在新的沙箱中還原程式；拒絕時會在程式內以平常的拒絕文字引發 `PermissionError`。接著程式繼續執行，直到結束（這會儲存它的 `run_code` 結果），或在另一個呼叫上暫停（該呼叫會在同一處成為下一個核准）。暫停能撐過重新啟動。
 

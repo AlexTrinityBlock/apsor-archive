@@ -100,6 +100,8 @@ import {
   type StreamOutcome,
 } from "./hook/useChatStream";
 import { useStickToBottom } from "./hook/useStickToBottom";
+import { useScheduleConversations } from "./hook/useScheduleConversations";
+import { expiredApprovalKey } from "./schedule";
 import {
   readDraft,
   writeDraft,
@@ -544,6 +546,21 @@ export function ChatPage() {
   const approvalsQuery = useListAgentApprovals(
     conversationId ?? 0,
     { status: "pending" },
+    {
+      query: {
+        enabled: conversationId !== null,
+        retry: false,
+      },
+    },
+  );
+  const scheduledConversations = useScheduleConversations();
+  // Conversation ids start at 1, so a new chat (no id) never names a schedule.
+  const headerSchedule = scheduledConversations.get(conversationId ?? 0) ?? null;
+  // A schedule's newer run, or its deletion, expires a waiting approval. The
+  // card stays in the transcript, after the step that asked, saying why.
+  const expiredApprovalsQuery = useListAgentApprovals(
+    conversationId ?? 0,
+    { status: "expired" },
     {
       query: {
         enabled: conversationId !== null,
@@ -1045,6 +1062,13 @@ export function ChatPage() {
         ? []
         : approvalsQuery.data.resources,
     [approvalsQuery.data, conversationId],
+  );
+  const expiredApprovals = useMemo(
+    () =>
+      (expiredApprovalsQuery.data?.resources ?? []).filter(
+        (approval) => expiredApprovalKey(approval) !== null,
+      ),
+    [expiredApprovalsQuery.data],
   );
   const pendingApprovals = useMemo(
     () =>
@@ -1727,6 +1751,7 @@ export function ChatPage() {
           entries={entries}
           memoryTitles={memoryTitles}
           approvalCallIds={approvalCallIds}
+          expiredApprovals={expiredApprovals}
           onForkEntry={handleForkEntry}
           forkingEntryId={forkingEntryId}
           forkDisabled={archived || isStreaming || forkingEntryId !== null}
@@ -1877,6 +1902,7 @@ export function ChatPage() {
         onToggleInspector={toggleInspector}
         onNew={startNewConversation}
         onRename={renameConversation}
+        schedule={headerSchedule}
         contextActions={
           <ContextActions
             key={`${conversationId ?? "new"}:${archived ? "archived" : "active"}`}

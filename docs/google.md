@@ -234,7 +234,9 @@ When root has set up a client, the login page offers **Sign in with Google**.
   on its Connectors page. There is **no automatic sign-up**: a Google account
   that is not linked is refused, and a new person must be given an account by
   root first.
-- **Root cannot sign in with Google.** Root always uses its password.
+- **Root can sign in with Google too**, once it has linked its own Google account on
+  the Connectors page; its password keeps working, so a broken Google setup never
+  locks root out.
 - A disabled account cannot sign in.
 - Attempts are **throttled** the same way password sign-in is, so repeated
   tries are slowed down for a few minutes.
@@ -334,7 +336,6 @@ the Console differs from the one the wizard shows. Make them identical
 | `google_account_in_use` | That Google account is already linked to another archive account | Use another Google account, or disconnect it from the other account first |
 | `google_no_refresh_token` | Google gave no long-lived token, so the archive cannot keep the connection | Remove the app at [myaccount.google.com/permissions](https://myaccount.google.com/permissions), then connect again |
 | `google_not_linked` | Sign-in with a Google account that no archive account has linked | Sign in with your password, then link Google on the Connectors page. There is no automatic sign-up |
-| `google_root_password_only` | Root tried to sign in with Google | Root signs in with its password |
 | `google_account_disabled` | The linked account is disabled | Ask root to enable the account |
 | `google_sign_in_throttled` | Too many sign-in attempts | Wait a few minutes and try again |
 | `google_state_invalid` | The sign-in request expired (ten minutes), was already used, or finished in a different browser | Start again from the archive and finish in the same browser. Do not reload the Google tab or open the link in another browser or profile. Blocking cookies for the archive also causes this |
