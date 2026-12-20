@@ -744,7 +744,9 @@ and cannot be opened.
 approval card, whatever your other approval switches say. The card shows what
 will happen: the message to send (with the original for a reply or forward, or
 the saved draft), the message to trash, the new event, or the current event
-next to the changes. If you decline, nothing happens and the model is told so.
+next to the changes. An HTML message is rendered as it will look, in a
+sandboxed frame that loads no remote images, with its HTML source one click
+away. If you decline, nothing happens and the model is told so.
 The other five never ask.
 
 **Saving mail in your library.** There is no Google tool for it. The agent

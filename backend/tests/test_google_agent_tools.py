@@ -25,6 +25,7 @@ from app.module.agent.domain.tool_catalog import (
     GOOGLE_TOOL_NAMES,
     TOOL_SPECS,
 )
+from app.module.agent.service.google_tools import static_approval_preview
 from app.module.agent.test.fake_chat_generator import (
     FakeChatGenerator,
     text_result,
@@ -140,6 +141,18 @@ def test_an_html_body_is_sent_with_a_plain_text_copy() -> None:
     assert message_from_bytes(base64.urlsafe_b64decode(text_only + "==")).get_content_type() == (
         "text/plain"
     )
+
+
+def test_an_html_body_is_previewed_whole() -> None:
+    html = "<p>" + "x" * 6_000 + "</p>"
+    shown = static_approval_preview(
+        "gmail_send", {"to": ["a@example.com"], "subject": "s", "body": html, "html": True}
+    )
+    assert shown["html"] is True and shown["body"] == html and not shown["body_truncated"]
+    plain = static_approval_preview(
+        "gmail_send", {"to": ["a@example.com"], "subject": "s", "body": "y" * 6_000}
+    )
+    assert plain["html"] is False and plain["body_truncated"] and len(plain["body"]) < 6_000
 
 
 # -- offered or withheld ------------------------------------------------------------

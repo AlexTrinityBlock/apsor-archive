@@ -5836,6 +5836,27 @@ a.chat-file:hover {
   font-size: 12px;
 }
 
+.chat-google__html {
+  max-height: 480px;
+  overflow: auto;
+  border: 0.7px solid var(--mono-grid);
+  border-radius: 6px;
+  background: #fff;
+}
+
+.chat-google__frame {
+  display: block;
+  width: 100%;
+  border: 0;
+  background: #fff;
+}
+
+.chat-google__source > summary {
+  cursor: pointer;
+  color: var(--mono-l2);
+  font-size: 11.5px;
+}
+
 .chat-google__compare {
   width: 100%;
   border-collapse: collapse;

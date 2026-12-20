@@ -278,6 +278,8 @@ export const chat = {
       body: "Body",
       none: "No recipients",
       noSubject: "No subject",
+      htmlNote: "Shown as it will look. Remote images are not loaded in this preview.",
+      htmlSource: "HTML source",
       subjectFromOriginal: "Same subject as the original",
       emptyBody: "No text.",
       bodyTruncatedOne: "Only the start is shown; the whole text is {count} character.",
