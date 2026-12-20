@@ -117,7 +117,7 @@ export const RUN_CODE_TITLE_KEYS = {
 
 /**
  * The one-line summary: what the program did, plus how many real tools it
- * called when it called any ("Ran a program · 2 tool calls").
+ * called when it called any ("Tool call script · 2 tool calls").
  */
 export function runCodeSummary(
   phase: RunCodePhase,
