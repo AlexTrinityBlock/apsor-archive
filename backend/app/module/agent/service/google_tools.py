@@ -16,6 +16,7 @@ from typing import Any
 from pydantic import BaseModel
 
 from app.module.agent.domain.google_tool_args import (
+    MAIL_BODY_MAX_CHARS,
     CalendarCreateEventArgs,
     CalendarDeleteEventArgs,
     CalendarListEventsArgs,
@@ -378,6 +379,9 @@ def static_approval_preview(name: str, arguments: Mapping[str, Any]) -> dict[str
     }
     if name == "gmail_send":
         body = _text(arguments.get("body"), 1_000_000)
+        html = bool(arguments.get("html"))
+        # An HTML body is previewed whole so the card renders what is sent.
+        shown = MAIL_BODY_MAX_CHARS if html else PREVIEW_TEXT_CHARS
         send_mode = (
             "draft"
             if arguments.get("draft_id")
@@ -393,10 +397,10 @@ def static_approval_preview(name: str, arguments: Mapping[str, Any]) -> dict[str
                 "to": list(arguments.get("to") or []),
                 "cc": list(arguments.get("cc") or []),
                 "subject": arguments.get("subject") or None,
-                "body": body[:PREVIEW_TEXT_CHARS],
+                "body": body[:shown],
                 "body_chars": len(body),
-                "html": bool(arguments.get("html")),
-                "body_truncated": len(body) > PREVIEW_TEXT_CHARS,
+                "html": html,
+                "body_truncated": len(body) > shown,
                 "reply_to_message_id": arguments.get("reply_to_message_id") or None,
                 "forward_message_id": arguments.get("forward_message_id") or None,
                 "draft_id": arguments.get("draft_id") or None,
