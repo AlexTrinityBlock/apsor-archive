@@ -133,11 +133,7 @@ class RabbitMQJobNotifier:
             return exchange
         async with self._connect_lock:
             exchange = self._exchange
-            if (
-                exchange is not None
-                and self._channel is not None
-                and not self._channel.is_closed
-            ):
+            if exchange is not None and self._channel is not None and not self._channel.is_closed:
                 return exchange
             connection = await aio_pika.connect_robust(
                 self._url,
@@ -318,9 +314,7 @@ class RabbitMQJobConsumer:
                 async for message in iterator:
                     await self._on_message(message)
             if not self._stop.is_set():
-                raise ConnectionError(
-                    "The RabbitMQ ingest message stream ended unexpectedly."
-                )
+                raise ConnectionError("The RabbitMQ ingest message stream ended unexpectedly.")
         finally:
             self._channel = None
             self._exchange = None
@@ -426,8 +420,7 @@ class RabbitMQJobConsumer:
             await message.ack()
         except Exception as exc:
             logger.warning(
-                "Could not ack an ingest dispatch message (%s); "
-                "RabbitMQ may redeliver it",
+                "Could not ack an ingest dispatch message (%s); RabbitMQ may redeliver it",
                 type(exc).__name__,
             )
 

@@ -155,8 +155,9 @@ def draw_page(lines: Sequence[SnapshotLine], *, code: bool = False) -> Image.Ima
             color = _STYLE_COLORS.get(line.style, _INK)
             # A faint second stroke gives headings weight with a regular font.
             stroke = 1 if line.style in ("title", "heading") else 0
-            draw.text((indent, y), row, font=font, fill=color, stroke_width=stroke,
-                      stroke_fill=color)
+            draw.text(
+                (indent, y), row, font=font, fill=color, stroke_width=stroke, stroke_fill=color
+            )
             y += leading
         if line.style == "quote":
             draw.line(
@@ -248,8 +249,9 @@ def draw_slide(
     if title:
         title_font = _font(18 * _SCALE)
         for row in _wrap(title, title_font, width - 2 * margin, 2):
-            draw.text((margin, y), row, font=title_font, fill=_INK, stroke_width=1,
-                      stroke_fill=_INK)
+            draw.text(
+                (margin, y), row, font=title_font, fill=_INK, stroke_width=1, stroke_fill=_INK
+            )
             y += 18 * _SCALE * 1.25
         y += 6 * _SCALE
     body_font = _font(10 * _SCALE)

@@ -261,10 +261,7 @@ def test_requeue_one_detaches_the_staged_file_atomically(
 
     with owner_engine.begin() as connection:
         row = connection.execute(
-            text(
-                "SELECT status, file_id, attempts FROM file_ingest_job "
-                "WHERE id = :job_id"
-            ),
+            text("SELECT status, file_id, attempts FROM file_ingest_job WHERE id = :job_id"),
             {"job_id": job["id"]},
         ).one()
     assert row.status == "queued"
@@ -397,8 +394,6 @@ def test_notifier_requires_a_url_only_when_enabled(settings: Settings) -> None:
     disabled = settings.model_copy(update={"rabbitmq_enabled": False})
     assert isinstance(build_job_notifier(disabled), NullJobNotifier)
 
-    enabled = settings.model_copy(
-        update={"rabbitmq_enabled": True, "rabbitmq_url": None}
-    )
+    enabled = settings.model_copy(update={"rabbitmq_enabled": True, "rabbitmq_url": None})
     with pytest.raises(RuntimeError, match="APSOR_RABBITMQ_URL"):
         build_job_notifier(enabled)

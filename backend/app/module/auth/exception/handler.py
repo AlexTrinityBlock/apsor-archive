@@ -56,9 +56,7 @@ def register_exceptions() -> None:
     ExceptionRegistry.register(CannotDeleteRootError, 409, "cannot_delete_root")
     ExceptionRegistry.register(AccountNotDisabledError, 409, "account_not_disabled")
     ExceptionRegistry.register(AccountBusyError, 409, "account_busy")
-    ExceptionRegistry.register(
-        AccountDeleteConfirmationError, 422, "account_delete_confirmation"
-    )
+    ExceptionRegistry.register(AccountDeleteConfirmationError, 422, "account_delete_confirmation")
     ExceptionRegistry.register(CannotImpersonateSelfError, 409, "cannot_impersonate_self")
     ExceptionRegistry.register(CannotImpersonateRootError, 409, "cannot_impersonate_root")
     ExceptionRegistry.register(AccountNotImpersonatableError, 409, "account_not_impersonatable")

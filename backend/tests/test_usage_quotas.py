@@ -184,11 +184,14 @@ def test_quota_domain_unlimited_enabled_and_chat_boundaries() -> None:
     disabled = _all_quota_columns(web_fetch_enabled=False)
     assert quota_remaining(disabled, "web_fetch") is None
     assert quota_allows(disabled, "web_fetch", 0) is False
-    assert quota_allows(
-        _all_quota_columns(chat_granted=0),
-        "chat",
-        0,
-    ) is True  # embedding-style boundary; chat uses its own rule below
+    assert (
+        quota_allows(
+            _all_quota_columns(chat_granted=0),
+            "chat",
+            0,
+        )
+        is True
+    )  # embedding-style boundary; chat uses its own rule below
 
     assert quota_chat_allowed(_all_quota_columns(chat_granted=0)) is False
     exhausted = _all_quota_columns(chat_granted=10, total_tokens=10)
@@ -332,10 +335,13 @@ def test_quota_admin_rejects_invalid_values_and_non_root(
     assert forbidden.status_code == 403
     assert forbidden.json()["error"] == "forbidden"
 
-    assert client.put(
-        f"{ACCOUNTS_URL}/{root_account.user_id}/quotas/unknown",
-        json={"enabled": True, "granted": 1},
-    ).status_code == 422
+    assert (
+        client.put(
+            f"{ACCOUNTS_URL}/{root_account.user_id}/quotas/unknown",
+            json={"enabled": True, "granted": 1},
+        ).status_code
+        == 422
+    )
 
     negative_grant = client.put(
         f"{ACCOUNTS_URL}/{root_account.user_id}/quotas/chat",
@@ -500,8 +506,7 @@ def test_disabled_and_zero_grant_chat_never_create_a_run(
             ).scalar_one()
             entries = connection.execute(
                 text(
-                    "SELECT count(*) FROM agent_entry "
-                    "WHERE user_id = :user_id AND kind = 'pi.user'"
+                    "SELECT count(*) FROM agent_entry WHERE user_id = :user_id AND kind = 'pi.user'"
                 ),
                 {"user_id": root_account.user_id},
             ).scalar_one()
@@ -578,9 +583,7 @@ def test_mid_run_chat_guard_stops_before_the_second_provider_call(
     assert fake.remaining == 1
     assert len(fake.requests) == 1
 
-    assistant = [
-        entry for entry in body["entries"] if entry["kind"] == "pi.assistant"
-    ][-1]
+    assistant = [entry for entry in body["entries"] if entry["kind"] == "pi.assistant"][-1]
     assert assistant["data"]["finish_reason"] == "error"
     assert assistant["data"]["error"]["code"] == "usage_limit_exceeded"
     assert "top it up or reset it" in assistant["data"]["error"]["detail"]
@@ -792,9 +795,7 @@ def test_background_services_fall_back_when_chat_is_blocked() -> None:
         summary_service=cast(Any, None),
         text_generator=generator,
     )
-    assert asyncio.run(memory_service._generate_title("A durable memory")) == (
-        "A durable memory"
-    )
+    assert asyncio.run(memory_service._generate_title("A durable memory")) == ("A durable memory")
 
     service = _file_service(text_generator=generator)
     analysis = asyncio.run(
@@ -890,11 +891,7 @@ def test_file_service_records_vision_usage_and_stops_between_calls() -> None:
         chat_quota=quota,
     )
 
-    asyncio.run(
-        service._vision_images(
-            [(b"first", "image/png"), (b"second", "image/png")]
-        )
-    )
+    asyncio.run(service._vision_images([(b"first", "image/png"), (b"second", "image/png")]))
     assert extractor.calls == [b"first"]
     assert quota.recorded == [extractor.usage]
 
@@ -1171,9 +1168,7 @@ def test_shared_indexer_composition_enforces_and_records_embedding_quota(
     assert len(denied_chunks) == 1
     assert denied_chunks[0][0] is True
     assert denied_chunks[0][1] is None
-    assert _read_user_columns(
-        owner_engine, root_account.user_id, "embedding_characters"
-    )[0] == 0
+    assert _read_user_columns(owner_engine, root_account.user_id, "embedding_characters")[0] == 0
 
     _set_user_columns(
         owner_engine,
@@ -1187,9 +1182,10 @@ def test_shared_indexer_composition_enforces_and_records_embedding_quota(
     assert len(allowed_chunks) == 1
     assert allowed_chunks[0][0] is False
     assert allowed_chunks[0][1] == "apsor-hash-384"
-    assert _read_user_columns(
-        owner_engine, root_account.user_id, "embedding_characters"
-    )[0] == expected
+    assert (
+        _read_user_columns(owner_engine, root_account.user_id, "embedding_characters")[0]
+        == expected
+    )
 
 
 def _read_chunks(
@@ -1349,16 +1345,13 @@ def test_search_query_embedding_obeys_the_allowance(
     # The fake 3-dimensional query vector matches no stored 384-dimensional
     # vector, so only the embedding call and its recorded usage are checked.
     assert calls == 1
-    assert _read_user_columns(
-        owner_engine, root_account.user_id, "embedding_characters"
-    )[0] == len(allowed_query)
+    assert _read_user_columns(owner_engine, root_account.user_id, "embedding_characters")[0] == len(
+        allowed_query
+    )
 
 
 def test_durable_ingest_job_error_code_for_denied_embedding() -> None:
-    assert (
-        ingest_error_code(EmbeddingUsageLimitExceededError())
-        == "embedding_usage_limit_exceeded"
-    )
+    assert ingest_error_code(EmbeddingUsageLimitExceededError()) == "embedding_usage_limit_exceeded"
 
 
 def test_durable_ingest_job_succeeds_with_pending_vectors_when_embedding_is_denied(

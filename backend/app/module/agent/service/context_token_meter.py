@@ -151,12 +151,8 @@ class ContextTokenMeter:
             )
         whole = await self._count_request(counter, model, plan.context)
         if whole is not None:
-            return ContextMeasure(
-                tokens=whole + plan.context_image_tokens, source=SOURCE_OFFICIAL
-            )
-        return ContextMeasure(
-            tokens=_whole_estimate(plan, chars_per_token), source=SOURCE_ESTIMATE
-        )
+            return ContextMeasure(tokens=whole + plan.context_image_tokens, source=SOURCE_OFFICIAL)
+        return ContextMeasure(tokens=_whole_estimate(plan, chars_per_token), source=SOURCE_ESTIMATE)
 
     async def measure_joined(
         self,

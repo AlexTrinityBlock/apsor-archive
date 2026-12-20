@@ -169,14 +169,10 @@ def test_root_list_resolve_and_resolve_all(
         f"/api/v1/system/provider-notices/{notice_id}/resolve"
     )
     assert forbidden_resolve.status_code == 403, forbidden_resolve.text
-    forbidden_all = normal_user.client.post(
-        "/api/v1/system/provider-notices/resolve-all"
-    )
+    forbidden_all = normal_user.client.post("/api/v1/system/provider-notices/resolve-all")
     assert forbidden_all.status_code == 403, forbidden_all.text
 
-    resolved = client.post(
-        f"/api/v1/system/provider-notices/{notice_id}/resolve"
-    )
+    resolved = client.post(f"/api/v1/system/provider-notices/{notice_id}/resolve")
     assert resolved.status_code == 200, resolved.text
     assert resolved.json()["resolved_at"] is not None
     assert resolved.json()["resolved_by_user_id"] == root_account.user_id
@@ -195,10 +191,7 @@ def test_root_list_resolve_and_resolve_all(
     )
     assert all_listing.status_code == 200, all_listing.text
     assert len(all_listing.json()["notices"]) == 2
-    assert all(
-        notice["resolved_at"] is not None
-        for notice in all_listing.json()["notices"]
-    )
+    assert all(notice["resolved_at"] is not None for notice in all_listing.json()["notices"])
 
     missing = client.post("/api/v1/system/provider-notices/999/resolve")
     assert missing.status_code == 404, missing.text

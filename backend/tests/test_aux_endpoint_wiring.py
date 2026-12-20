@@ -196,11 +196,7 @@ def _create_chat_row(
     }
     response = client.post("/api/v1/settings/providers/chat", json=body)
     assert response.status_code == 200, response.text
-    chat = next(
-        group
-        for group in response.json()["capabilities"]
-        if group["capability"] == "chat"
-    )
+    chat = next(group for group in response.json()["capabilities"] if group["capability"] == "chat")
     return int(next(item["id"] for item in chat["providers"] if item["label"] == label))
 
 
@@ -264,10 +260,7 @@ def _store_assignment(
 
 
 def _shapes(configs: list[ProviderConfig]) -> list[tuple[int | None, str | None, str | None]]:
-    return [
-        (config.row_id, config.model, config.reasoning_effort)
-        for config in configs
-    ]
+    return [(config.row_id, config.model, config.reasoning_effort) for config in configs]
 
 
 def test_knowledge_builders_use_the_auxiliary_endpoint(
@@ -275,12 +268,8 @@ def test_knowledge_builders_use_the_auxiliary_endpoint(
     root_account: UserClient,
 ) -> None:
     """Summary, memory, and file services all resolve the auxiliary slot."""
-    primary_id = _create_chat_row(
-        client, label="primary", model="primary-row-model", effort="high"
-    )
-    auxiliary_id = _create_chat_row(
-        client, label="auxiliary", model="aux-row-model", effort="low"
-    )
+    primary_id = _create_chat_row(client, label="primary", model="primary-row-model", effort="high")
+    auxiliary_id = _create_chat_row(client, label="auxiliary", model="aux-row-model", effort="low")
     _assign(client, root_account.user_id, primary_id, auxiliary_id)
 
     expectations = (
@@ -311,12 +300,8 @@ def test_changing_the_primary_assignment_does_not_change_auxiliary_paths(
 ) -> None:
     """The auxiliary slot is independent of the agent's primary selection."""
     primary_a = _create_chat_row(client, label="primary-a", model="primary-a-row")
-    primary_b = _create_chat_row(
-        client, label="primary-b", model="primary-b-row", effort="max"
-    )
-    auxiliary_id = _create_chat_row(
-        client, label="auxiliary", model="aux-row-model", effort="low"
-    )
+    primary_b = _create_chat_row(client, label="primary-b", model="primary-b-row", effort="max")
+    auxiliary_id = _create_chat_row(client, label="auxiliary", model="aux-row-model", effort="low")
     _assign(client, root_account.user_id, primary_a, auxiliary_id)
 
     _, before = _build(client, build_file_service, user_id=root_account.user_id)
@@ -430,9 +415,7 @@ def test_worker_resolves_the_auxiliary_assignment_for_the_job_owner(
     user_client_factory: Any,
 ) -> None:
     """``build_ingest_worker`` reaches ``build_file_service`` in the job's session."""
-    primary_id = _create_chat_row(
-        client, label="primary", model="primary-row-model", effort="high"
-    )
+    primary_id = _create_chat_row(client, label="primary", model="primary-row-model", effort="high")
     auxiliary_id = _create_chat_row(
         client, label="auxiliary", model="worker-aux-model", effort="low"
     )
@@ -498,9 +481,7 @@ def _auxiliary_assignment(row_id: int | None) -> ChatAssignment:
 
 def test_vision_selection_uses_only_the_resolved_auxiliary_row() -> None:
     """Vision never scans the chain for "the first active provider"."""
-    deepseek = _row_config(
-        1, "deepseek", model="aux-deepseek", base_url="https://api.deepseek.com"
-    )
+    deepseek = _row_config(1, "deepseek", model="aux-deepseek", base_url="https://api.deepseek.com")
     anthropic = _row_config(
         2,
         "anthropic",

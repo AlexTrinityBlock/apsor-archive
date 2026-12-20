@@ -677,9 +677,7 @@ def test_a_summary_is_cut_into_windows_and_its_hits_are_windows(
     )
     assert response.status_code == 200, response.text
     hits = [
-        hit
-        for hit in response.json()["summary_results"]
-        if hit["memory_summary_id"] == summary_id
+        hit for hit in response.json()["summary_results"] if hit["memory_summary_id"] == summary_id
     ]
     windows = text_windows(content)
     # Every window is its own hit, exactly like a memory.

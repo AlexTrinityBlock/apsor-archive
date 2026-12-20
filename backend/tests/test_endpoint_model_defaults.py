@@ -17,11 +17,7 @@ CHAT_URL = "/api/v1/settings/providers/chat"
 
 
 def _chat_group(response: Any) -> dict[str, Any]:
-    return next(
-        group
-        for group in response.json()["capabilities"]
-        if group["capability"] == "chat"
-    )
+    return next(group for group in response.json()["capabilities"] if group["capability"] == "chat")
 
 
 def _create_endpoint(

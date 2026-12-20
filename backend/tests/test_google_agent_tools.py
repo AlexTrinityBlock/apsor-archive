@@ -30,6 +30,7 @@ from app.module.agent.test.fake_chat_generator import (
     text_result,
     tool_call_result,
 )
+from app.module.connector.domain.gmail_domain import build_raw_message
 from app.module.connector.domain.google_domain import SCOPE_EMAIL, SCOPE_OPENID
 from tests.google_fake import (
     REFRESH_TOKEN,
@@ -116,9 +117,29 @@ def test_arguments_reject_mixed_send_modes_and_empty_updates() -> None:
     with pytest.raises(ValidationError):
         GmailSendArgs(to=["a@example.com\nBcc: x@example.com"], subject="s", body="b")
     with pytest.raises(ValidationError):
+        GmailSendArgs(forward_message_id="m1", to=["a@example.com"], body="<p>x</p>", html=True)
+    with pytest.raises(ValidationError):
         CalendarUpdateEventArgs(event_id="e1")
     with pytest.raises(ValidationError):
         CalendarUpdateEventArgs(event_id="../../x", summary="s")
+
+
+def test_an_html_body_is_sent_with_a_plain_text_copy() -> None:
+    raw = build_raw_message(
+        to=["a@example.com"], subject="News", body="<h1>Daily</h1><p>Hello</p>", html=True
+    )
+    message = message_from_bytes(base64.urlsafe_b64decode(raw + "=="))
+    assert message.get_content_type() == "multipart/alternative"
+    plain, html = message.get_payload()
+    assert plain.get_content_type() == "text/plain"
+    assert "Daily" in plain.get_payload(decode=True).decode()
+    assert "<h1>" not in plain.get_payload(decode=True).decode()
+    assert html.get_content_type() == "text/html"
+    assert "<h1>Daily</h1>" in html.get_payload(decode=True).decode()
+    text_only = build_raw_message(to=["a@example.com"], subject="s", body="plain")
+    assert message_from_bytes(base64.urlsafe_b64decode(text_only + "==")).get_content_type() == (
+        "text/plain"
+    )
 
 
 # -- offered or withheld ------------------------------------------------------------

@@ -2378,8 +2378,7 @@ def test_agent_entry_log_tool_loop_and_cache_usage(
                         {
                             "query": "tavily agent search",
                             "objective": (
-                                "Find the canonical search API notes; "
-                                "prefer primary sources."
+                                "Find the canonical search API notes; prefer primary sources."
                             ),
                             "max_results": 2,
                         },
@@ -2444,9 +2443,7 @@ def test_agent_entry_log_tool_loop_and_cache_usage(
     assert web_fake.searches == [
         {
             "query": "tavily agent search",
-            "objective": (
-                "Find the canonical search API notes; prefer primary sources."
-            ),
+            "objective": ("Find the canonical search API notes; prefer primary sources."),
             "max_results": 2,
             "search_depth": "basic",
             "include_domains": [],
@@ -2632,9 +2629,7 @@ def test_cumulative_token_usage_does_not_abort_a_turn(
         "pi.user",
         "pi.assistant",
     ]
-    compaction = next(
-        entry for entry in body["entries"] if entry["kind"] == "pi.compaction"
-    )
+    compaction = next(entry for entry in body["entries"] if entry["kind"] == "pi.compaction")
     assert compaction["data"]["reason"] == "auto_context_threshold"
 
 
@@ -2654,9 +2649,7 @@ def test_tool_batch_past_the_old_call_cap_completes(
         json={"title": "Many reads"},
     ).json()
 
-    calls = [
-        ("read_file", {"file_id": file_id, "chunk": 1}) for _ in range(21)
-    ]
+    calls = [("read_file", {"file_id": file_id, "chunk": 1}) for _ in range(21)]
     client.app.state.agent_chat_generator = FakeChatGenerator(
         [
             tool_calls_result(
@@ -2677,9 +2670,7 @@ def test_tool_batch_past_the_old_call_cap_completes(
     body = turn.json()
     assert body["run"]["status"] == "completed"
     assert body["error_code"] is None
-    results = [
-        entry for entry in body["entries"] if entry["kind"] == "pi.tool-result"
-    ]
+    results = [entry for entry in body["entries"] if entry["kind"] == "pi.tool-result"]
     assert len(results) == 21
     assert all(entry["data"]["status"] == "ok" for entry in results)
 
@@ -2719,9 +2710,7 @@ def test_turn_past_the_old_step_cap_completes(client: TestClient) -> None:
     body = turn.json()
     assert body["run"]["status"] == "completed"
     assert body["error_code"] is None
-    results = [
-        entry for entry in body["entries"] if entry["kind"] == "pi.tool-result"
-    ]
+    results = [entry for entry in body["entries"] if entry["kind"] == "pi.tool-result"]
     assert len(results) == 25
     assert all(entry["data"]["status"] == "ok" for entry in results)
 
@@ -2778,8 +2767,7 @@ def test_web_fetch_paginates_across_two_calls(client: TestClient) -> None:
     assert 'source_truncated="false"' in first_xml
     assert 'truncated="true"' in first_xml
     assert (
-        "<fetch_hint>Page 1 of 2. More content: call web_fetch again with page=2."
-        "</fetch_hint>"
+        "<fetch_hint>Page 1 of 2. More content: call web_fetch again with page=2.</fetch_hint>"
     ) in first_xml
     assert "offset=" not in first_xml
     assert "next_offset" not in first_xml
@@ -3074,9 +3062,7 @@ def test_agent_compacts_mid_run_before_provider_call(client: TestClient) -> None
         isinstance(message.get("content"), str) and message["content"].startswith("<compaction>")
         for message in fake.requests[1].messages
     )
-    compactions = [
-        entry for entry in body["entries"] if entry["kind"] == "pi.compaction"
-    ]
+    compactions = [entry for entry in body["entries"] if entry["kind"] == "pi.compaction"]
     assert len(compactions) == 1
     assert compactions[0]["data"]["reason"] == "auto_context_threshold"
     assert compactions[0]["data"]["auto"] is True
@@ -3105,19 +3091,14 @@ def test_agent_compacts_and_retries_after_provider_context_overflow(
     assert len(fake.requests) == 3
     assert "<compaction_request" in str(fake.requests[1][-2]["content"])
     retry_messages = fake.requests[2]
-    retry_system = [
-        message for message in retry_messages if message.get("role") == "system"
-    ]
+    retry_system = [message for message in retry_messages if message.get("role") == "system"]
     assert len(retry_system) == 2
     assert '<retry_notice reason="context_too_long">' in retry_system[-1]["content"]
     assert any(
-        isinstance(message.get("content"), str)
-        and message["content"].startswith("<compaction>")
+        isinstance(message.get("content"), str) and message["content"].startswith("<compaction>")
         for message in fake.requests[2]
     )
-    compactions = [
-        entry for entry in body["entries"] if entry["kind"] == "pi.compaction"
-    ]
+    compactions = [entry for entry in body["entries"] if entry["kind"] == "pi.compaction"]
     assert len(compactions) == 1
     assert compactions[0]["data"]["reason"] == "provider_context_overflow"
 
@@ -3276,22 +3257,14 @@ def test_agent_status_block_is_deterministic() -> None:
     second = render_agent_status(_agent_status_snapshot())
 
     assert first == second
-    assert first == (
-        _FULL_STATUS_OPENING + " />"
-    )
+    assert first == (_FULL_STATUS_OPENING + " />")
     keys = re.findall(r' ([a-z_]+)="', first)
     assert keys == sorted(keys)
 
     notice = '<retry_notice reason="output_limit">Retry with less data.</retry_notice>'
     with_notice = render_agent_status(_agent_status_snapshot(retry_notice=notice))
-    assert with_notice == render_agent_status(
-        _agent_status_snapshot(retry_notice=notice)
-    )
-    assert with_notice == (
-        _FULL_STATUS_OPENING + ">\n"
-        f"  {notice}\n"
-        "</agent_status>"
-    )
+    assert with_notice == render_agent_status(_agent_status_snapshot(retry_notice=notice))
+    assert with_notice == (_FULL_STATUS_OPENING + f">\n  {notice}\n</agent_status>")
 
 
 def test_agent_status_block_omits_output_limit_when_unlimited() -> None:
@@ -3332,9 +3305,7 @@ def test_agent_status_block_omits_output_limit_when_unlimited() -> None:
             tokens_until_auto_compaction=33_000,
         )
     )
-    assert with_context == (
-        _FULL_STATUS_OPENING + " />"
-    )
+    assert with_context == (_FULL_STATUS_OPENING + " />")
     context_keys = re.findall(r' ([a-z_]+)="', with_context)
     assert context_keys == sorted(context_keys)
 
@@ -3380,9 +3351,7 @@ def test_provider_message_order_is_absolute(client: TestClient) -> None:
             and message["content"].startswith("<agent_status")
         ]
         assert len(status_blocks) == 1
-        system_messages = [
-            message for message in request.messages if message["role"] == "system"
-        ]
+        system_messages = [message for message in request.messages if message["role"] == "system"]
         assert len(system_messages) == 2
 
     first_context = _context_messages(fake.requests[0])
@@ -3401,9 +3370,9 @@ def test_provider_message_order_is_absolute(client: TestClient) -> None:
     assert [message["tool_call_id"] for message in second_context[3:]] == call_ids
 
     # The provider-only block is never persisted in the transcript.
-    entries = client.get(
-        f"/api/v1/agent/conversations/{conversation['id']}/entries"
-    ).json()["entries"]
+    entries = client.get(f"/api/v1/agent/conversations/{conversation['id']}/entries").json()[
+        "entries"
+    ]
     assert body["answer"] == "Both answers are ready."
     # The frozen system prompt explains the block, but no rendered block is stored.
     assert 'tool_result_text_max_chars="' not in json.dumps(entries)
@@ -3586,13 +3555,9 @@ def test_agent_status_block_does_not_change_cache_prefix_hash(
     assert turn.status_code == 200, turn.text
     body = turn.json()
 
-    assistant_entries = [
-        entry for entry in body["entries"] if entry["kind"] == "pi.assistant"
-    ]
+    assistant_entries = [entry for entry in body["entries"] if entry["kind"] == "pi.assistant"]
     assert len(assistant_entries) == 2
-    persisted_hashes = {
-        entry["data"]["cache_prefix_hash"] for entry in assistant_entries
-    }
+    persisted_hashes = {entry["data"]["cache_prefix_hash"] for entry in assistant_entries}
     assert len(persisted_hashes) == 1
     persisted = persisted_hashes.pop()
 

@@ -160,8 +160,7 @@ def test_a_disabled_account_is_deleted_with_its_archive_and_bytes(
             str(key)
             for key in connection.execute(
                 text(
-                    "SELECT storage_key FROM file "
-                    "WHERE user_id = :id AND storage_key IS NOT NULL"
+                    "SELECT storage_key FROM file WHERE user_id = :id AND storage_key IS NOT NULL"
                 ),
                 {"id": alice.user_id},
             ).scalars()

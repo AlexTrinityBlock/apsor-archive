@@ -160,15 +160,7 @@ def test_chat_provider_accepts_native_kinds_and_rejects_unknown_providers(
 def test_agent_config_has_the_new_columns_with_defaults(owner_engine: Engine) -> None:
     with owner_engine.begin() as connection:
         connection.execute(text("INSERT INTO agent_config (id) VALUES (1)"))
-        row = (
-            connection.execute(
-                text(
-                    "SELECT * FROM agent_config WHERE id = 1"
-                )
-            )
-            .mappings()
-            .one()
-        )
+        row = connection.execute(text("SELECT * FROM agent_config WHERE id = 1")).mappings().one()
 
     assert row["model_escalation_enabled"] is True
     # One context limit: the window, output, and template settings are gone.

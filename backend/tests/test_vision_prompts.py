@@ -45,10 +45,7 @@ def _prompt(label: str, *, include_safety: bool = True) -> str:
         "and tags. Copy OCR text and cell text exactly as seen."
     )
     if include_safety:
-        text += (
-            " Keep OCR text verbatim. Do not translate. "
-            "Use GitHub-Flavored Markdown tables."
-        )
+        text += " Keep OCR text verbatim. Do not translate. Use GitHub-Flavored Markdown tables."
     return text
 
 
@@ -143,12 +140,14 @@ def test_vision_prompt_settings_roundtrip_and_validation(client: TestClient) -> 
     assert initial_body["max_chars"] == VISION_PROMPT_MAX_CHARS
     assert tuple(initial_body["required_keys"]) == VISION_REQUIRED_JSON_KEYS
     assert initial_body["warnings"] == []
-    assert initial_body["image_prompt_sha256"] == hashlib.sha256(
-        DEFAULT_VISION_IMAGE_PROMPT.encode("utf-8")
-    ).hexdigest()
-    assert initial_body["document_prompt_sha256"] == hashlib.sha256(
-        DEFAULT_VISION_DOCUMENT_PROMPT.encode("utf-8")
-    ).hexdigest()
+    assert (
+        initial_body["image_prompt_sha256"]
+        == hashlib.sha256(DEFAULT_VISION_IMAGE_PROMPT.encode("utf-8")).hexdigest()
+    )
+    assert (
+        initial_body["document_prompt_sha256"]
+        == hashlib.sha256(DEFAULT_VISION_DOCUMENT_PROMPT.encode("utf-8")).hexdigest()
+    )
 
     # Safety warnings are advisory: saving still succeeds.
     warning_save = _save_prompts(
@@ -172,12 +171,11 @@ def test_vision_prompt_settings_roundtrip_and_validation(client: TestClient) -> 
         "document_prompt": document_prompt,
     }
     assert saved["warnings"] == []
-    assert saved["image_prompt_sha256"] == hashlib.sha256(
-        image_prompt.encode("utf-8")
-    ).hexdigest()
-    assert saved["document_prompt_sha256"] == hashlib.sha256(
-        document_prompt.encode("utf-8")
-    ).hexdigest()
+    assert saved["image_prompt_sha256"] == hashlib.sha256(image_prompt.encode("utf-8")).hexdigest()
+    assert (
+        saved["document_prompt_sha256"]
+        == hashlib.sha256(document_prompt.encode("utf-8")).hexdigest()
+    )
 
     persisted = client.get("/api/v1/settings/ingest/vision-prompts")
     assert persisted.status_code == 200
@@ -232,9 +230,7 @@ def test_vision_prompt_rendering_and_hash() -> None:
 
     assert rendered.system_prompt == 'Describe the image in "Traditional Chinese" and return text.'
     assert VISION_LANGUAGE_PLACEHOLDER not in rendered.system_prompt
-    assert rendered.sha256 == hashlib.sha256(
-        rendered.system_prompt.encode("utf-8")
-    ).hexdigest()
+    assert rendered.sha256 == hashlib.sha256(rendered.system_prompt.encode("utf-8")).hexdigest()
     assert rendered.mode == "image"
     assert rendered.description_language == "Traditional Chinese"
 
@@ -248,9 +244,7 @@ def test_vision_prompt_rendering_and_hash() -> None:
     assert fixed.system_prompt == "A fixed prompt with no placeholder."
     assert fixed.mode == "document"
     assert fixed.description_language == "Japanese"
-    assert fixed.sha256 == hashlib.sha256(
-        fixed.system_prompt.encode("utf-8")
-    ).hexdigest()
+    assert fixed.sha256 == hashlib.sha256(fixed.system_prompt.encode("utf-8")).hexdigest()
 
     assert vision_mode_for_extension("/archive/scan.pdf") == "document"
     assert vision_mode_for_extension("/archive/photo.png") == "image"

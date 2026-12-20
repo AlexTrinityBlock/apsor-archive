@@ -177,7 +177,6 @@ def test_build_compaction_draft_preserves_the_golden_output() -> None:
     )
 
 
-
 def test_summary_merges_consecutive_identical_tool_calls() -> None:
     """One run of same-tool, same-status results becomes one counted line."""
     entries = [
@@ -302,9 +301,7 @@ def test_summary_tool_line_deduplicates_and_caps_argument_values() -> None:
         _tool_entry(6, "web_search", arguments={"query": "four"}),
     ]
 
-    assert _summary_text(entries) == (
-        'Tool web_search ×6: ok — "same" | "one" | "two" | +2 more'
-    )
+    assert _summary_text(entries) == ('Tool web_search ×6: ok — "same" | "one" | "two" | +2 more')
 
 
 def test_summary_omits_empty_assistant_lines() -> None:
@@ -389,9 +386,7 @@ def test_summary_clips_long_thinking_to_one_bounded_line() -> None:
 
     summary = _summary_text(entries)
 
-    thinking_lines = [
-        line for line in summary.splitlines() if line.startswith("Thinking: ")
-    ]
+    thinking_lines = [line for line in summary.splitlines() if line.startswith("Thinking: ")]
     assert len(thinking_lines) == 1
     assert len(thinking_lines[0]) <= len("Thinking: ") + MAX_SUMMARY_THINKING_CHARS
     assert thinking_lines[0].endswith("…")
@@ -442,6 +437,7 @@ def test_build_compaction_draft_never_calls_a_provider(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Compaction has no provider seam, so every HTTP send is forbidden."""
+
     def _forbidden(*args: Any, **kwargs: Any) -> None:
         raise AssertionError("compaction must not call a provider")
 

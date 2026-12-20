@@ -312,9 +312,7 @@ def test_malformed_completion_records_bounded_usage(
     assert run["cached_tokens"] == 10**15
     assert run["api_calls"] == 1
 
-    assistant_entries = [
-        entry for entry in body["entries"] if entry["kind"] == "pi.assistant"
-    ]
+    assistant_entries = [entry for entry in body["entries"] if entry["kind"] == "pi.assistant"]
     assert len(assistant_entries) == 1
     assert assistant_entries[0]["data"]["usage"] == MALFORMED_COMPLETION_USAGE
 
@@ -691,10 +689,7 @@ def test_private_archive_isolation_between_accounts(
         storage_rows = {
             int(row["id"]): row
             for row in connection.execute(
-                text(
-                    "SELECT id, user_id, storage_key FROM file "
-                    "WHERE id IN (:alice_id, :bob_id)"
-                ),
+                text("SELECT id, user_id, storage_key FROM file WHERE id IN (:alice_id, :bob_id)"),
                 {
                     "alice_id": file_id,
                     "bob_id": int(bob_same_path["id"]),
@@ -702,16 +697,15 @@ def test_private_archive_isolation_between_accounts(
             ).mappings()
         }
     assert storage_rows[file_id]["user_id"] == alice.user_id
-    assert storage_rows[file_id]["storage_key"].startswith(
-        f"users/{alice.user_id}/files/"
-    )
+    assert storage_rows[file_id]["storage_key"].startswith(f"users/{alice.user_id}/files/")
     assert storage_rows[int(bob_same_path["id"])]["user_id"] == bob.user_id
     assert storage_rows[int(bob_same_path["id"])]["storage_key"].startswith(
         f"users/{bob.user_id}/files/"
     )
-    assert storage_rows[file_id]["storage_key"] != storage_rows[int(bob_same_path["id"])][
-        "storage_key"
-    ]
+    assert (
+        storage_rows[file_id]["storage_key"]
+        != storage_rows[int(bob_same_path["id"])]["storage_key"]
+    )
     assert alice.client.get("/api/v1/agent/conversations").json()["total_results"] == 1
     assert alice.client.get(PROMPTS_URL).json()["total_results"] == 1
 

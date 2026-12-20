@@ -189,9 +189,7 @@ class ChatProviderConfigModel(Base, ProviderConfigMixin):
     # When the endpoint last passed the connection test that every save runs
     # (or the one-time test an assignment runs for a row saved before that
     # gate existed). NULL means "never verified".
-    verified_at: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True), nullable=True
-    )
+    verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class EmbeddingProviderConfigModel(Base, ProviderConfigMixin):

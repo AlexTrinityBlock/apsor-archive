@@ -113,8 +113,8 @@ def _run_child(
         str(max_upscale),
         *fonts,
     ]
-    acquired = _CHILD_SLOT.acquire(timeout=slot_wait) if slot_wait is not None else (
-        _CHILD_SLOT.acquire()
+    acquired = (
+        _CHILD_SLOT.acquire(timeout=slot_wait) if slot_wait is not None else (_CHILD_SLOT.acquire())
     )
     if not acquired:
         raise _SlotBusy
@@ -321,6 +321,4 @@ def _unsupported(value: object) -> dict[str, int]:
 
 def _is_uniform(image: Image.Image) -> bool:
     """Whether every pixel has one colour (the drawing rendered empty)."""
-    return all(
-        isinstance(band, tuple) and band[0] == band[1] for band in image.getextrema()
-    )
+    return all(isinstance(band, tuple) and band[0] == band[1] for band in image.getextrema())

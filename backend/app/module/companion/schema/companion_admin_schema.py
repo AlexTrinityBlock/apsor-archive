@@ -113,9 +113,7 @@ class StoryMemoryAdminCreateSchema(_Forbid):
 class StoryMemoryAdminUpdateSchema(_Forbid):
     """Edit a story memory in place (every account sees the change at once)."""
 
-    content: str | None = Field(
-        default=None, min_length=1, max_length=MEMORY_CONTENT_MAX_CHARS
-    )
+    content: str | None = Field(default=None, min_length=1, max_length=MEMORY_CONTENT_MAX_CHARS)
     title: str | None = Field(default=None, min_length=1, max_length=120)
 
 

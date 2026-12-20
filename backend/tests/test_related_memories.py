@@ -173,9 +173,7 @@ def test_related_memories_stay_inside_the_account(
     owner_memory = _memory_id(create_memory(client, text, "2026-09-01T08:00:00Z"))
     member = user_client_factory("related.member")
     member_source = _memory_id(create_memory(member.client, text, "2026-09-01T08:00:00Z"))
-    member_twin = _memory_id(
-        create_memory(member.client, text + " Again.", "2026-09-02T08:00:00Z")
-    )
+    member_twin = _memory_id(create_memory(member.client, text + " Again.", "2026-09-02T08:00:00Z"))
 
     member_ids = _ids(_related(member.client, member_source))
     assert owner_memory not in member_ids

@@ -389,4 +389,3 @@ def test_content_route_answers_416_when_the_store_rejects_a_range(
     )
     assert refused.status_code == 416
     assert refused.headers["content-range"] == "bytes */10"
-

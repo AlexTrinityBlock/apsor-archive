@@ -483,9 +483,7 @@ class AnthropicClient:
         end on an assistant turn gets a one-character user turn, because the
         endpoint rejects a trailing assistant turn on current models.
         """
-        system_blocks, translated, translated_tools = _translate_request_for_count(
-            messages, tools
-        )
+        system_blocks, translated, translated_tools = _translate_request_for_count(messages, tools)
         request_model = model or self.model_name
         params: dict[str, Any] = {"messages": translated}
         if system_blocks:

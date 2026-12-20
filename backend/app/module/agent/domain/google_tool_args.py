@@ -85,7 +85,8 @@ class _ComposeArgs(_GoogleArgs):
         max_length=500,
         description="A reply or forward defaults to the original's, with Re: or Fwd:.",
     )
-    body: str = Field(default="", max_length=MAIL_BODY_MAX_CHARS, description="Plain text.")
+    body: str = Field(default="", max_length=MAIL_BODY_MAX_CHARS, description="Plain text or HTML.")
+    html: bool = Field(default=False, description="body is HTML; a plain-text copy is added.")
     reply_to_message_id: str = Field(default="", description="Reply in this message's thread.")
 
     @field_validator("to", "cc")
@@ -133,6 +134,7 @@ class GmailSendArgs(_ComposeArgs):
                 self.cc,
                 self.subject,
                 self.body,
+                self.html,
                 self.reply_to_message_id,
                 self.forward_message_id,
             )
@@ -144,6 +146,8 @@ class GmailSendArgs(_ComposeArgs):
             return self
         if self.reply_to_message_id and self.forward_message_id:
             raise ValueError("Give reply_to_message_id or forward_message_id, not both.")
+        if self.html and self.forward_message_id:
+            raise ValueError("A forward's note is plain text: leave html false.")
         if not self.body:
             raise ValueError("body is required unless draft_id is given.")
         if not self.to and not self.reply_to_message_id:

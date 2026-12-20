@@ -71,9 +71,7 @@ def _seed(connection: Connection) -> None:
         )
     )
     connection.execute(
-        text(
-            "UPDATE chat_provider_config SET reasoning_effort = 'max' WHERE id = 903"
-        )
+        text("UPDATE chat_provider_config SET reasoning_effort = 'max' WHERE id = 903")
     )
     rows = (
         # id, primary row, model, effort, aux row, aux model, aux effort
@@ -153,8 +151,7 @@ def test_upgrade_moves_efforts_to_endpoints_and_drops_the_overrides(
                     module.downgrade()
                     restored = connection.execute(
                         text(
-                            "SELECT chat_model, chat_reasoning_effort "
-                            "FROM app_user WHERE id = 9002"
+                            "SELECT chat_model, chat_reasoning_effort FROM app_user WHERE id = 9002"
                         )
                     ).one()
             finally:

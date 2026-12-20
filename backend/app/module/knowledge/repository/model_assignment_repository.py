@@ -87,11 +87,7 @@ class ModelAssignmentRepository:
         two concurrent saves for the same account cannot interleave. The
         referenced endpoint rows are read and validated in the same transaction.
         """
-        statement = (
-            select(AppUserModel)
-            .where(AppUserModel.id == user_id)
-            .with_for_update()
-        )
+        statement = select(AppUserModel).where(AppUserModel.id == user_id).with_for_update()
         return (await self.session.execute(statement)).scalar_one_or_none()
 
     async def write_assignment(

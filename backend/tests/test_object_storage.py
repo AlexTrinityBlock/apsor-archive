@@ -85,9 +85,7 @@ def test_rustfs_alias_and_auto_resolution(tmp_path: Path) -> None:
     assert normalize_backend("rustfs") == "s3"
     assert _settings(tmp_path).resolved_storage_backend == "local"
     assert _settings(tmp_path, storage_backend="auto").resolved_storage_backend == "local"
-    assert (
-        _settings(tmp_path, storage_backend="auto", **_S3).resolved_storage_backend == "s3"
-    )
+    assert _settings(tmp_path, storage_backend="auto", **_S3).resolved_storage_backend == "s3"
     both = _settings(tmp_path, storage_backend="auto", **_R2, **_S3)
     assert both.resolved_storage_backend == "r2"
 
