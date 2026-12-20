@@ -20,6 +20,7 @@ export const chat = {
     failed: "失敗",
     cancelled: "已取消",
     awaitingResult: "等待結果",
+    awaitingApproval: "等待核准",
     writing: "撰寫中",
   },
   finishReason: {
@@ -486,6 +487,7 @@ export const chat = {
     noOutput: "程式沒有印出任何內容，也沒有回傳值。",
     outputTruncated: "輸出已在上限處截斷。",
     running: "正在執行程式…",
+    waiting: "程式等待你的核准",
     ran: "執行了程式",
     failed: "程式執行失敗",
     callsOne: "· 呼叫 {count} 個工具",

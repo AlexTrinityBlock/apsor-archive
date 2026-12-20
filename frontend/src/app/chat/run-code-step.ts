@@ -72,11 +72,35 @@ export function lookedUpTools(steps: readonly ToolResultMeta[]): string[] {
   return ids;
 }
 
-export type RunCodePhase = "running" | "failed" | "done";
+/** The status of a program's call that waits for the person's approval. */
+export const AWAITING_APPROVAL = "awaiting approval";
 
-/** Where a `run_code` step stands, from its recorded status. */
-export function runCodePhase(status: string | null): RunCodePhase {
+/**
+ * The `run_code` call a program's call belongs to: nested call ids are the
+ * program's own id plus `#n`. Null for a call made directly by the model.
+ */
+export function programCallId(callId: string): string | null {
+  const mark = callId.lastIndexOf("#");
+  return mark > 0 ? callId.slice(0, mark) : null;
+}
+
+export type RunCodePhase = "running" | "waiting" | "failed" | "done";
+
+/**
+ * Where a `run_code` step stands, from its recorded status and its program's
+ * steps: a program paused on a call that needs approval is waiting.
+ */
+export function runCodePhase(
+  status: string | null,
+  programSteps: readonly { readonly status: string | null }[] = [],
+): RunCodePhase {
   const value = status?.toLowerCase() ?? "";
+  if (
+    value === AWAITING_APPROVAL ||
+    programSteps.some((step) => step.status === AWAITING_APPROVAL)
+  ) {
+    return "waiting";
+  }
   if (value === "running" || value === "pending" || value === "awaiting result") {
     return "running";
   }
@@ -86,6 +110,7 @@ export function runCodePhase(status: string | null): RunCodePhase {
 /** The summary row's title key for each phase. */
 export const RUN_CODE_TITLE_KEYS = {
   running: "chat.runCode.running",
+  waiting: "chat.runCode.waiting",
   failed: "chat.runCode.failed",
   done: "chat.runCode.ran",
 } as const satisfies Record<RunCodePhase, string>;

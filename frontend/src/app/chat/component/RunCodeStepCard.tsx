@@ -182,16 +182,17 @@ export function RunCodeStepCard({
   const { t, tp } = useI18n();
   const bodyId = useId();
   const content = readRunCodeStep(meta);
-  const phase = runCodePhase(meta.status);
+  const phase = runCodePhase(meta.status, programSteps);
   const toolCalls = programToolCalls(programSteps).length;
   const lookedUp = lookedUpTools(programSteps);
-  // Open while it runs and when it failed; a finished run folds to its row.
+  // Open while it runs and when it failed; a finished run folds to its row,
+  // and so does a paused one, whose approval card is what needs the reader.
   // The reader's own toggle wins until the phase changes again.
-  const defaultOpen = phase !== "done";
+  const defaultOpen = phase === "running" || phase === "failed";
   const [toggle, setToggle] = useState<{ phase: string; open: boolean } | null>(null);
   const open = toggle !== null && toggle.phase === phase ? toggle.open : defaultOpen;
   const empty =
-    phase !== "running" &&
+    (phase === "failed" || phase === "done") &&
     content.output.length === 0 &&
     content.result === null &&
     content.error === null;

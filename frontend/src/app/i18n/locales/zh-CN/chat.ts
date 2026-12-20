@@ -20,6 +20,7 @@ export const chat = {
     failed: "失败",
     cancelled: "已取消",
     awaitingResult: "等待结果",
+    awaitingApproval: "等待批准",
     writing: "撰写中",
   },
   finishReason: {
@@ -486,6 +487,7 @@ export const chat = {
     noOutput: "程序没有打印任何内容，也没有返回值。",
     outputTruncated: "输出已在上限处截断。",
     running: "正在执行程序…",
+    waiting: "程序等待你的批准",
     ran: "执行了程序",
     failed: "程序执行失败",
     callsOne: "· 调用 {count} 个工具",

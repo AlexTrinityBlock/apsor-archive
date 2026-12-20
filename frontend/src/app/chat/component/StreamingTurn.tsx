@@ -37,7 +37,7 @@ import {
   liveNoteText,
   splitCompactionSegments,
 } from "../compaction-live";
-import { isProgramLookup } from "../run-code-step";
+import { AWAITING_APPROVAL, isProgramLookup } from "../run-code-step";
 import { thinkingPinKey } from "../thinking-panel";
 import { ToolStepCard } from "./ToolStepCard";
 import { UserMarginalia } from "./UserMarginalia";
@@ -102,7 +102,11 @@ function toolRows(tools: readonly ChatStreamTool[]): readonly ChatStreamTool[] {
     if (tool.name === "run_code") {
       rows.push(
         ...tools.filter(
-          (child) => child.parentId === tool.id && !isProgramLookup(child.name),
+          (child) =>
+            child.parentId === tool.id &&
+            !isProgramLookup(child.name) &&
+            // Its approval card is the row for a call that waits on approval.
+            child.status !== AWAITING_APPROVAL,
         ),
       );
     }
