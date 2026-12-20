@@ -40,7 +40,6 @@ describe("googleRedirectErrorKey", () => {
       "google_id_token_invalid",
       "google_account_in_use",
       "google_account_disabled",
-      "google_root_password_only",
       "google_session_mismatch",
       "google_no_refresh_token",
       "google_not_configured",

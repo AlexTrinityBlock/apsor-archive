@@ -34,7 +34,6 @@ from app.module.auth.service.auth_service import LOGIN_ADDRESS_LIMIT_SCALE
 from app.module.connector.exception.domain_error import (
     GoogleAccountDisabledError,
     GoogleNotLinkedError,
-    GoogleRootPasswordOnlyError,
 )
 from app.module.connector.protocol.connector_protocol import (
     ConnectorRepositoryProtocol,
@@ -119,8 +118,6 @@ class _SessionIssuer:
             raise GoogleAccountDisabledError() from None
         except AccountNotFoundError:
             raise GoogleNotLinkedError() from None
-        except ForbiddenError:
-            raise GoogleRootPasswordOnlyError() from None
         return token
 
 

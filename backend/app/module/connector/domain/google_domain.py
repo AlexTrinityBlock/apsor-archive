@@ -52,7 +52,6 @@ REDIRECT_ERROR_CODES = frozenset(
         "google_no_refresh_token",
         "google_not_configured",
         "google_not_linked",
-        "google_root_password_only",
         "google_session_mismatch",
         "google_sign_in_throttled",
         "google_state_invalid",

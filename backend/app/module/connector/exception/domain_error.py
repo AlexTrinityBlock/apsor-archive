@@ -127,10 +127,6 @@ class GoogleAccountDisabledError(GoogleCallbackError):
     code = "google_account_disabled"
 
 
-class GoogleRootPasswordOnlyError(GoogleCallbackError):
-    code = "google_root_password_only"
-
-
 class GoogleSessionMismatchError(GoogleCallbackError):
     code = "google_session_mismatch"
 
@@ -234,7 +230,6 @@ ALL_ERRORS: tuple[type[ConnectorError], ...] = (
     GoogleAccountInUseError,
     GoogleNotLinkedError,
     GoogleAccountDisabledError,
-    GoogleRootPasswordOnlyError,
     GoogleSessionMismatchError,
     GoogleNoRefreshTokenError,
     GoogleNotConnectedError,
@@ -267,7 +262,6 @@ __all__ = [
     "GoogleNotLinkedError",
     "GoogleReconnectNeededError",
     "GoogleRedirectUriInvalidError",
-    "GoogleRootPasswordOnlyError",
     "GoogleScopeMissingError",
     "GoogleSessionMismatchError",
     "GoogleSignInThrottledError",
