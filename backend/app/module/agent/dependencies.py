@@ -1392,6 +1392,7 @@ def code_limits(settings: Settings) -> CodeLimits:
         max_duration_seconds=settings.agent_code_max_duration_seconds,
         max_memory_bytes=settings.agent_code_max_memory_mb * 1024 * 1024,
         max_tool_calls=settings.agent_code_max_tool_calls,
+        max_code_chars=settings.agent_code_max_chars,
     )
 
 

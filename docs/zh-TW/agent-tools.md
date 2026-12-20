@@ -755,7 +755,7 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 
 | 參數 | 型別 | 必填 | 預設／範圍 |
 |---|---|---|---|
-| `code` | string | 是 | Python 原始碼，1–20,000 個字元；`await` 可在最上層使用 |
+| `code` | string | 是 | Python 原始碼，預設 1–100,000 個字元（`APSOR_AGENT_CODE_MAX_CHARS`）；`await` 可在最上層使用 |
 
 **沙箱。** 程式在 [Monty](https://github.com/pydantic/monty) 中執行；Monty 是 Pydantic 以 Rust 撰寫的 Python 直譯器（`pydantic-monty`，在 `backend/uv.lock` 中固定版本並鎖定雜湊），並在 worker 子行程中執行。每次執行都使用全新的 worker，並從零開始：變數不會延續到下一次 `run_code`。沒有檔案系統、網路、環境或子行程的存取；嘗試存取會在程式內引發錯誤。可使用 `json`、`re`、`math`、`datetime`、`collections` 與 `asyncio`。`asyncio.sleep` 會立即返回。
 

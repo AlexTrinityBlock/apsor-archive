@@ -30,8 +30,8 @@ GET_TOOLS_FUNCTION = "get_tools"
 CALL_TOOL_FUNCTION = "call_tool"
 HOST_FUNCTIONS = frozenset({SEARCH_TOOLS_FUNCTION, GET_TOOLS_FUNCTION, CALL_TOOL_FUNCTION})
 
-# The longest program the model may send.
-CODE_MAX_CHARS = 20_000
+# The longest program the model may send by default (about 1,000 lines).
+CODE_MAX_CHARS = 100_000
 # Printed output kept per run (the rest is dropped and the cut is reported).
 OUTPUT_MAX_CHARS = 64_000
 # The largest sandbox dump an approval may store; a bigger heap cannot wait.
@@ -40,8 +40,7 @@ SNAPSHOT_MAX_BYTES = 16 * 1024 * 1024
 ERROR_MAX_CHARS = 4_000
 # A failed nested call's message raised in the sandbox, at most.
 NESTED_ERROR_MAX_CHARS = 4_000
-# The UI copy of the code, the output, and the result on the step card.
-UI_CODE_CHARS = 20_000
+# The UI copy of the output and the result on the step card (the code is kept whole).
 UI_OUTPUT_CHARS = 8_000
 UI_RESULT_CHARS = 4_000
 # How deep a returned value is converted before it becomes its repr.
@@ -71,6 +70,7 @@ class CodeLimits:
     max_tool_calls: int = 100
     max_output_chars: int = OUTPUT_MAX_CHARS
     max_snapshot_bytes: int = SNAPSHOT_MAX_BYTES
+    max_code_chars: int = CODE_MAX_CHARS
 
 
 def run_code_description(limits: CodeLimits, search_limit: int = 10) -> str:
@@ -127,7 +127,7 @@ def run_code_definition(limits: CodeLimits, search_limit: int = 10) -> dict[str,
                     "code": {
                         "type": "string",
                         "minLength": 1,
-                        "maxLength": CODE_MAX_CHARS,
+                        "maxLength": limits.max_code_chars,
                         "description": "Python source; await works at the top level.",
                     }
                 },
@@ -137,21 +137,23 @@ def run_code_definition(limits: CodeLimits, search_limit: int = 10) -> dict[str,
     }
 
 
-def code_argument(arguments: Mapping[str, Any], parse_error: str | None) -> str | None:
+def code_argument(
+    arguments: Mapping[str, Any], parse_error: str | None, max_chars: int
+) -> str | None:
     """The program of a well-formed ``run_code`` call, else ``None``."""
     if parse_error is not None:
         return None
     if set(arguments) != {"code"}:
         return None
     code = arguments.get("code")
-    if not isinstance(code, str) or not code.strip() or len(code) > CODE_MAX_CHARS:
+    if not isinstance(code, str) or not code.strip() or len(code) > max_chars:
         return None
     return code
 
 
-INVALID_CODE_ARGUMENT = (
-    f"run_code takes one argument, code: Python source of 1 to {CODE_MAX_CHARS} characters."
-)
+def invalid_code_argument(max_chars: int) -> str:
+    """The error of a malformed ``run_code`` call."""
+    return f"run_code takes one argument, code: Python source of 1 to {max_chars} characters."
 
 
 # -- the sandbox's wire types --------------------------------------------------
@@ -455,13 +457,11 @@ __all__ = [
     "ERROR_CODES",
     "GET_TOOLS_FUNCTION",
     "HOST_FUNCTIONS",
-    "INVALID_CODE_ARGUMENT",
     "OUTPUT_MAX_CHARS",
     "RUN_CODE_NAME",
     "SEARCH_TOOLS_FUNCTION",
     "SNAPSHOT_MAX_BYTES",
     "STATE_KEY",
-    "UI_CODE_CHARS",
     "UI_OUTPUT_CHARS",
     "CodeLimits",
     "CodeRunState",
@@ -474,6 +474,7 @@ __all__ = [
     "SandboxCall",
     "SandboxOutcome",
     "code_argument",
+    "invalid_code_argument",
     "json_value",
     "nested_call_id",
     "nested_error_message",
