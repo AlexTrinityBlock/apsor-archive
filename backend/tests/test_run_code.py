@@ -29,6 +29,7 @@ from app.module.agent.domain.run_code_domain import (
     HostValue,
     SandboxCall,
     render_result,
+    run_code_description,
 )
 from app.module.agent.domain.tool_search_domain import Unwrapped
 from app.module.agent.protocol.chat_generator_protocol import ChatToolCall
@@ -102,6 +103,19 @@ def test_a_single_call_and_the_final_expression() -> None:
     assert outcome.output == ""
     assert [call.function for call in host.calls] == ["call_tool"]
     assert host.calls[0].args == ("read_file", {"file_id": 1})
+
+
+def test_the_description_filter_example_runs() -> None:
+    example = (
+        "import re\n"
+        'hits = [line for line in text.splitlines() if re.search(r"budget|\\d{4}-\\d{2}", line)]\n'
+        "print(hits[:20])\n"
+    )
+    assert example in run_code_description(LIMITS)
+    code = 'text = "plan\\nbudget\\nmet 2026-12-20\\nnotes"\n' + example
+    outcome = _run(_sandboxed(code, _Host()))
+    assert outcome.status == "complete"
+    assert outcome.output == "['budget', 'met 2026-12-20']\n"
 
 
 def test_gather_runs_independent_calls_together() -> None:
