@@ -107,7 +107,12 @@ async def open_process_state(state: State, settings: Settings) -> None:
     )
     state.cpu_runner = executor_cpu_runner(state.cpu_pool)
     state.db = Database(
-        settings.database_url, direct_url=settings.direct_database_url, echo=settings.debug
+        settings.database_url,
+        direct_url=settings.direct_database_url,
+        echo=settings.debug,
+        pool_size=settings.database_pool_size,
+        max_overflow=settings.database_max_overflow,
+        pool_timeout=settings.database_pool_timeout_seconds,
     )
     state.cache = build_cache(settings.cache_url)
     state.progress_bus = build_progress_bus(settings.cache_url)

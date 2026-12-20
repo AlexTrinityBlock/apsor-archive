@@ -305,7 +305,7 @@ Valkey `cache` 最多使用 256 MB（`--maxmemory 256mb`），滿了就淘汰最
 設定位於 `docker/pgbouncer/pgbouncer.ini`：`pool_mode = transaction`，最多
 100 個用戶端，最多 30 條伺服器連線（`default_pool_size`，以
 `max_db_connections` 為上限），在 50 條的上限下為直接連線與你自己的 `psql`
-留出空間。連線池必須涵蓋 API 與 worker 同時可能持有的所有連線（各 15 條）：
+留出空間。連線池必須涵蓋 API 與 worker 同時可能持有的所有連線（各 15 條：`APSOR_DATABASE_POOL_SIZE` 加上 `APSOR_DATABASE_MAX_OVERFLOW`，見[單一主機的同時使用量](#單一主機的同時使用量)）：
 一次搜尋會在請求交易仍開著時再開四個工作階段，因此較小的連線池可能讓每條伺服器
 連線都在等待另一條，直到 PgBouncer 兩分鐘後放棄。每多一個 API 或 worker 程序，
 請把這兩個值以及 PostgreSQL 的 `max_connections` 各加 15。API 與 worker 經由 PgBouncer 連線時，會關閉 psycopg 的自動預備陳述式
@@ -320,6 +320,32 @@ PgBouncer，請從 `COMPOSE_FILE` 移除這個覆寫檔，再執行
 會把伺服器連線原樣交給下一個用戶端，因此任何工作階段層級的設定，尤其是 RLS
 角色，都會洩漏到另一個帳號的交易中。真正需要單一工作階段的工作使用直接引擎
 （`Database.direct_engine`）。
+
+### 單一主機的同時使用量
+
+一台主機執行一個 API 程序與一個 worker。能同時使用的人數由三件事決定，通常依這個順序：
+
+1. **模型供應商。** 一輪對話大部分時間都在等模型，供應商的速率限制與速度，通常比主機更早限制同時進行的對話數。
+2. **CPU。** API 是一個程序、一個事件迴圈：組出每一輪的脈絡、串流回覆、搜尋都共用它。
+3. **資料庫連線。** 每個程序有自己的連線池：保持 5 條開啟，負載高時最多再多開 10 條（`APSOR_DATABASE_POOL_SIZE`、`APSOR_DATABASE_MAX_OVERFLOW`）。一個請求一次只拿一條連線，做一段短交易；對話串流在等模型時不佔用任何連線。所有連線都忙時，請求最多等 `APSOR_DATABASE_POOL_TIMEOUT_SECONDS`（30 秒）然後失敗，記錄中會出現 `QueuePool limit ... reached`。
+
+在一台主機上實測，API 限用 2 個 CPU 核心、連線池用預設值，並以本機替代模型在 1.5 秒內串流 30 個 token、不呼叫工具：
+
+| 負載 | 結果（中位數） |
+|---|---|
+| 16 人不間斷地列出對話 | 沒有失敗；每次 0.47 秒（p95 0.95 秒） |
+| 64 人不間斷地列出對話 | 沒有失敗；每次 1.7 秒（p95 3.2 秒） |
+| 10 個對話在同一秒送出 | 全部完成；2.7 秒出現第一個字，4.3 秒完成 |
+| 30 個對話在同一秒送出 | 全部完成；4.9 秒出現第一個字，6.3 秒完成 |
+| 60 個對話在同一秒送出 | 全部完成；10.7 秒出現第一個字，14.2 秒完成 |
+
+這些尖峰遠高於一個家庭的使用量：很少有人在同一秒按下送出。超過大約 30 個同時進行的對話後，決定速度的是 CPU 而不是連線池；連線池加倍（10 與 20）時對話時間相同。實際的一輪對話還會呼叫工具，每次工具呼叫在自己的短暫工作期間佔用一條連線（搜尋執行時會再多開幾條），所以除非記錄中出現連線池逾時，否則請維持預設值。
+
+**調整連線池大小。** API 與 worker 同時可能持有的所有連線，都必須在資料庫的上限內：
+
+- 不使用 PgBouncer：（連線池大小 + 額外連線）× 2 個程序 = 30，低於 PostgreSQL 的 `max_connections` 50，為遷移與你自己的 `psql` 留出空間。
+- 使用 PgBouncer：它的 30 條伺服器連線必須涵蓋兩個程序的連線池（見上文）。如果調大連線池設定，請把 `docker/pgbouncer/pgbouncer.ini` 的 `default_pool_size` 與 `max_db_connections`，以及 `docker-compose.yml` 中 PostgreSQL 的 `max_connections`，加上相同的數量。
+- 較短的 `APSOR_DATABASE_POOL_TIMEOUT_SECONDS` 會讓超載的請求更早失敗，而不是一直等待。
 
 ### 更新
 

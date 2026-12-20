@@ -1063,6 +1063,21 @@ and `APSOR_EVENT_LOOP_LAG_WARN_MS` to the api, and an empty value keeps the
 default. The timing lines and the monitor are described in
 [Architecture](./architecture.md#keeping-the-event-loop-responsive).
 
+### Database connections
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `APSOR_DATABASE_POOL_SIZE` | `5` | Connections each process (the API and the worker) keeps open; 1 to 200 |
+| `APSOR_DATABASE_MAX_OVERFLOW` | `10` | Extra connections a process may open under load; 0 to 200 |
+| `APSOR_DATABASE_POOL_TIMEOUT_SECONDS` | `30` | How long a request waits for a free connection before it fails |
+
+Every connection both processes can hold must fit under PostgreSQL's limit,
+or PgBouncer's when it is on, so keep the defaults unless the log shows
+`QueuePool limit ... reached`. How to size them is in
+[Deployment](./deployment.md#concurrency-on-one-host). Under Docker Compose,
+set them in `.env`: `docker-compose.yml` passes them to the api and worker, and
+an empty value keeps the default.
+
 ### Ingestion runtime
 
 The synchronous `POST /api/v1/files` and `POST /api/v1/files/text` endpoints
