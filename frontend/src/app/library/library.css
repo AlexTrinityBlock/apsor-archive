@@ -23,104 +23,16 @@
    Compact topbar
    -------------------------------------------------------------------------- */
 
-.library-topbar {
-  flex: none;
-  background: var(--mono-paper);
-  border-bottom: 0.7px solid var(--mono-grid);
-}
-
-.library-topbar__row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 14px 24px;
-  padding: 14px 24px 11px;
-  flex-wrap: wrap;
-}
-
 /* The selection bar replaces the lead and tools row; it keeps the row's
-   padding and a minimum height so the header does not jump. */
-.library-topbar__row--selection {
+   padding and a minimum height so the header does not jump. The bar shell
+   and the breadcrumb trail live in component/workspace-bar.css. */
+.library-selection-row {
   flex-wrap: nowrap;
   min-height: 62px;
 }
 
-.library-topbar__row--selection > .library-selection-bar {
+.library-selection-row > .library-selection-bar {
   flex: 1 1 auto;
-}
-
-.library-topbar__lead {
-  min-width: 0;
-  flex: 1 1 300px;
-}
-
-.library-topbar__tools {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-}
-
-.library-crumbs {
-  min-width: 0;
-}
-
-.library-crumbs ol {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 2px;
-}
-
-.library-crumbs li {
-  display: flex;
-  min-width: 0;
-  align-items: center;
-  gap: 2px;
-}
-
-.library-crumbs__sep {
-  display: inline-flex;
-  color: var(--mono-faint);
-}
-
-.library-crumb {
-  display: inline-flex;
-  max-width: 34ch;
-  align-items: center;
-  gap: 5px;
-  overflow: hidden;
-  padding: 2px 4px;
-  color: var(--mono-l2);
-  border-radius: 3px;
-  font-family: var(--mono-font-mono);
-  font-size: 11.5px;
-  line-height: 1.5;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  transition:
-    color var(--transition-fast),
-    background var(--transition-fast);
-}
-
-button.library-crumb:hover {
-  color: var(--accent-seal);
-  background: var(--mono-subtle);
-}
-
-.library-crumb--root {
-  gap: 7px;
-  color: var(--mono-ink);
-  font-family: var(--mono-font);
-  font-size: 15px;
-  font-weight: 700;
-  letter-spacing: -0.01em;
-}
-
-.library-crumb.is-current {
-  color: var(--mono-muted);
-  background: var(--mono-subtle);
 }
 
 /* Search and sort ---------------------------------------------------------- */
@@ -836,13 +748,13 @@ button.library-crumb:hover {
   box-shadow: inset 3px 0 0 var(--accent-ochre);
 }
 
-.library-crumb.is-drop-target {
+.crumb.is-drop-target {
   color: var(--accent-moss);
   background: rgba(46, 75, 62, 0.1);
   outline: 1px dashed var(--accent-moss);
 }
 
-.library-crumb.is-drop-blocked {
+.crumb.is-drop-blocked {
   outline: 1px dashed var(--accent-ochre);
 }
 
@@ -3102,10 +3014,6 @@ button.library-crumb:hover {
    -------------------------------------------------------------------------- */
 
 @media (max-width: 900px) {
-  .library-topbar__tools {
-    justify-content: flex-start;
-  }
-
   .library-search-mini {
     flex: 1 1 220px;
     width: auto;
@@ -3114,10 +3022,6 @@ button.library-crumb:hover {
 }
 
 @media (max-width: 760px) {
-  .library-topbar__row {
-    padding: 12px 16px 9px;
-  }
-
   .library-viewstrip {
     padding: 7px 16px 8px;
   }
@@ -3128,14 +3032,6 @@ button.library-crumb:hover {
 
   .library-canvas {
     padding: 12px 16px 32px;
-  }
-
-  .library-crumb {
-    max-width: 24ch;
-  }
-
-  .library-crumb--root {
-    font-size: 14px;
   }
 
   .library-folder-grid {
@@ -3302,10 +3198,6 @@ button.library-crumb:hover {
 }
 
 @media (max-width: 560px) {
-  .library-topbar__tools {
-    width: 100%;
-  }
-
   .library-search-mini {
     max-width: none;
     flex-basis: 100%;
@@ -3317,10 +3209,6 @@ button.library-crumb:hover {
 
   .library-sort__select {
     max-width: none;
-    flex: 1;
-  }
-
-  .library-topbar__tools > .btn {
     flex: 1;
   }
 

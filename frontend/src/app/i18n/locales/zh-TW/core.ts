@@ -11,6 +11,9 @@ export const core = {
   boot: {
     missingRoot: "index.html 中缺少檔案館的根元素。",
   },
+  breadcrumbs: {
+    showAll: "顯示完整路徑",
+  },
   common: {
     retry: "重試",
     retrying: "重試中…",

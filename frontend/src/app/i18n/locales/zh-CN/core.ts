@@ -11,6 +11,9 @@ export const core = {
   boot: {
     missingRoot: "index.html 中缺少档案馆的根元素。",
   },
+  breadcrumbs: {
+    showAll: "显示完整路径",
+  },
   common: {
     retry: "重试",
     retrying: "重试中…",

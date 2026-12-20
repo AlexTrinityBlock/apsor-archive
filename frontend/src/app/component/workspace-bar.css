@@ -1,0 +1,174 @@
+/* ==========================================================================
+   Workspace header bar and breadcrumb trail, shared by the Library and
+   Schedules so their headers keep one height and spacing.
+   ========================================================================== */
+
+.workspace-bar {
+  flex: none;
+  background: var(--mono-paper);
+  border-bottom: 0.7px solid var(--mono-grid);
+}
+
+.workspace-bar__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px 24px;
+  padding: 14px 24px 11px;
+  flex-wrap: wrap;
+}
+
+/* The lead is as tall as the Library's search field, so a bar without tools
+   (a loading page) keeps the same height as one with them. */
+.workspace-bar__lead {
+  display: flex;
+  min-width: 0;
+  min-height: 32px;
+  flex: 1 1 300px;
+  align-items: center;
+}
+
+.workspace-bar__tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* Breadcrumbs --------------------------------------------------------------- */
+
+.crumbs {
+  min-width: 0;
+}
+
+.crumbs ol {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.crumbs li {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 2px;
+}
+
+.crumbs__sep {
+  display: inline-flex;
+  color: var(--mono-faint);
+}
+
+.crumbs__ellipsis {
+  display: none;
+}
+
+.crumb {
+  display: inline-flex;
+  max-width: 34ch;
+  min-width: 0;
+  align-items: center;
+  gap: 5px;
+  overflow: hidden;
+  padding: 2px 4px;
+  color: var(--mono-l2);
+  border-radius: 3px;
+  font-family: var(--mono-font-mono);
+  font-size: 11.5px;
+  line-height: 1.5;
+  text-decoration: none;
+  white-space: nowrap;
+  transition:
+    color var(--transition-fast),
+    background var(--transition-fast);
+}
+
+.crumb__label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.crumb > .icon {
+  flex: none;
+}
+
+button.crumb:hover,
+a.crumb:hover {
+  color: var(--accent-seal);
+  background: var(--mono-subtle);
+}
+
+.crumb:focus-visible {
+  outline: 2px solid var(--mono-ink);
+  outline-offset: 1px;
+}
+
+.crumb--root {
+  gap: 7px;
+  color: var(--mono-ink);
+  font-family: var(--mono-font);
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.crumb.is-current {
+  color: var(--mono-muted);
+  background: var(--mono-subtle);
+}
+
+/* Responsive ---------------------------------------------------------------- */
+
+@media (max-width: 900px) {
+  .workspace-bar__tools {
+    justify-content: flex-start;
+  }
+}
+
+@media (max-width: 760px) {
+  .workspace-bar__row {
+    padding: 12px 16px 9px;
+  }
+
+  .crumb {
+    max-width: 24ch;
+  }
+
+  .crumb--root {
+    font-size: 14px;
+  }
+}
+
+@media (max-width: 600px) {
+  .crumbs:not(.is-expanded) .crumbs__middle {
+    display: none;
+  }
+
+  .crumbs:not(.is-expanded) .crumbs__ellipsis {
+    display: flex;
+  }
+
+  /* Every tappable crumb on a phone is at least 44px. */
+  a.crumb,
+  button.crumb {
+    min-width: 44px;
+    min-height: 44px;
+    justify-content: center;
+  }
+}
+
+@media (max-width: 560px) {
+  .workspace-bar__tools {
+    width: 100%;
+  }
+
+  .workspace-bar__tools > .btn {
+    flex: 1;
+  }
+}

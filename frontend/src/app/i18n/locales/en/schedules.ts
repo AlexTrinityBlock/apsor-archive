@@ -12,6 +12,7 @@ export const schedules = {
     add: "New schedule",
     loading: "Loading your schedules",
     listLabel: "Your schedules",
+    breadcrumbs: "Schedules path",
   },
   empty: {
     title: "No schedules yet",
@@ -112,7 +113,6 @@ export const schedules = {
     confirm: "Save anyway",
   },
   detail: {
-    back: "Schedules",
     loading: "Loading schedule",
     runNow: "Run now",
     running: "Running…",
