@@ -306,7 +306,7 @@ Valkey `cache` 最多使用 256 MB（`--maxmemory 256mb`），满了就淘汰最
 配置位于 `docker/pgbouncer/pgbouncer.ini`：`pool_mode = transaction`，最多
 100 个客户端，最多 30 个服务器连接（`default_pool_size`，以
 `max_db_connections` 为上限），在 50 个的上限下为直连与你自己的 `psql` 留出
-空间。连接池必须覆盖 API 与 worker 同时可能持有的所有连接（各 15 个）：
+空间。连接池必须覆盖 API 与 worker 同时可能持有的所有连接（各 15 个：`APSOR_DATABASE_POOL_SIZE` 加上 `APSOR_DATABASE_MAX_OVERFLOW`，见[单台主机的同时使用量](#单台主机的同时使用量)）：
 一次搜索会在请求事务仍未结束时再打开四个会话，因此较小的连接池可能让每个服务器
 连接都在等待另一个，直到 PgBouncer 两分钟后放弃。每多一个 API 或 worker 进程，
 请把这两个值以及 PostgreSQL 的 `max_connections` 各加 15。API 与 worker 通过 PgBouncer 连接时，会关闭 psycopg 的自动预备语句
@@ -321,6 +321,32 @@ PgBouncer，请从 `COMPOSE_FILE` 中移除这个覆盖文件，再运行
 会把服务器连接原样交给下一个客户端，因此任何会话级别的设置，尤其是 RLS 角色，
 都会泄漏到另一个账号的事务中。确实需要单个会话的工作使用直连引擎
 （`Database.direct_engine`）。
+
+### 单台主机的同时使用量
+
+一台主机运行一个 API 进程与一个 worker。能同时使用的人数由三件事决定，通常按这个顺序：
+
+1. **模型供应商。** 一轮对话大部分时间都在等模型，供应商的速率限制与速度，通常比主机更早限制同时进行的对话数。
+2. **CPU。** API 是一个进程、一个事件循环：组装每一轮的上下文、流式输出回复、搜索都共用它。
+3. **数据库连接。** 每个进程有自己的连接池：保持 5 个打开，负载高时最多再多开 10 个（`APSOR_DATABASE_POOL_SIZE`、`APSOR_DATABASE_MAX_OVERFLOW`）。一个请求一次只拿一个连接，做一段短事务；对话流在等模型时不占用任何连接。所有连接都忙时，请求最多等 `APSOR_DATABASE_POOL_TIMEOUT_SECONDS`（30 秒）然后失败，日志中会出现 `QueuePool limit ... reached`。
+
+在一台主机上实测，API 限用 2 个 CPU 核心、连接池用默认值，并以本地替代模型在 1.5 秒内流式输出 30 个 token、不调用工具：
+
+| 负载 | 结果（中位数） |
+|---|---|
+| 16 人不间断地列出对话 | 没有失败；每次 0.47 秒（p95 0.95 秒） |
+| 64 人不间断地列出对话 | 没有失败；每次 1.7 秒（p95 3.2 秒） |
+| 10 个对话在同一秒发送 | 全部完成；2.7 秒出现第一个字，4.3 秒完成 |
+| 30 个对话在同一秒发送 | 全部完成；4.9 秒出现第一个字，6.3 秒完成 |
+| 60 个对话在同一秒发送 | 全部完成；10.7 秒出现第一个字，14.2 秒完成 |
+
+这些峰值远高于一个家庭的使用量：很少有人在同一秒按下发送。超过大约 30 个同时进行的对话后，决定速度的是 CPU 而不是连接池；连接池加倍（10 与 20）时对话时间相同。实际的一轮对话还会调用工具，每次工具调用在自己的短暂工作期间占用一个连接（搜索运行时会再多开几个），所以除非日志中出现连接池超时，否则请保持默认值。
+
+**调整连接池大小。** API 与 worker 同时可能持有的所有连接，都必须在数据库的上限内：
+
+- 不使用 PgBouncer：（连接池大小 + 额外连接）× 2 个进程 = 30，低于 PostgreSQL 的 `max_connections` 50，为迁移与你自己的 `psql` 留出空间。
+- 使用 PgBouncer：它的 30 个服务器连接必须覆盖两个进程的连接池（见上文）。如果调大连接池设置，请把 `docker/pgbouncer/pgbouncer.ini` 的 `default_pool_size` 与 `max_db_connections`，以及 `docker-compose.yml` 中 PostgreSQL 的 `max_connections`，加上相同的数量。
+- 较短的 `APSOR_DATABASE_POOL_TIMEOUT_SECONDS` 会让过载的请求更早失败，而不是一直等待。
 
 ### 更新
 

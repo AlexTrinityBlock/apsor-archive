@@ -9,7 +9,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, Header, Query, Response, status
 from fastapi.responses import JSONResponse, StreamingResponse
 
-from app.dependency.auth import require_authenticated
+from app.dependency.auth import require_stateless_authenticated
 from app.module.agent.dependencies import (
     get_agent_service,
     get_companion_persona_loader,
@@ -44,7 +44,9 @@ from app.shared.types.list_response import ListResponseSchema
 router = APIRouter(
     prefix="/conversations",
     tags=["agent"],
-    dependencies=[Depends(require_authenticated)],
+    # Stateless: a request-scoped session would hold one connection for the
+    # whole request (an SSE turn included) while the agent opens its own.
+    dependencies=[Depends(require_stateless_authenticated)],
 )
 
 SSE_HEADERS = {

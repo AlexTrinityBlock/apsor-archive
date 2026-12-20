@@ -1,10 +1,11 @@
 """SQLAlchemy persistence for the saved-question library.
 
-The repository is bound to one account and uses the request-scoped
-``AsyncSession`` injected by the composition root. Asking a saved question is a
-JSON request, not an SSE stream, so this service may keep its transaction open
-while the agent runs. The agent loop itself still opens its own short-lived
-sessions.
+The repository is bound to one account. CRUD uses the request-scoped
+``AsyncSession`` injected by the composition root. Asking runs the agent for
+minutes while the agent opens its own short-lived sessions, so the ask path uses
+``ShortSessionSavedQuestionRepository``: each call opens and commits one short
+owner session, and no connection is held across the agent run (holding one
+would take two pool connections per request and can exhaust the pool).
 
 Every query carries an explicit ``user_id`` predicate even though the request
 transaction also runs with the owner's row-level security context; RLS is
@@ -16,6 +17,7 @@ from datetime import datetime
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.infrastructure.database.session import Database
 from app.module.agent.exception.domain_error import AgentConversationNotFoundError
 from app.module.agent.model.agent_model import AgentConversationModel
 from app.module.agent.model.saved_question_model import SavedQuestionModel
@@ -147,3 +149,73 @@ class SavedQuestionRepository:
         saved_question.updated_at = now
         await self.session.flush()
         return saved_question
+
+
+class ShortSessionSavedQuestionRepository:
+    """The same owner-scoped operations, each in its own short owner session."""
+
+    def __init__(self, database: Database, *, user_id: int, role: str) -> None:
+        self.database = database
+        self.user_id = user_id
+        self.role = role
+
+    async def add(self, *, question: str, now: datetime) -> SavedQuestionModel:
+        async with self.database.user_session(self.user_id, self.role) as session:
+            return await SavedQuestionRepository(session, user_id=self.user_id).add(
+                question=question, now=now
+            )
+
+    async def list_questions(self, *, limit: int, offset: int) -> list[SavedQuestionModel]:
+        async with self.database.user_session(self.user_id, self.role) as session:
+            return await SavedQuestionRepository(session, user_id=self.user_id).list_questions(
+                limit=limit, offset=offset
+            )
+
+    async def count_questions(self) -> int:
+        async with self.database.user_session(self.user_id, self.role) as session:
+            return await SavedQuestionRepository(session, user_id=self.user_id).count_questions()
+
+    async def get(self, question_id: int) -> SavedQuestionModel | None:
+        async with self.database.user_session(self.user_id, self.role) as session:
+            return await SavedQuestionRepository(session, user_id=self.user_id).get(question_id)
+
+    async def update_question(
+        self,
+        question_id: int,
+        *,
+        question: str,
+        reset_answer: bool,
+        now: datetime,
+    ) -> SavedQuestionModel | None:
+        async with self.database.user_session(self.user_id, self.role) as session:
+            return await SavedQuestionRepository(session, user_id=self.user_id).update_question(
+                question_id, question=question, reset_answer=reset_answer, now=now
+            )
+
+    async def delete(self, question_id: int) -> bool:
+        async with self.database.user_session(self.user_id, self.role) as session:
+            return await SavedQuestionRepository(session, user_id=self.user_id).delete(question_id)
+
+    async def record_ask(
+        self,
+        question_id: int,
+        *,
+        answer: str | None,
+        citations: list[str],
+        conversation_id: int | None,
+        run_status: str,
+        error_code: str | None,
+        error_detail: str | None,
+        now: datetime,
+    ) -> SavedQuestionModel | None:
+        async with self.database.user_session(self.user_id, self.role) as session:
+            return await SavedQuestionRepository(session, user_id=self.user_id).record_ask(
+                question_id,
+                answer=answer,
+                citations=citations,
+                conversation_id=conversation_id,
+                run_status=run_status,
+                error_code=error_code,
+                error_detail=error_detail,
+                now=now,
+            )

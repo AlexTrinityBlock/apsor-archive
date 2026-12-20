@@ -75,13 +75,28 @@ class Database:
     and is only for the rare session-level maintenance steps.
     """
 
-    def __init__(self, url: str, *, direct_url: str | None = None, echo: bool = False) -> None:
+    def __init__(
+        self,
+        url: str,
+        *,
+        direct_url: str | None = None,
+        echo: bool = False,
+        pool_size: int = 5,
+        max_overflow: int = 10,
+        pool_timeout: float = 30.0,
+    ) -> None:
         self.url = url
         self.direct_url = direct_url or url
         self.pooled = self.direct_url != url
         connect_args = {"prepare_threshold": None} if self.pooled else {}
         self.engine = create_async_engine(
-            url, echo=echo, pool_pre_ping=True, connect_args=connect_args
+            url,
+            echo=echo,
+            pool_pre_ping=True,
+            pool_size=pool_size,
+            max_overflow=max_overflow,
+            pool_timeout=pool_timeout,
+            connect_args=connect_args,
         )
         self.direct_engine = (
             create_async_engine(self.direct_url, echo=echo, poolclass=NullPool)

@@ -342,7 +342,9 @@ The settings live in `docker/pgbouncer/pgbouncer.ini`: `pool_mode =
 transaction`, at most 100 clients, and up to 30 server connections
 (`default_pool_size`, capped by `max_db_connections`), which leaves room under
 the limit of 50 for the direct connections and your own `psql`. The pool must
-cover every connection the API and the worker can hold at once (15 each):
+cover every connection the API and the worker can hold at once (15 each:
+`APSOR_DATABASE_POOL_SIZE` plus `APSOR_DATABASE_MAX_OVERFLOW`, see
+[Concurrency on one host](#concurrency-on-one-host)):
 a search keeps its request transaction open while it opens four more
 sessions, so a smaller pool can leave every server connection waiting for
 another one until PgBouncer gives up after two minutes. Add 15 to both values,
@@ -359,6 +361,56 @@ tables, or `WITH HOLD` cursors. PgBouncer hands a server connection to the next
 client as it is, so any session-level setting, the RLS role above all, would
 leak into another account's transaction. Work that truly needs one session
 uses the direct engine (`Database.direct_engine`).
+
+### Concurrency on one host
+
+One host runs one API process and one worker. How many people can use it at
+the same time is set by three things, usually in this order:
+
+1. **The model provider.** A chat turn spends most of its time waiting for the
+   model, and your provider's rate limits and speed usually cap simultaneous
+   chats long before the host does.
+2. **CPU.** The API is one process with one event loop: building each turn's
+   context, streaming the reply, and searching all share it.
+3. **Database connections.** Each process keeps its own pool: 5 connections
+   open and up to 10 more under load (`APSOR_DATABASE_POOL_SIZE`,
+   `APSOR_DATABASE_MAX_OVERFLOW`). A request takes one connection at a time
+   for one short transaction, and a chat stream holds none while it waits for
+   the model. When every connection is busy, a request waits up to
+   `APSOR_DATABASE_POOL_TIMEOUT_SECONDS` (30) and then fails, and the log
+   shows `QueuePool limit ... reached`.
+
+Measured on one host with the API limited to 2 CPU cores, the default pool,
+and a local stand-in model that streams 30 tokens over 1.5 seconds without
+tool calls:
+
+| Load | Result (median) |
+|---|---|
+| 16 people listing conversations without pause | no failures; 0.47 s each (p95 0.95 s) |
+| 64 people listing conversations without pause | no failures; 1.7 s each (p95 3.2 s) |
+| 10 chats sent in the same second | all complete; first words after 2.7 s, done after 4.3 s |
+| 30 chats sent in the same second | all complete; first words after 4.9 s, done after 6.3 s |
+| 60 chats sent in the same second | all complete; first words after 10.7 s, done after 14.2 s |
+
+These bursts are far above a family's use: people rarely press send in the
+same second. Past about 30 simultaneous chats the CPU sets the pace, not the
+pool; a doubled pool (10 and 20) gave the same chat times. A real turn also
+calls tools, and each tool call holds one connection for its own short work (a
+search opens a few more while it runs), so keep the defaults unless the log
+shows pool timeouts.
+
+**Sizing the pool.** Every connection the API and the worker can hold at once
+must fit under the database's limit:
+
+- Without PgBouncer: (pool size + overflow) × 2 processes = 30, under
+  PostgreSQL's `max_connections` of 50, which leaves room for migrations and
+  your own `psql`.
+- With PgBouncer: its 30 server connections must cover both processes' pools
+  (see above). If you raise the pool settings, raise `default_pool_size` and
+  `max_db_connections` in `docker/pgbouncer/pgbouncer.ini`, and PostgreSQL's
+  `max_connections` in `docker-compose.yml`, by the same amount.
+- A shorter `APSOR_DATABASE_POOL_TIMEOUT_SECONDS` makes an overloaded request
+  fail sooner instead of waiting.
 
 ### Updating
 

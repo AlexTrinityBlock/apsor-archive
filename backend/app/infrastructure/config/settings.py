@@ -54,6 +54,14 @@ class Settings(BaseSettings):
     # session-level advisory locks and settings, which a transaction pooler
     # cannot carry, so they always use it. Empty means ``database_url``.
     database_direct_url: str | None = None
+    # Each process's (API and worker) connection pool to ``database_url``:
+    # connections kept open, extra ones opened under load, and how long a
+    # request waits for a free one before it fails. The defaults fit a direct
+    # PostgreSQL connection (max_connections 50); behind PgBouncer they can
+    # grow (docs/deployment.md, "Concurrency on one host").
+    database_pool_size: int = Field(default=5, ge=1, le=200)
+    database_max_overflow: int = Field(default=10, ge=0, le=200)
+    database_pool_timeout_seconds: float = Field(default=30.0, gt=0, le=300)
     data_dir: Path = BACKEND_ROOT / "data"
     static_dir: Path = REPOSITORY_ROOT / "frontend" / "dist"
     cors_origins: list[str] = Field(
@@ -372,7 +380,14 @@ class Settings(BaseSettings):
     root_auto_init: bool = True
     root_username: str = "root"
 
-    @field_validator("cpu_workers", "event_loop_lag_warn_ms", mode="before")
+    @field_validator(
+        "cpu_workers",
+        "event_loop_lag_warn_ms",
+        "database_pool_size",
+        "database_max_overflow",
+        "database_pool_timeout_seconds",
+        mode="before",
+    )
     @classmethod
     def _empty_means_default(cls, value: object) -> object:
         """An empty value (Compose passes ``${VAR:-}``) keeps the default."""
