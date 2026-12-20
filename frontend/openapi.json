@@ -389,6 +389,37 @@
         "title": "AgentActiveRunSchema",
         "type": "object"
       },
+      "AgentApprovalDecisionSchema": {
+        "additionalProperties": false,
+        "description": "Optional body of an approval: what the person chose on the card.",
+        "properties": {
+          "grants": {
+            "anyOf": [
+              {
+                "items": {
+                  "enum": [
+                    "gmail_send",
+                    "gmail_trash",
+                    "calendar_create_event",
+                    "calendar_update_event",
+                    "calendar_delete_event"
+                  ],
+                  "type": "string"
+                },
+                "maxItems": 5,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "A schedule request only: the Google actions the schedule's runs may take without asking, as ticked on the card (empty grants none). Omitted grants everything the request asked for. Refused for any other approval.",
+            "title": "Grants"
+          }
+        },
+        "title": "AgentApprovalDecisionSchema",
+        "type": "object"
+      },
       "AgentApprovalSchema": {
         "description": "A durable human decision awaiting resolution.\n\n``arguments`` and ``preview`` are intentionally bounded, validated copies of\nthe proposed write. ``resume_state`` never leaves the repository.",
         "properties": {
@@ -1684,11 +1715,21 @@
         "additionalProperties": false,
         "description": "Create a schedule; it starts enabled unless ``enabled`` is false.",
         "properties": {
-          "allow_mail_calendar_writes": {
-            "default": false,
-            "description": "In this schedule's runs, send and trash mail and change calendar events without an approval card.",
-            "title": "Allow Mail Calendar Writes",
-            "type": "boolean"
+          "auto_approve": {
+            "description": "The Google actions (by tool) this schedule's runs may take without an approval card; empty asks before each one.",
+            "items": {
+              "enum": [
+                "gmail_send",
+                "gmail_trash",
+                "calendar_create_event",
+                "calendar_update_event",
+                "calendar_delete_event"
+              ],
+              "type": "string"
+            },
+            "maxItems": 5,
+            "title": "Auto Approve",
+            "type": "array"
           },
           "enabled": {
             "default": true,
@@ -1790,9 +1831,20 @@
       "AgentScheduleDetailSchema": {
         "description": "One schedule with its recent runs (at most 10, newest first).",
         "properties": {
-          "allow_mail_calendar_writes": {
-            "title": "Allow Mail Calendar Writes",
-            "type": "boolean"
+          "auto_approve": {
+            "description": "The Google actions this schedule's runs take without an approval card.",
+            "items": {
+              "enum": [
+                "gmail_send",
+                "gmail_trash",
+                "calendar_create_event",
+                "calendar_update_event",
+                "calendar_delete_event"
+              ],
+              "type": "string"
+            },
+            "title": "Auto Approve",
+            "type": "array"
           },
           "conversation_id": {
             "anyOf": [
@@ -1947,7 +1999,7 @@
           "time_zone",
           "locale",
           "enabled",
-          "allow_mail_calendar_writes",
+          "auto_approve",
           "conversation_id",
           "next_run_at",
           "run_now_requested_at",
@@ -2048,9 +2100,20 @@
       "AgentScheduleSchema": {
         "description": "A schedule and what it did last.",
         "properties": {
-          "allow_mail_calendar_writes": {
-            "title": "Allow Mail Calendar Writes",
-            "type": "boolean"
+          "auto_approve": {
+            "description": "The Google actions this schedule's runs take without an approval card.",
+            "items": {
+              "enum": [
+                "gmail_send",
+                "gmail_trash",
+                "calendar_create_event",
+                "calendar_update_event",
+                "calendar_delete_event"
+              ],
+              "type": "string"
+            },
+            "title": "Auto Approve",
+            "type": "array"
           },
           "conversation_id": {
             "anyOf": [
@@ -2198,7 +2261,7 @@
           "time_zone",
           "locale",
           "enabled",
-          "allow_mail_calendar_writes",
+          "auto_approve",
           "conversation_id",
           "next_run_at",
           "run_now_requested_at",
@@ -2213,16 +2276,27 @@
         "additionalProperties": false,
         "description": "Change any subset of a schedule's fields (PATCH).",
         "properties": {
-          "allow_mail_calendar_writes": {
+          "auto_approve": {
             "anyOf": [
               {
-                "type": "boolean"
+                "items": {
+                  "enum": [
+                    "gmail_send",
+                    "gmail_trash",
+                    "calendar_create_event",
+                    "calendar_update_event",
+                    "calendar_delete_event"
+                  ],
+                  "type": "string"
+                },
+                "maxItems": 5,
+                "type": "array"
               },
               {
                 "type": "null"
               }
             ],
-            "title": "Allow Mail Calendar Writes"
+            "title": "Auto Approve"
           },
           "enabled": {
             "anyOf": [
@@ -19091,7 +19165,7 @@
     },
     "/api/v1/agent/approvals/{approval_id}/approve": {
       "post": {
-        "description": "Execute the approved write once and resume the waiting run.",
+        "description": "Execute the approved write once and resume the waiting run.\n\n``grants`` is accepted only for a schedule request (``manage_schedule``):\nthe Google actions the person ticked; any other approval refuses it.",
         "operationId": "approveAgentApproval",
         "parameters": [
           {
@@ -19120,6 +19194,23 @@
             }
           }
         ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/AgentApprovalDecisionSchema"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Payload"
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "content": {

@@ -647,6 +647,7 @@ function GenericToolStepCard({
     meta.tool,
     meta.resource?.resourceType ?? null,
     t,
+    meta.arguments,
   );
   // A library change the person declined is not a failure: nothing changed.
   const declined = isDeclined(meta.errorCode);

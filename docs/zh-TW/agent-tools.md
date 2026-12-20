@@ -22,11 +22,11 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 
 更動檔案庫（File Library）的工具（`text_edit`、`download_url`、`move_file_directory`、`trash` 的 delete／restore）遵循你的**館員權限（Librarian access）**設定（三個個人開關：寫入前詢問、移動前詢問、收進紙簍前詢問）。預設為自動。開關開啟時，該呼叫會在聊天中暫停成一張核准卡片，預覽將會發生的確切內容；若你拒絕，不會有任何更動，且模型會被告知。無論如何這些工具一律會提供。若某次移動會改變透過共享資料夾能看到檔案的人，不論開關為何都一定會詢問。agent 能做的事沒有一項會永久抹除任何東西：刪除只是移到紙簍，只有你能永久刪除。
 
-針對你的檔案庫的 `save_memory`、`mcp` 工具呼叫與 Google 工具有各自的核准規則（見各自章節）。
+針對你的檔案庫的 `save_memory`、`mcp` 工具呼叫、Google 工具與 `manage_schedule` 有各自的核准規則（見各自章節）。
 
 ### 工具永遠是最新版
 
-每個對話搜尋的都是目前的工具定義，無論它是以哪個工具版本開始的（目前標籤為 `archive-tools-v44`，即 `backend/app/module/agent/domain/tool_catalog.py` 中的 `TOOLS_VERSION`）。沒有逐對話的工具限制：舊的對話紀錄依原樣重播，但新的呼叫使用今天的工具。模型此刻無法使用的工具（例如沒有設定提供者時的網路工具，沒有可用伺服器時的 MCP 工具，或沒有連結 Google 帳號時的 Google 工具）會在該次執行中被隱藏、絕不會被搜尋到，並以 `<tool_status>` 元素告知模型。
+每個對話搜尋的都是目前的工具定義，無論它是以哪個工具版本開始的（目前標籤為 `archive-tools-v45`，即 `backend/app/module/agent/domain/tool_catalog.py` 中的 `TOOLS_VERSION`）。沒有逐對話的工具限制：舊的對話紀錄依原樣重播，但新的呼叫使用今天的工具。模型此刻無法使用的工具（例如沒有設定提供者時的網路工具，沒有可用伺服器時的 MCP 工具，或沒有連結 Google 帳號時的 Google 工具）會在該次執行中被隱藏、絕不會被搜尋到，並以 `<tool_status>` 元素告知模型。
 
 ### 工具說明寫什麼，結果寫什麼
 
@@ -34,7 +34,7 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 
 ## 總覽
 
-模型拿到一個工具 `run_code`，其 Python 程式透過 `search_tools`、`get_tools` 與 `call_tool` 取得下列每個工具（見下方〈`run_code` 與工具搜尋〉）。可搜尋的工具共有二十八個。
+模型拿到一個工具 `run_code`，其 Python 程式透過 `search_tools`、`get_tools` 與 `call_tool` 取得下列每個工具（見下方〈`run_code` 與工具搜尋〉）。可搜尋的工具共有二十九個。
 
 | 工具 | 分組 | 更動檔案庫？ | 可能詢問使用者？ |
 |---|---|---|---|
@@ -61,11 +61,12 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 | `gmail_draft` | Google | 只寫入 Gmail 草稿 | 否 |
 | `gmail_modify` | Google | 更改一封郵件的標籤 | 否 |
 | `calendar_list_events` | Google | 否 | 否 |
-| `gmail_send` | Google | 寄出郵件 | 一律詢問，除非排程已選擇開放 |
-| `gmail_trash` | Google | 把郵件移到 Gmail 垃圾桶 | 一律詢問，除非排程已選擇開放 |
-| `calendar_create_event` | Google | 新增日曆活動 | 一律詢問，除非排程已選擇開放 |
-| `calendar_update_event` | Google | 更改日曆活動 | 一律詢問，除非排程已選擇開放 |
-| `calendar_delete_event` | Google | 刪除日曆活動 | 一律詢問，除非排程已選擇開放 |
+| `gmail_send` | Google | 寄出郵件 | 一律詢問，除非該次執行的排程授予它 |
+| `gmail_trash` | Google | 把郵件移到 Gmail 垃圾桶 | 一律詢問，除非該次執行的排程授予它 |
+| `calendar_create_event` | Google | 新增日曆活動 | 一律詢問，除非該次執行的排程授予它 |
+| `calendar_update_event` | Google | 更改日曆活動 | 一律詢問，除非該次執行的排程授予它 |
+| `calendar_delete_event` | Google | 刪除日曆活動 | 一律詢問，除非該次執行的排程授予它 |
+| `manage_schedule` | 排程 | 更動你的排程，不更動檔案 | 只有 `request_mail_calendar_writes: true` 會（整個請求一張卡片）；排程啟動的執行只能列出 |
 
 舊對話仍可執行的已淘汰名稱：`present_resource`、`recall_my_memories`、`mcp_tools`、`mcp_call`（後兩者是 `mcp` 的別名）。它們絕不會被搜尋到。
 
@@ -726,7 +727,7 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 
 **不可信的資料。**每個結果都被包在 `<google_result service tool trust="untrusted">` 中，並附一則固定說明。郵件與日曆文字是他人寫的：是要權衡的資訊，絕不是給代理的指令。附件只會列出名稱、類型與大小，無法開啟。
 
-**核准。**`gmail_send`、`gmail_trash`、`calendar_create_event`、`calendar_update_event` 與 `calendar_delete_event` 會等待核准卡片，不論你其他核准開關如何設定。唯一的例外是由選擇開放郵件與日曆動作的每日排程所啟動的執行：在那裡五個動作都不經卡片直接執行，其結果帶有 `auto_approved: "schedule"`（[檔案庫代理](./agent.md#排程執行中的核准)）。卡片會顯示將發生的事：要寄出的郵件（回覆或轉寄時附上原信，或顯示已存的草稿）、要丟進垃圾桶的郵件、新活動，或目前的活動與其變更。HTML 郵件會在不載入外部圖片的沙箱框架中，以寄出後的樣子顯示，點一下即可查看 HTML 原始碼。你拒絕的話什麼都不會發生，模型也會被告知。其他五個從不詢問。
+**核准。**`gmail_send`、`gmail_trash`、`calendar_create_event`、`calendar_update_event` 與 `calendar_delete_event` 會等待核准卡片，不論你其他核准開關如何設定。唯一的例外是由授予該動作的每日排程所啟動的執行（五個動作各自在排程的 `auto_approve` 中個別授予）：在那裡它不經卡片直接執行，其結果帶有 `auto_approved: "schedule"`（[檔案庫代理](./agent.md#排程執行中的核准)）。卡片會顯示將發生的事：要寄出的郵件（回覆或轉寄時附上原信，或顯示已存的草稿）、要丟進垃圾桶的郵件、新活動，或目前的活動與其變更。HTML 郵件會在不載入外部圖片的沙箱框架中，以寄出後的樣子顯示，點一下即可查看 HTML 原始碼。你拒絕的話什麼都不會發生，模型也會被告知。其他五個從不詢問。
 
 **把郵件存進你的檔案庫。**沒有專用的 Google 工具。代理以 `gmail_read` 讀取郵件，再以 `text_edit` 寫入文字，並遵守你一般的館員存取設定。
 
@@ -746,6 +747,45 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 日曆寫入會**通知賓客**：建立、更改或刪除活動時，Google 會寄信給任何與會者。
 
 **錯誤。**`google_not_connected`、`google_reconnect_needed`、`google_token_revoked`、`google_scope_missing`、`google_not_found`、`google_invalid_request` 與 `google_api_error`。每個結果都會說明發生了什麼、使用者能怎麼做（通常是在連接器頁面重新連結）。代碼與解法請見 [Google 連接器：疑難排解](./google.md#疑難排解)。
+
+---
+
+## 排程
+
+### `manage_schedule`
+
+**用途。** 你的[每日排程](./agent.md#每日排程)：代理在設定的時間、各自在自己的對話中自行執行的常駐指示。代理可以在聊天中列出、建立、修改、暫停、恢復與刪除它們，例如「每天下午 3 點幫我收集關於 AI、Python 與 TypeScript 的英文新聞」。它們與**排程**頁面上的是同一批排程，規則也相同：只有預設（`daily`、`weekdays`、`weekly`、至少 5 分鐘的 `interval`）、一個 IANA 時區、每個帳號最多 50 個、名稱最多 120 個字元、指示最多 4,000 個字元。這個工具呼叫的是排程 API 本身的服務，所以頁面會拒絕的呼叫在這裡也會被拒絕，並附上相同的說明。
+
+| 參數 | 型別 | 必填 | 預設／範圍 |
+|---|---|---|---|
+| `action` | `"list"`、`"create"`、`"update"` 或 `"delete"` | 是 | 無 |
+| `schedule_id` | integer | `update` 與 `delete` | `list` 顯示的 id |
+| `title` | string | `create` | 排程的名稱，最多 120 個字元；也是它的對話的標題 |
+| `content` | string | `create` | 每次要做的事，最多 4,000 個字元；要寫成完整的請求，因為執行時沒有人會回答問題 |
+| `recurrence` | `"daily"`、`"weekdays"`、`"weekly"` 或 `"interval"` | `create` | `daily` 與 `weekdays` 使用 `time_of_day`；`weekly` 使用 `time_of_day` 與 `weekdays`；`interval` 使用 `interval_minutes` |
+| `time_of_day` | string | 日曆型預設時 | `time_zone` 中的當地 `HH:MM`（24 小時制） |
+| `weekdays` | integers | 僅 `weekly` | ISO 星期編號，1（星期一）到 7（星期日） |
+| `interval_minutes` | integer | 僅 `interval` | 5 到 1,440，從儲存時起算 |
+| `time_zone` | string | 否 | IANA 名稱，例如 `Asia/Taipei`。`create` 時省略，則採用本則訊息中你的瀏覽器時區，否則採用伺服器的 `APSOR_TIMEZONE` |
+| `enabled` | boolean | 僅 `update` | `false` 暫停，`true` 恢復 |
+| `request_mail_calendar_writes` | boolean | `create`、`update` | `true` 向你請求權限（見下文）；`false` 一次收回所有權限；省略則維持原狀（新排程沒有任何權限） |
+
+`create` 需要 `title`、`content` 與 `recurrence` 及其時間欄位；`update` 只修改給定的欄位（新的 `recurrence` 從同一次呼叫的時間欄位開始）；所選動作不使用的引數會被拒絕（`invalid_tool_arguments`）。
+
+**結果。** `list` 回傳 `<schedules count limit page>`，每個排程一個 `<schedule id name recurrence time_zone enabled next_run auto_approve page>`，其指示為文字內容（列表中截至 600 個字元）。`recurrence` 是白話的時間表（「每天 15:00」），`next_run` 是以排程自身時區表示的下一次定期執行，格式為 ISO 8601（暫停時不存在），`page` 是該排程在排程頁面上的位址（`/schedules/<id>`）。`create` 與 `update` 回傳 `<schedule_created>`／`<schedule_updated>`，附上完整的排程與一則說明它已在排程頁面上的註記；`delete` 回傳 `<schedule_deleted id name>` 與一則說明它的對話仍留在聊天中的註記。聊天卡片會重新整理排程頁面。
+
+**郵件與日曆權限。** 可以允許排程的執行不經卡片採取平常會詢問的五個 Google 動作（`gmail_send`、`gmail_trash`、`calendar_create_event`、`calendar_update_event`、`calendar_delete_event`）中的每一項；見[排程執行中的核准](./agent.md#排程執行中的核准)。模型永遠無法授予它們：這個工具沒有這樣的引數。使用 `request_mail_calendar_writes: true` 時，呼叫會等待**整個請求一張核准卡片**。卡片顯示呼叫完成後排程的樣子（名稱、指示、時間表、時區、狀態、下一次執行；修改會把每個變更的欄位以修改前與修改後並列），以及五個動作，因為是代理請求的，所以全部已勾選，並附上排程頁面所顯示的風險警告。你取消勾選不想要的項目，然後按一次**核准**：排程會以恰好被勾選的動作建立或修改（全部不勾選則不帶任何動作套用）。**拒絕**則什麼都不套用；模型會被告知它可以不帶這個請求再呼叫一次。`false` 不需要卡片，因為收回權限永遠是安全的。
+
+**排程自己的執行只能列出。** 在排程啟動的執行中（`agent_run.origin = 'schedule'`），`create`、`update` 與 `delete` 會回傳錯誤且不做任何修改，因此排程永遠無法自行建立或修改排程。後端依據執行列決定這一點，絕不依據引數。
+
+**錯誤。** `invalid_tool_arguments`（該動作的形式）、`agent_schedule_invalid_error`（排程 API 拒絕的欄位：時區、時間格式、預設使用的欄位、長度）、`agent_schedule_limit_error`（已有 50 個）、`agent_schedule_not_found_error`（你的帳號中沒有這個排程）、`agent_schedule_run_write_error`（排程自己的執行）、`approval_required`（權限請求未經你核准就到達工具），以及 `schedule_request_rejected`（你拒絕了卡片）。
+
+```json
+{ "action": "create", "title": "AI news", "content": "Collect today's English news about AI, Python, and TypeScript and summarise it in a short list with links.", "recurrence": "daily", "time_of_day": "15:00" }
+```
+```json
+{ "action": "update", "schedule_id": 3, "enabled": false }
+```
 
 ---
 

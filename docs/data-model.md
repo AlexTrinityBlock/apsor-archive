@@ -953,7 +953,8 @@ image that could not be moved keeps its old `{id, ...}` shape.
   `weekdays` (`weekly` only: a bitmask, bit 0 is Monday), `interval_minutes`
   (`interval` only, 5 to 1,440), `time_zone` (IANA name), `locale` (the
   interface language a new conversation uses), `enabled`,
-  `allow_mail_calendar_writes` (the Google opt-in, default false),
+  `auto_approve` (text array: the Google actions, by tool name, this
+  schedule's runs take without a card; empty by default),
   `conversation_id`, `next_run_at` (the next regular occurrence; NULL while
   paused), `anchor_at` (where an interval counts from), `run_now_requested_at`
   (a pending "Run now"), `retry_after` (a postponed firing looks again then),
@@ -961,7 +962,11 @@ image that could not be moved keeps its old `{id, ...}` shape.
   merged_count, entry_id, conversation_id, run_id, error_code}`),
   `attempt_token`, `lease_expires_at`, `created_at`, `updated_at`.
 - **Invariants:** CHECK constraints fix the recurrence values and which fields
-  each preset uses, the text lengths, and `enabled = (next_run_at IS NOT NULL)`.
+  each preset uses, the text lengths, `enabled = (next_run_at IS NOT NULL)`, and
+  `auto_approve` naming only `gmail_send`, `gmail_trash`,
+  `calendar_create_event`, `calendar_update_event`, or `calendar_delete_event`
+  (migration `c3f7a2e9d5b1` replaced the single `allow_mail_calendar_writes`
+  switch: true became all five).
   The partial indexes `ix_agent_schedule_due` (`next_run_at WHERE enabled`) and
   `ix_agent_schedule_run_now` serve the claim.
 - **Links:** `user_id` to `app_user` (`ON DELETE CASCADE`, so account hard
@@ -972,8 +977,10 @@ image that could not be moved keeps its old `{id, ...}` shape.
 The notification a firing appends is a `pi.user` entry whose `data.schedule`
 (`schedule_id`, `name`, `scheduled_for`, `time_zone`, `manual`,
 `merged_count`, `expired_run_id`, `expired_approval_ids`) marks it as not
-written by the person. A Google tool result a schedule's opt-in ran without a
-card carries `data.auto_approved = "schedule"`.
+written by the person. A Google tool result a schedule's `auto_approve` ran
+without a card carries `data.auto_approved = "schedule"`. Only the person sets
+`auto_approve`: on the Schedules page, or by approving the agent's
+`manage_schedule` request card with the actions ticked there.
 
 ### `agent_web_source`
 

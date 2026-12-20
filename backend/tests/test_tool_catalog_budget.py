@@ -22,8 +22,9 @@ from app.module.agent.domain.tool_search_domain import SEARCH_TOOLS_LIMIT_MAX
 
 # The whole searchable catalog, serialized as the token counter reads it.
 # archive-tools-v44 added the ten Gmail and Calendar tools (about 6,900
-# characters), so the budget rose from 30,000.
-TOOL_DEFINITIONS_MAX_CHARS = 36_000
+# characters), so the budget rose from 30,000; archive-tools-v45 added
+# manage_schedule (about 2,700 characters), so it rose again from 36,000.
+TOOL_DEFINITIONS_MAX_CHARS = 38_500
 # run_code, the one tool every request carries (about 1,600 characters).
 RUN_CODE_DEFINITION_MAX_CHARS = 2_500
 
@@ -85,7 +86,7 @@ def _descriptions(value: Any) -> list[str]:
 
 @pytest.mark.parametrize("companion", [False, True])
 def test_the_tool_definitions_stay_within_the_budget(companion: bool) -> None:
-    assert TOOLS_VERSION == "archive-tools-v44"
+    assert TOOLS_VERSION == "archive-tools-v45"
     size = len(tools_text(tool_definitions(companion=companion)))
     assert size < TOOL_DEFINITIONS_MAX_CHARS, size
 

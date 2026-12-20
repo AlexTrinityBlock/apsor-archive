@@ -44,6 +44,7 @@ import type {
   AgentApprovalSchema,
   AgentEntrySchema,
 } from "../generated-apis-types/schemas";
+import type { ScheduleGrant } from "../schedules/schedule-rules";
 import {
   getActiveLocale,
   translate,
@@ -1095,7 +1096,11 @@ export function ChatPage() {
   );
 
   const handleResolveApproval = useCallback(
-    (approval: AgentApprovalSchema, decision: "approve" | "reject") => {
+    (
+      approval: AgentApprovalSchema,
+      decision: "approve" | "reject",
+      grants?: readonly ScheduleGrant[],
+    ) => {
       if (conversationId === null || isStreaming) {
         return;
       }
@@ -1106,7 +1111,7 @@ export function ChatPage() {
       // The conversation continues in the live turn; nothing waits on this
       // promise. A failed request surfaces through the stream error banner
       // and the refetched approvals list restores a still-open card.
-      void resolveApproval(conversationId, approval, decision).finally(() => {
+      void resolveApproval(conversationId, approval, decision, grants).finally(() => {
         setResolvingApprovalIds((current) => {
           const next = new Set(current);
           next.delete(approval.id);

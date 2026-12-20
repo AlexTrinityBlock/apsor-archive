@@ -11,11 +11,19 @@ from app.module.agent.domain.history_domain import (
     HistoryMessage,
     HistoryMessageRead,
 )
+from app.module.agent.domain.schedule_domain import ScheduleDraft
 from app.module.agent.protocol.companion_protocol import (
     CompanionContextContributorProtocol,
     CompanionOwnMemoriesProtocol,
 )
+from app.module.agent.protocol.schedule_protocol import ScheduleRunFacts
 from app.module.agent.protocol.tool_image_protocol import ToolImageReaderProtocol
+from app.module.agent.schema.schedule_schema import (
+    AgentScheduleCreateSchema,
+    AgentScheduleDetailSchema,
+    AgentScheduleSchema,
+    AgentScheduleUpdateSchema,
+)
 from app.module.knowledge.schema.file_schema import (
     FileCardPreviewSchema,
     FileGrepSchema,
@@ -455,6 +463,30 @@ class SharedFileReaderProtocol(Protocol):
     async def read_shared_text(self, file_id: int) -> SharedFileTextProtocol | None: ...
 
 
+class ScheduleToolServiceProtocol(Protocol):
+    """The owner's schedules: the Schedules API's own service, on this tool's session."""
+
+    async def list(self) -> list[AgentScheduleSchema]: ...
+
+    async def get(self, schedule_id: int) -> AgentScheduleDetailSchema: ...
+
+    async def create(self, payload: AgentScheduleCreateSchema) -> AgentScheduleDetailSchema: ...
+
+    async def update(
+        self, schedule_id: int, payload: AgentScheduleUpdateSchema
+    ) -> AgentScheduleDetailSchema: ...
+
+    async def delete(self, schedule_id: int) -> None: ...
+
+    async def preview_create(self, payload: AgentScheduleCreateSchema) -> ScheduleDraft: ...
+
+    async def preview_update(
+        self, schedule_id: int, payload: AgentScheduleUpdateSchema
+    ) -> tuple[ScheduleDraft, ScheduleDraft]: ...
+
+    async def run_facts(self, run_id: int) -> ScheduleRunFacts | None: ...
+
+
 @dataclass(frozen=True)
 class AgentToolServices:
     """The live services one tool execution may use."""
@@ -503,6 +535,11 @@ class AgentToolServices:
     # The owner's URL downloads (archive-tools-v42), bound to the conversation;
     # it opens its own short owner session so the queued row is committed.
     url_downloads: UrlDownloadToolServiceProtocol | None = None
+    # The owner's schedules (archive-tools-v45), on this tool's session.
+    schedules: ScheduleToolServiceProtocol | None = None
+    # The deployment's time zone: a new schedule's zone when the person's
+    # browser reported none.
+    server_timezone: str = "UTC"
 
 
 class ToolServiceScopeProtocol(Protocol):

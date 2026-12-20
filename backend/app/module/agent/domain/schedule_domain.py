@@ -47,6 +47,17 @@ SCHEDULE_HISTORY_LIMIT = 10
 # Occurrences counted at most when coalescing missed firings.
 MISSED_COUNT_CAP = 10_000
 
+# The Google actions a schedule may let its runs take without an approval
+# card, each granted on its own (``agent_schedule.auto_approve``), in the
+# order the interface lists them.
+SCHEDULE_GRANTS = (
+    "gmail_send",
+    "gmail_trash",
+    "calendar_create_event",
+    "calendar_update_event",
+    "calendar_delete_event",
+)
+
 # ``agent_run.origin`` of a run a schedule started.
 RUN_ORIGIN_SCHEDULE = "schedule"
 # ``data.schedule`` marks a ``pi.user`` entry as a schedule's notification,
@@ -78,6 +89,31 @@ class Recurrence:
     weekdays: int | None = None
     interval_minutes: int | None = None
     anchor: datetime | None = None
+
+
+@dataclass(frozen=True)
+class ScheduleDraft:
+    """A schedule's fields as a create or an update would leave them; nothing saved.
+
+    ``weekdays`` is the stored bitmask; ``next_run_at`` is ``None`` while paused.
+    """
+
+    name: str
+    instruction: str
+    recurrence: str
+    time_of_day: time | None
+    weekdays: int | None
+    interval_minutes: int | None
+    time_zone: str
+    enabled: bool
+    auto_approve: tuple[str, ...]
+    next_run_at: datetime | None
+
+
+def normalize_grants(values: object) -> list[str]:
+    """Known grants once each, in ``SCHEDULE_GRANTS`` order; anything else dropped."""
+    given = set(values) if isinstance(values, list | tuple | set | frozenset) else set()
+    return [grant for grant in SCHEDULE_GRANTS if grant in given]
 
 
 def valid_time_zone(name: str) -> bool:
@@ -157,6 +193,31 @@ def count_occurrences(recurrence: Recurrence, after: datetime, until: datetime) 
             break
         count += 1
     return count
+
+
+_DAY_NAMES = ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday")
+
+
+def describe_recurrence(
+    kind: str,
+    time_of_day: time | None,
+    weekdays: int | None,
+    interval_minutes: int | None,
+) -> str:
+    """The timetable in plain English, as the agent's schedule tool shows it."""
+    at = time_of_day.strftime("%H:%M") if time_of_day is not None else "?"
+    if kind == RECURRENCE_DAILY:
+        return f"every day at {at}"
+    if kind == RECURRENCE_WEEKDAYS:
+        return f"every weekday (Monday to Friday) at {at}"
+    if kind == RECURRENCE_WEEKLY:
+        days = [name for bit, name in enumerate(_DAY_NAMES) if (weekdays or 0) & (1 << bit)]
+        return f"every week on {', '.join(days)} at {at}"
+    minutes = interval_minutes or 0
+    if minutes % 60 == 0:
+        hours = minutes // 60
+        return "every hour" if hours == 1 else f"every {hours} hours"
+    return f"every {minutes} minutes"
 
 
 def utc_offset_minutes(time_zone: str, at: datetime) -> int | None:
@@ -294,18 +355,22 @@ __all__ = [
     "RECURRENCE_WEEKLY",
     "RUN_ORIGIN_SCHEDULE",
     "SCHEDULE_DATA_KEY",
+    "SCHEDULE_GRANTS",
     "SCHEDULE_HISTORY_LIMIT",
     "SCHEDULE_INSTRUCTION",
     "WEEKDAYS_MASK",
     "Recurrence",
+    "ScheduleDraft",
     "count_occurrences",
     "day_mask",
+    "describe_recurrence",
     "history_item",
     "is_notification_entry_data",
     "is_schedule_entry_data",
     "local_iso",
     "local_to_utc",
     "next_occurrence",
+    "normalize_grants",
     "render_notification",
     "schedule_data",
     "utc_offset_minutes",

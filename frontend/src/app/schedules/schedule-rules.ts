@@ -24,6 +24,21 @@ export const INSTRUCTION_MAX_CHARS = 4000;
 /** The instruction counter appears from this many characters. */
 export const INSTRUCTION_COUNTER_FROM = 3600;
 export const DEFAULT_TIME = "08:00";
+
+/** The Google actions a schedule may take without asking, each granted on its own. */
+export const SCHEDULE_GRANTS = [
+  "gmail_send",
+  "gmail_trash",
+  "calendar_create_event",
+  "calendar_update_event",
+  "calendar_delete_event",
+] as const;
+export type ScheduleGrant = (typeof SCHEDULE_GRANTS)[number];
+
+/** Known grants once each, in `SCHEDULE_GRANTS` order. */
+export function normalizeGrants(values: readonly unknown[]): ScheduleGrant[] {
+  return SCHEDULE_GRANTS.filter((grant) => values.includes(grant));
+}
 const WORKDAYS: readonly number[] = [1, 2, 3, 4, 5];
 const MINUTES_PER_DAY = 1440;
 
@@ -227,7 +242,7 @@ export interface ScheduleDraft {
   readonly every: string;
   readonly unit: IntervalUnit;
   readonly timeZone: string;
-  readonly allowGoogle: boolean;
+  readonly grants: readonly ScheduleGrant[];
 }
 
 export type DraftField = "name" | "instruction" | "time" | "days" | "every";
@@ -255,7 +270,7 @@ export function newDraft(now: Date, timeZone: string): ScheduleDraft {
     every: "1",
     unit: "hours",
     timeZone,
-    allowGoogle: false,
+    grants: [],
   };
 }
 
@@ -280,7 +295,7 @@ export function draftFromSchedule(schedule: AgentScheduleSchema, now: Date): Sch
     every,
     unit,
     timeZone: schedule.time_zone,
-    allowGoogle: schedule.allow_mail_calendar_writes,
+    grants: normalizeGrants(schedule.auto_approve),
   };
 }
 
@@ -411,7 +426,7 @@ export function draftPayload(draft: ScheduleDraft, locale: AgentScheduleCreateSc
     interval_minutes: interval ? draftMinutes(draft) : null,
     time_zone: draft.timeZone,
     locale,
-    allow_mail_calendar_writes: draft.allowGoogle,
+    auto_approve: normalizeGrants(draft.grants),
   } satisfies AgentScheduleCreateSchema;
 }
 

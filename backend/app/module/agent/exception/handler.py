@@ -1,6 +1,7 @@
 """Register agent-domain errors with the global exception registry."""
 
 from app.module.agent.exception.domain_error import (
+    AgentApprovalGrantsInvalidError,
     AgentApprovalNotFoundError,
     AgentApprovalNotPendingError,
     AgentApprovalOutOfOrderError,
@@ -50,6 +51,7 @@ def register_exceptions() -> None:
     ExceptionRegistry.register(AgentScheduleNotFoundError, 404, "agent_schedule_not_found")
     ExceptionRegistry.register(AgentScheduleLimitError, 409, "agent_schedule_limit_reached")
     ExceptionRegistry.register(AgentScheduleInvalidError, 400, "invalid_request")
+    ExceptionRegistry.register(AgentApprovalGrantsInvalidError, 400, "invalid_request")
     ExceptionRegistry.register(AgentRunNotFoundError, 404, "agent_run_not_found")
     ExceptionRegistry.register(AgentRunNotRetryableError, 409, "agent_run_not_retryable")
     ExceptionRegistry.register(AgentRunNotActiveError, 409, "agent_run_not_active")

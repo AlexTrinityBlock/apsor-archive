@@ -70,7 +70,7 @@ export function ToolCallCard({
     call.arguments?.resource_type === "memory"
       ? call.arguments.resource_type
       : null;
-  const toolName = toolStepLabel(call.name, resourceType, t);
+  const toolName = toolStepLabel(call.name, resourceType, t, call.arguments);
   const status = result?.status ?? null;
   const statusLabel = toolStatusLabel(
     status,

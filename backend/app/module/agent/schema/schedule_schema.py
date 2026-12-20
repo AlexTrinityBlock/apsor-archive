@@ -17,11 +17,21 @@ from app.module.agent.domain.schedule_domain import (
     MAX_NAME_CHARS,
     MAX_TIME_ZONE_CHARS,
     MIN_INTERVAL_MINUTES,
+    SCHEDULE_GRANTS,
+    normalize_grants,
     valid_time_zone,
 )
 
 AgentScheduleRecurrence = Literal["daily", "weekdays", "weekly", "interval"]
 AgentScheduleLocale = Literal["en", "zh-TW", "zh-CN"]
+# A Google action a schedule's runs may take without an approval card.
+AgentScheduleGrant = Literal[
+    "gmail_send",
+    "gmail_trash",
+    "calendar_create_event",
+    "calendar_update_event",
+    "calendar_delete_event",
+]
 AgentScheduleRunStatus = Literal["running", "waiting", "completed", "failed", "cancelled"]
 
 
@@ -59,6 +69,10 @@ def _check_time(value: time | None) -> time | None:
     return value
 
 
+def _check_grants(value: list[str] | None) -> list[str] | None:
+    return None if value is None else normalize_grants(value)
+
+
 def _check_weekdays(value: list[int] | None) -> list[int] | None:
     if value is None:
         return None
@@ -94,11 +108,12 @@ class AgentScheduleCreateSchema(BaseModel):
         default="en", description="Interface language of the schedule's conversation."
     )
     enabled: bool = True
-    allow_mail_calendar_writes: bool = Field(
-        default=False,
+    auto_approve: list[AgentScheduleGrant] = Field(
+        default_factory=list,
+        max_length=len(SCHEDULE_GRANTS),
         description=(
-            "In this schedule's runs, send and trash mail and change calendar events "
-            "without an approval card."
+            "The Google actions (by tool) this schedule's runs may take without an "
+            "approval card; empty asks before each one."
         ),
     )
 
@@ -106,6 +121,7 @@ class AgentScheduleCreateSchema(BaseModel):
     _instruction = field_validator("instruction")(_clean_instruction)
     _zone = field_validator("time_zone")(_check_time_zone)
     _time = field_validator("time_of_day")(_check_time)
+    _grants = field_validator("auto_approve")(_check_grants)
 
     @field_validator("weekdays")
     @classmethod
@@ -141,12 +157,15 @@ class AgentScheduleUpdateSchema(BaseModel):
     time_zone: str | None = Field(default=None, min_length=1, max_length=MAX_TIME_ZONE_CHARS)
     locale: AgentScheduleLocale | None = None
     enabled: bool | None = None
-    allow_mail_calendar_writes: bool | None = None
+    auto_approve: list[AgentScheduleGrant] | None = Field(
+        default=None, max_length=len(SCHEDULE_GRANTS)
+    )
 
     _name = field_validator("name")(_clean_name)
     _instruction = field_validator("instruction")(_clean_instruction)
     _zone = field_validator("time_zone")(_check_time_zone)
     _time = field_validator("time_of_day")(_check_time)
+    _grants = field_validator("auto_approve")(_check_grants)
 
     @field_validator("weekdays")
     @classmethod
@@ -220,7 +239,9 @@ class AgentScheduleSchema(BaseModel):
     time_zone: str
     locale: AgentScheduleLocale
     enabled: bool
-    allow_mail_calendar_writes: bool
+    auto_approve: list[AgentScheduleGrant] = Field(
+        description="The Google actions this schedule's runs take without an approval card."
+    )
     conversation_id: int | None = Field(
         description="The schedule's conversation; null until it first runs."
     )
@@ -242,6 +263,7 @@ class AgentScheduleDetailSchema(AgentScheduleSchema):
 __all__ = [
     "AgentScheduleCreateSchema",
     "AgentScheduleDetailSchema",
+    "AgentScheduleGrant",
     "AgentScheduleRunSchema",
     "AgentScheduleSchema",
     "AgentScheduleUpdateSchema",

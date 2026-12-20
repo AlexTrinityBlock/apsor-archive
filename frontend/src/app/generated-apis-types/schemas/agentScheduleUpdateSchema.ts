@@ -11,7 +11,7 @@ import type { AgentScheduleUpdateSchemaRecurrence } from './agentScheduleUpdateS
  * Change any subset of a schedule's fields (PATCH).
  */
 export interface AgentScheduleUpdateSchema {
-  allow_mail_calendar_writes?: boolean | null;
+  auto_approve?: ('gmail_send' | 'gmail_trash' | 'calendar_create_event' | 'calendar_update_event' | 'calendar_delete_event')[] | null;
   enabled?: boolean | null;
   instruction?: string | null;
   interval_minutes?: number | null;

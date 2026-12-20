@@ -8,8 +8,11 @@ import { focusAfterDecision } from "../approval-focus";
 import { isFileApprovalTool } from "../file-approval";
 import { isRecord, numberValue, stringValue } from "../types";
 import { isGoogleApproval } from "../google-approval";
+import { isScheduleApproval } from "../schedule-approval";
+import type { ScheduleGrant } from "../../schedules/schedule-rules";
 import { FileApprovalCard } from "./FileApprovalCard";
 import { GoogleApprovalCard } from "./GoogleApprovalCard";
+import { ScheduleApprovalCard } from "./ScheduleApprovalCard";
 import { MemoryIdList } from "./MemoryStepCard";
 import {
   ApprovalBadge,
@@ -29,6 +32,7 @@ interface ApprovalStackProps {
   readonly onResolve: (
     approval: AgentApprovalSchema,
     decision: "approve" | "reject",
+    grants?: readonly ScheduleGrant[],
   ) => void;
 }
 
@@ -161,7 +165,8 @@ interface ApprovalCardProps {
   readonly approval: AgentApprovalSchema;
   readonly disabled: boolean;
   readonly archived: boolean;
-  readonly onResolve: (decision: "approve" | "reject") => void;
+  /** `grants`: the Google actions ticked on a schedule request's card. */
+  readonly onResolve: (decision: "approve" | "reject", grants?: readonly ScheduleGrant[]) => void;
 }
 
 /**
@@ -268,6 +273,10 @@ function ApprovalCard(props: ApprovalCardProps) {
     props.approval.tool_name === "mcp_call"
   ) {
     return <McpApprovalCard {...props} />;
+  }
+  // The agent's schedule request with mail and calendar permissions (v45).
+  if (isScheduleApproval(props.approval)) {
+    return <ScheduleApprovalCard {...props} />;
   }
   // A Gmail send or trash, or a Google Calendar change (archive-tools-v44).
   if (isGoogleApproval(props.approval)) {
@@ -393,11 +402,15 @@ export function ApprovalStack({
   if (approvals.length === 0) {
     return null;
   }
-  const decide = (approval: AgentApprovalSchema, decision: "approve" | "reject") => {
+  const decide = (
+    approval: AgentApprovalSchema,
+    decision: "approve" | "reject",
+    grants?: readonly ScheduleGrant[],
+  ) => {
     const index = approvals.findIndex((item) => item.id === approval.id);
     const next = approvals[index + 1] ?? approvals[index - 1] ?? null;
     afterDecision.current = { nextId: next?.id ?? null, callId: approval.tool_call_id };
-    onResolve(approval, decision);
+    onResolve(approval, decision, grants);
   };
   return (
     <div className="chat-approvals chat-tool-flow" aria-live="polite">
@@ -407,7 +420,7 @@ export function ApprovalStack({
             approval={approval}
             disabled={disabled}
             archived={archived}
-            onResolve={(decision) => decide(approval, decision)}
+            onResolve={(decision, grants) => decide(approval, decision, grants)}
           />
         </div>
       ))}

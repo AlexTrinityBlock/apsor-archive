@@ -292,8 +292,8 @@ class AgentRepositoryProtocol(Protocol):
 
     async def get_active_run(self, conversation_id: int) -> AgentRunModel | None: ...
 
-    async def schedule_allows_google_writes(self, run_id: int) -> bool:
-        """Whether ``run_id`` was started by a schedule that opted in to Google writes."""
+    async def schedule_auto_approves(self, run_id: int, tool_name: str) -> bool:
+        """Whether ``run_id`` was started by a schedule that granted ``tool_name``."""
         ...
 
     async def request_cancel(

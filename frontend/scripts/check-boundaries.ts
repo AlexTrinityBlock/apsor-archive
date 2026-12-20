@@ -41,6 +41,9 @@ const ALLOWED_EDGES = new Set([
   // A chat attachment waits for its ingest job with the Library's watcher
   // (SSE with polling fallback) instead of a second copy of it.
   "chat -> library",
+  // The agent's schedule request card reuses the Schedules page's permission
+  // list, recurrence text, and run times, so both read the same.
+  "chat -> schedules",
   // The account detail page hosts root's companion tab (UserCompanionTab) and
   // the directory reuses its pure filter and sparkline helpers.
   "accounts -> companion-admin",

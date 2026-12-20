@@ -6089,6 +6089,11 @@ a.chat-file:hover {
   font-size: 10.5px;
 }
 
+/* A schedule request card: the instruction keeps the person's line breaks. */
+.chat-schedule__text {
+  white-space: pre-wrap;
+}
+
 /* A run_code call the model is still writing: the open card's frame, inert. */
 .chat-run-code.is-draft .chat-run-code__toggle {
   cursor: default;
