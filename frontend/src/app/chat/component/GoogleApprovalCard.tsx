@@ -314,31 +314,27 @@ function EventBody({ preview }: { readonly preview: EventPreview }) {
   if (preview.action === "update") {
     return (
       <div className="chat-google">
-        <table className="chat-google__compare">
-          <thead>
-            <tr>
-              <th scope="col">
-                <span className="visually-hidden">{t("chat.approval.google.field")}</span>
-              </th>
-              <th scope="col">{t("chat.approval.google.current")}</th>
-              <th scope="col">{t("chat.approval.google.new")}</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((row) => (
-              <tr key={row.field} className={row.changed ? "is-changed" : undefined}>
-                <th scope="row">{t(FIELD_KEYS[row.field])}</th>
-                <td>{row.current ?? <span className="chat-google__empty">—</span>}</td>
-                <td>
-                  {row.next ?? <span className="chat-google__empty">—</span>}
-                  {row.changed ? (
+        <dl className="chat-google__fields chat-google__diff">
+          {rows.map((row) => (
+            <Field key={row.field} label={t(FIELD_KEYS[row.field])}>
+              {row.changed ? (
+                <>
+                  <span className="chat-google__change">
+                    <span className="chat-google__tag">{t("chat.approval.google.current")}</span>
+                    <del>{row.current ?? <span className="chat-google__empty">—</span>}</del>
+                  </span>
+                  <span className="chat-google__change is-new">
+                    <span className="chat-google__tag">{t("chat.approval.google.new")}</span>
+                    <ins>{row.next ?? <span className="chat-google__empty">—</span>}</ins>
                     <span className="visually-hidden">{t("chat.approval.google.changed")}</span>
-                  ) : null}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+                  </span>
+                </>
+              ) : (
+                (row.next ?? row.current ?? <span className="chat-google__empty">—</span>)
+              )}
+            </Field>
+          ))}
+        </dl>
         {preview.current === null ? (
           <p className="chat-approval__count">{t("chat.approval.google.currentUnknown")}</p>
         ) : null}
