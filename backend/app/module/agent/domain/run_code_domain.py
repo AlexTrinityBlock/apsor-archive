@@ -99,7 +99,9 @@ def run_code_description(limits: CodeLimits, search_limit: int = 10) -> str:
         'tools = await get_tools(["read_file"])\n'
         'print(tools[0]["parameters"])\n'
         'text = await call_tool("read_file", {"file_id": 12})\n'
-        "print(text[:3000])\n"
+        "import re\n"
+        'hits = [line for line in text.splitlines() if re.search(r"budget|\\d{4}-\\d{2}", line)]\n'
+        "print(hits[:20])\n"
         "\n"
         "Independent calls run together with asyncio.gather(...). print() only what "
         "you need: filter large results in code (re, fields) rather than printing "
