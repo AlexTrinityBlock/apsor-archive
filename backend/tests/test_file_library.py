@@ -37,7 +37,7 @@ ODS_MIME = "application/vnd.oasis.opendocument.spreadsheet"
 PPTX_MIME = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
 _ODS_MANIFEST_XML = (
     b'<?xml version="1.0" encoding="UTF-8"?>'
-    b'<manifest:manifest '
+    b"<manifest:manifest "
     b'xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" '
     b'manifest:version="1.2">'
     b'<manifest:file-entry manifest:full-path="/" '
@@ -1094,7 +1094,7 @@ def test_spreadsheet_ods_upload_extracts_table(client: TestClient) -> None:
     """A pretty-printed ODS uploads, extracts its table, and keeps its bytes."""
     content_xml = (
         '<?xml version="1.0" encoding="UTF-8"?>'
-        '<office:document-content '
+        "<office:document-content "
         'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" '
         'xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" '
         'xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" '
@@ -1140,9 +1140,7 @@ def test_spreadsheet_ods_upload_extracts_table(client: TestClient) -> None:
         params={"chunk_range": 25},
     )
     assert chunk_window.status_code == 200, chunk_window.text
-    extracted_text = "\n".join(
-        chunk["content"] for chunk in chunk_window.json()["chunks"]
-    )
+    extracted_text = "\n".join(chunk["content"] for chunk in chunk_window.json()["chunks"])
     assert "## Sheet: 預算" in extracted_text
     assert "貓咪點心獨特值" in extracted_text
 
@@ -1165,7 +1163,7 @@ def test_spreadsheet_ods_repeated_empty_row_is_accepted() -> None:
     """LibreOffice's million-row empty padding is not a declared-grid bomb."""
     content_xml = (
         b'<?xml version="1.0" encoding="UTF-8"?>'
-        b'<office:document-content '
+        b"<office:document-content "
         b'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" '
         b'xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" '
         b'xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" '
@@ -1202,7 +1200,7 @@ def test_spreadsheet_ods_repeated_row_with_content_is_rejected() -> None:
     """A repeated row that actually carries a value remains a declared bomb."""
     content_xml = (
         b'<?xml version="1.0" encoding="UTF-8"?>'
-        b'<office:document-content '
+        b"<office:document-content "
         b'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" '
         b'xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" '
         b'xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" '
@@ -1244,9 +1242,7 @@ def test_pptx_upload_extracts_slides_tables_and_notes(client: TestClient) -> Non
         params={"chunk_range": 25},
     )
     assert chunk_window.status_code == 200, chunk_window.text
-    extracted_text = "\n".join(
-        chunk["content"] for chunk in chunk_window.json()["chunks"]
-    )
+    extracted_text = "\n".join(chunk["content"] for chunk in chunk_window.json()["chunks"])
     assert "[Slide 1]" in extracted_text
     assert "[Slide 2]" in extracted_text
     assert "Quarterly review of the workshop budget" in extracted_text
@@ -1421,7 +1417,7 @@ def test_spreadsheet_rejects_unsafe_or_unsupported_files(client: TestClient) -> 
     # this archive. The guard rejects the declared grid before allocation.
     repeated_content = (
         b'<?xml version="1.0" encoding="UTF-8"?>'
-        b'<office:document-content '
+        b"<office:document-content "
         b'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" '
         b'xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" '
         b'xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" '

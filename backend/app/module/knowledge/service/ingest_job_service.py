@@ -390,9 +390,7 @@ class IngestJobService:
         """
         try:
             base_file_id = await self._enqueue_base(staged.path)
-            target_file_id = (
-                await self.repository.reserve_file_id() if reserve_file_id else None
-            )
+            target_file_id = await self.repository.reserve_file_id() if reserve_file_id else None
         except Exception:
             await self.discard_staged(staged)
             raise
@@ -888,9 +886,7 @@ class IngestWorker:
         runtime = self._runtime()
         stale_before = utcnow() - timedelta(seconds=self.stale_seconds)
         async with maintenance_session(self.session_factory) as session:
-            stale_jobs = await IngestJobRepository(session).list_stale(
-                stale_before=stale_before
-            )
+            stale_jobs = await IngestJobRepository(session).list_stale(stale_before=stale_before)
             stale = [(job.id, job.user_id, job.file_id) for job in stale_jobs]
         for job_id, user_id, file_id in stale:
             if file_id is None:
@@ -1241,9 +1237,7 @@ class IngestWorker:
             return
         try:
             await asyncio.wait_for(
-                self.progress_bus.publish(
-                    IngestProgressEventSchema.model_validate(schema)
-                ),
+                self.progress_bus.publish(IngestProgressEventSchema.model_validate(schema)),
                 timeout=PROGRESS_PUBLISH_TIMEOUT_SECONDS,
             )
         except Exception as exc:
@@ -1416,9 +1410,7 @@ class IngestWorker:
                     expected_current_file_id=expected_current_file_id,
                     staging_token=attempt_token,
                     expected_base=(
-                        PublishBase(job.base_file_id)
-                        if job.base_known and source is None
-                        else None
+                        PublishBase(job.base_file_id) if job.base_known and source is None else None
                     ),
                 )
                 ready_job = await IngestJobRepository(session, user_id).get(job_id)

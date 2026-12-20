@@ -268,11 +268,7 @@ class DeepSeekClient:
         body: bytes,
     ) -> bool:
         """Return whether a 400 rejected ``reasoning_effort``, not something else."""
-        return (
-            status_code == 400
-            and "reasoning_effort" in payload
-            and b"reasoning" in body.lower()
-        )
+        return status_code == 400 and "reasoning_effort" in payload and b"reasoning" in body.lower()
 
     def _without_effort(self, payload: dict[str, Any]) -> dict[str, Any]:
         """Remember the rejection and return the payload without the effort."""
@@ -597,9 +593,7 @@ class DeepSeekClient:
         if tools:
             payload["tools"] = tools
             payload["tool_choice"] = "auto"
-        should_stream = (
-            stream or on_text_delta is not None or on_reasoning_delta is not None
-        )
+        should_stream = stream or on_text_delta is not None or on_reasoning_delta is not None
         payload["stream"] = should_stream
         if should_stream:
             payload["stream_options"] = {"include_usage": True}
@@ -1693,9 +1687,7 @@ def _json_type_detail(value: object) -> str:
         kind = "number"
     else:
         kind = type(value).__name__
-    return _bounded_argument_detail(
-        f"Tool arguments must be a JSON object, got {kind}."
-    )
+    return _bounded_argument_detail(f"Tool arguments must be a JSON object, got {kind}.")
 
 
 def _bounded_argument_detail(detail: str) -> str:

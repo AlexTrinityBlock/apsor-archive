@@ -254,8 +254,13 @@ def build_raw_message(
     cc: Sequence[str] | None = None,
     in_reply_to: str | None = None,
     references: str | None = None,
+    html: bool = False,
 ) -> str:
-    """The base64url RFC 5322 message the Gmail API's ``raw`` field takes."""
+    """The base64url RFC 5322 message the Gmail API's ``raw`` field takes.
+
+    An HTML body goes out as ``multipart/alternative``: a plain-text copy
+    converted from it, then the HTML itself.
+    """
     to_addresses = _addresses(to)
     if not to_addresses:
         raise MessageInputError("At least one recipient is required.")
@@ -272,7 +277,11 @@ def build_raw_message(
             if "\r" in value or "\n" in value:
                 raise MessageInputError("A threading header must be one line.")
             message[name] = value
-    message.set_content(body)
+    if html:
+        message.set_content(html_to_text(body))
+        message.add_alternative(body, subtype="html")
+    else:
+        message.set_content(body)
     return base64.urlsafe_b64encode(message.as_bytes()).decode("ascii")
 
 

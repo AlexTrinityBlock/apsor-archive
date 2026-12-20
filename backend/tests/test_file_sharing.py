@@ -251,15 +251,23 @@ def test_share_policies_need_the_scope_and_never_allow_writes(
         ).scalar_one()
         assert unscoped == 0
         connection.execute(text("SELECT set_config('app.share_scope', 'recipient', true)"))
-        visible = connection.execute(
-            text("SELECT id FROM file WHERE user_id = :owner"), {"owner": alice.user_id}
-        ).scalars().all()
+        visible = (
+            connection.execute(
+                text("SELECT id FROM file WHERE user_id = :owner"), {"owner": alice.user_id}
+            )
+            .scalars()
+            .all()
+        )
         assert visible == [shared["id"]]
         # Only the shared file's chunks are readable (shared search).
-        chunk_sources = connection.execute(
-            text("SELECT DISTINCT source_id FROM chunk WHERE user_id = :owner"),
-            {"owner": alice.user_id},
-        ).scalars().all()
+        chunk_sources = (
+            connection.execute(
+                text("SELECT DISTINCT source_id FROM chunk WHERE user_id = :owner"),
+                {"owner": alice.user_id},
+            )
+            .scalars()
+            .all()
+        )
         assert chunk_sources == [shared["id"]]
         changed = connection.execute(
             text("UPDATE file SET file_name = 'x.md' WHERE id = :id"), {"id": shared["id"]}
@@ -339,9 +347,7 @@ def test_owner_folder_zip_and_own_copy_and_rename(
     missing = alice.client.get("/api/v1/folders/download", params={"path": "/nope"})
     assert missing.status_code == 404
 
-    copy = alice.client.post(
-        f"/api/v1/files/{note['id']}/copy", json={"path": "/box/a (copy).md"}
-    )
+    copy = alice.client.post(f"/api/v1/files/{note['id']}/copy", json={"path": "/box/a (copy).md"})
     assert copy.status_code == 201, copy.text
     renamed = alice.client.post(
         f"/api/v1/files/{note['id']}/rename", json={"file_name": "renamed.md"}

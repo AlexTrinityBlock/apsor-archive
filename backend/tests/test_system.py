@@ -376,9 +376,7 @@ def test_health_gzip_and_cache_invalidation(anonymous_client: TestClient) -> Non
 
     # Removing one row from the chain closes the priority gap and promotes the
     # remaining row to primary.
-    removed = client.post(
-        f"/api/v1/settings/providers/chat/{first_id}/deactivate"
-    )
+    removed = client.post(f"/api/v1/settings/providers/chat/{first_id}/deactivate")
     assert removed.status_code == 200, removed.text
     removed_chat = _capability(removed.json(), "chat")
     assert removed_chat["active"]["id"] == second_id

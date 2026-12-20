@@ -755,8 +755,8 @@ your normal Librarian access settings.
 |---|---|---|
 | `gmail_search` | `query` (Gmail search syntax, up to 500 characters, empty lists the newest); `max_results` (1-25, default 10); `page_token` | Message ids with sender, subject, date, snippet, and labels, one page at a time |
 | `gmail_read` | `message_id` | Headers, the plain-text body (HTML converted, up to 20,000 characters, flagged when cut), and the attachment list |
-| `gmail_draft` | `to`, `cc`, `subject`, `body`, `reply_to_message_id`; `draft_id` to replace a draft | Creates or replaces a draft. Nothing is sent; a reply draft stays in its thread |
-| `gmail_send` | `to`, `cc`, `subject`, `body`; or `reply_to_message_id`; or `forward_message_id` (`body` is the note); or `draft_id` alone | Sends a new message, a threaded reply, a forward of the text, or a saved draft. At most 50 recipients. Attachments are not forwarded and the result says so |
+| `gmail_draft` | `to`, `cc`, `subject`, `body` (`html: true` for an HTML body), `reply_to_message_id`; `draft_id` to replace a draft | Creates or replaces a draft. Nothing is sent; a reply draft stays in its thread |
+| `gmail_send` | `to`, `cc`, `subject`, `body` (`html: true` for an HTML body); or `reply_to_message_id`; or `forward_message_id` (`body` is the note); or `draft_id` alone | Sends a new message, a threaded reply, a forward of the text, or a saved draft. An HTML body goes out with a plain-text copy; a forward's note stays plain text. At most 50 recipients. Attachments are not forwarded and the result says so |
 | `gmail_modify` | `message_id`; `add_labels`, `remove_labels` (up to 20 each) | Archive (remove `INBOX`), mark read or unread, star, or apply a label by name |
 | `gmail_trash` | `message_id` | Moves one message to Gmail's Trash, which Gmail empties after 30 days. Nothing is deleted for good |
 | `calendar_list_events` | `time_min`, `time_max`, `query`, `calendar_id` (default `primary`); `max_results` (1-50, default 20); `page_token` | Events in time order from now unless a window is given; recurring events appear one by one |

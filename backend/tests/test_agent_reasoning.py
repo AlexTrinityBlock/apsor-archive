@@ -102,9 +102,7 @@ def test_deepseek_non_streaming_captures_reasoning_and_usage(
         ),
     )
 
-    result = asyncio.run(
-        _deepseek_client().complete_chat([{"role": "user", "content": "Hi"}], [])
-    )
+    result = asyncio.run(_deepseek_client().complete_chat([{"role": "user", "content": "Hi"}], []))
 
     assert result.text == "Answer"
     assert result.reasoning == "Think first."
@@ -176,9 +174,7 @@ def test_deepseek_without_reasoning_stays_empty(
         lambda request: httpx2.Response(200, json=_deepseek_body()),
     )
 
-    result = asyncio.run(
-        _deepseek_client().complete_chat([{"role": "user", "content": "Hi"}], [])
-    )
+    result = asyncio.run(_deepseek_client().complete_chat([{"role": "user", "content": "Hi"}], []))
 
     assert result.reasoning == ""
     assert "reasoning_tokens" not in result.usage
@@ -203,10 +199,7 @@ def _message_body(content: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def _sse(events: list[tuple[str, dict[str, Any]]]) -> str:
-    return "".join(
-        f"event: {name}\ndata: {json.dumps(payload)}\n\n"
-        for name, payload in events
-    )
+    return "".join(f"event: {name}\ndata: {json.dumps(payload)}\n\n" for name, payload in events)
 
 
 def test_anthropic_non_streaming_captures_thinking_blocks(
@@ -229,9 +222,7 @@ def test_anthropic_non_streaming_captures_thinking_blocks(
 
     install_anthropic_transport(monkeypatch, handler)
 
-    result = asyncio.run(
-        _anthropic_client().complete_chat([{"role": "user", "content": "Hi"}], [])
-    )
+    result = asyncio.run(_anthropic_client().complete_chat([{"role": "user", "content": "Hi"}], []))
 
     assert result.text == "Answer"
     assert result.reasoning == "Consider it."
@@ -365,12 +356,8 @@ def _new_conversation(client: TestClient, title: str) -> int:
 
 
 def _assistant_entries(client: TestClient, conversation_id: int) -> list[Any]:
-    detail = client.get(
-        f"/api/v1/agent/conversations/{conversation_id}"
-    ).json()
-    return [
-        entry for entry in detail["entries"] if entry["kind"] == "pi.assistant"
-    ]
+    detail = client.get(f"/api/v1/agent/conversations/{conversation_id}").json()
+    return [entry for entry in detail["entries"] if entry["kind"] == "pi.assistant"]
 
 
 def test_reasoning_stream_event_precedes_text_and_is_persisted(
@@ -405,10 +392,7 @@ def test_reasoning_stream_event_precedes_text_and_is_persisted(
     reasoning_index = body.index("event: reasoning_delta")
     text_index = body.index("event: message_delta")
     assert reasoning_index < text_index
-    assert (
-        'event: reasoning_delta\ndata: {"entry_id":null,"delta":"先確認問題，再計算。"}'
-        in body
-    )
+    assert 'event: reasoning_delta\ndata: {"entry_id":null,"delta":"先確認問題，再計算。"}' in body
     message_delta_line = next(
         line
         for line in body.splitlines()
@@ -418,8 +402,7 @@ def test_reasoning_stream_event_precedes_text_and_is_persisted(
     message_end = next(
         line
         for line in body.splitlines()
-        if line.startswith('data: {"entry_id":')
-        and '"finish_reason":"stop"' in line
+        if line.startswith('data: {"entry_id":') and '"finish_reason":"stop"' in line
     )
     payload = json.loads(message_end.removeprefix("data: "))
     assert set(payload) == {"entry_id", "usage", "finish_reason"}

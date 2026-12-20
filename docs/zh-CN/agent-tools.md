@@ -734,8 +734,8 @@
 |---|---|---|
 | `gmail_search` | `query`（Gmail 搜索语法，最多 500 字符，留空列出最新邮件）；`max_results`（1-25，默认 10）；`page_token` | 一次一页，返回邮件 id 与发件人、主题、日期、摘要与标签 |
 | `gmail_read` | `message_id` | 标头、纯文本正文（HTML 已转换，最多 20,000 字符，被截断时会标示）与附件列表 |
-| `gmail_draft` | `to`、`cc`、`subject`、`body`、`reply_to_message_id`；`draft_id` 用来替换草稿 | 创建或替换草稿。不会发送；回复草稿会留在原会话 |
-| `gmail_send` | `to`、`cc`、`subject`、`body`；或 `reply_to_message_id`；或 `forward_message_id`（`body` 为附言）；或单独的 `draft_id` | 发送新邮件、会话内回复、转发文本，或已存的草稿。最多 50 位收件人。附件不会转发，结果会注明 |
+| `gmail_draft` | `to`、`cc`、`subject`、`body`（HTML 正文加 `html: true`）、`reply_to_message_id`；`draft_id` 用来替换草稿 | 创建或替换草稿。不会发送；回复草稿会留在原会话 |
+| `gmail_send` | `to`、`cc`、`subject`、`body`（HTML 正文加 `html: true`）；或 `reply_to_message_id`；或 `forward_message_id`（`body` 为附言）；或单独的 `draft_id` | 发送新邮件、会话内回复、转发文本，或已存的草稿。HTML 正文会附上一份纯文本版本一起发送；转发的附言保持纯文本。最多 50 位收件人。附件不会转发，结果会注明 |
 | `gmail_modify` | `message_id`；`add_labels`、`remove_labels`（各最多 20 个） | 归档（移除 `INBOX`）、标为已读或未读、加星标，或按名称应用标签 |
 | `gmail_trash` | `message_id` | 把一封邮件移到 Gmail 废纸篓，Gmail 会在 30 天后清空。不会永久删除任何东西 |
 | `calendar_list_events` | `time_min`、`time_max`、`query`、`calendar_id`（默认 `primary`）；`max_results`（1-50，默认 20）；`page_token` | 按时间顺序列出活动，除非指定范围，否则从现在起算；周期性活动逐一列出 |

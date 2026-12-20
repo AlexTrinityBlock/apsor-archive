@@ -320,17 +320,13 @@ def test_chat_400_max_tokens_retries_once_without_the_cap(
     _install_fake_client(monkeypatch, responses, requests)
     client = _chat_client(chat_max_tokens=20_000)
 
-    first = asyncio.run(
-        client.complete_chat([{"role": "user", "content": "First"}], [])
-    )
+    first = asyncio.run(client.complete_chat([{"role": "user", "content": "First"}], []))
     assert first.text == "First answer."
     assert "max_tokens" in requests[0]
     assert "max_tokens" not in requests[1]
     assert client.max_output_tokens == 0
 
-    second = asyncio.run(
-        client.complete_chat([{"role": "user", "content": "Second"}], [])
-    )
+    second = asyncio.run(client.complete_chat([{"role": "user", "content": "Second"}], []))
     assert second.text == "Second answer."
     assert len(requests) == 3
     assert "max_tokens" not in requests[2]
@@ -391,9 +387,7 @@ def test_other_400_responses_are_not_retried(
     client = _chat_client(chat_max_tokens=20_000)
 
     with pytest.raises(AiProviderError) as raised:
-        asyncio.run(
-            client.complete_chat([{"role": "user", "content": "Fail"}], [])
-        )
+        asyncio.run(client.complete_chat([{"role": "user", "content": "Fail"}], []))
 
     assert raised.value.status_code == 400
     assert len(requests) == 1
@@ -423,8 +417,7 @@ def test_tool_arguments_accept_only_trailing_closing_brackets() -> None:
         ),
         "truncated object": (
             '{"title":"sphere"',
-            "Tool arguments are not valid JSON: Expecting ',' delimiter at line 1 "
-            "column 18.",
+            "Tool arguments are not valid JSON: Expecting ',' delimiter at line 1 column 18.",
         ),
         "non-object prefix": (
             '"sphere"}}',
@@ -441,9 +434,7 @@ def test_tool_argument_errors_are_specific_and_bounded() -> None:
     """JSON syntax and non-object failures name the problem, not the payload."""
     parsed, error = _parse_arguments('{"title": "sphere", "figure": }')
     assert parsed == {}
-    assert error == (
-        "Tool arguments are not valid JSON: Expecting value at line 1 column 31."
-    )
+    assert error == ("Tool arguments are not valid JSON: Expecting value at line 1 column 31.")
     assert "sphere" not in error
 
     non_objects = {

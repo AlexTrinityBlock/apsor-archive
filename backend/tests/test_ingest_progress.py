@@ -182,9 +182,7 @@ def _event_from_job(
     **overrides: Any,
 ) -> IngestProgressEventSchema:
     base = IngestProgressEventSchema.model_validate(job)
-    return IngestProgressEventSchema.model_validate(
-        {**base.model_dump(), **overrides}
-    )
+    return IngestProgressEventSchema.model_validate({**base.model_dump(), **overrides})
 
 
 def test_progress_tracker_versions_and_clamping() -> None:
@@ -319,9 +317,7 @@ def test_pdf_vision_reports_after_each_page(monkeypatch: pytest.MonkeyPatch) -> 
     )
 
     async def scenario() -> str:
-        text_value, _summary, _tags, _doc_type, _prompt = await service._vision_pdf(
-            b"pdf"
-        )
+        text_value, _summary, _tags, _doc_type, _prompt = await service._vision_pdf(b"pdf")
         return text_value
 
     assert asyncio.run(scenario()).startswith("## Visible text")
@@ -772,9 +768,7 @@ def test_sse_route_uses_stateless_auth_without_request_session(
                 yield route
 
     route = next(
-        route
-        for route in iter_routes(client.app.routes)
-        if getattr(route, "path", None) == path
+        route for route in iter_routes(client.app.routes) if getattr(route, "path", None) == path
     )
 
     def collect_calls(dependant: Any) -> set[Any]:

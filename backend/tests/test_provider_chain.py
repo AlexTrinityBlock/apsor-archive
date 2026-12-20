@@ -81,9 +81,7 @@ def test_create_and_activate_append_and_renumber(client: TestClient) -> None:
     assert chat["active"]["id"] == third_id
 
     # Per-row deactivation closes the gap without disturbing the rest.
-    removed = client.post(
-        f"/api/v1/settings/providers/chat/{first_id}/deactivate"
-    )
+    removed = client.post(f"/api/v1/settings/providers/chat/{first_id}/deactivate")
     assert removed.status_code == 200, removed.text
     chat = _capability(removed.json(), "chat")
     assert _active_ids(chat) == [third_id, second_id]
@@ -196,9 +194,7 @@ def test_embedding_chain_requires_one_model_and_dimension(client: TestClient) ->
     assert saved_mismatch.status_code == 200, saved_mismatch.text
     group = _capability(saved_mismatch.json(), "embedding")
     mismatch_id = _row_id(group, "saved different model")
-    rejected = client.post(
-        f"/api/v1/settings/providers/embedding/{mismatch_id}/activate"
-    )
+    rejected = client.post(f"/api/v1/settings/providers/embedding/{mismatch_id}/activate")
     assert rejected.status_code == 422, rejected.text
     assert rejected.json()["error"] == "invalid_provider_config"
     group = _capability(client.get("/api/v1/settings/providers").json(), "embedding")

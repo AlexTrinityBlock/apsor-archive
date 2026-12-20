@@ -66,7 +66,7 @@ _TOOLS_V23: list[dict[str, Any]] = [
 _OLD_LORE_BLOCK = (
     '<librarian_memories conversations_together="2" days_known="0" '
     'first_met="2026-11-27" moment="story"><guidance moment="story">A memory of '
-    "your own came to mind.</guidance><librarian_memory id=\"vellum-003\" "
+    'your own came to mind.</guidance><librarian_memory id="vellum-003" '
     'weight="everyday" moment="story">The violet &amp; the crack.</librarian_memory>'
     "</librarian_memories>"
 )
@@ -81,7 +81,7 @@ _OLD_RECALL_RESULT = (
 # known_by, under its shared world-NNN id.
 _V24_LORE_BLOCK = (
     '<librarian_memories owner="Vellum" moment="topical"><guidance moment="topical">'
-    "These are your own memories.</guidance><librarian_memory id=\"world-031\" "
+    'These are your own memories.</guidance><librarian_memory id="world-031" '
     'weight="past" moment="topical" memory_kind="world">The Vespers rang once.'
     "</librarian_memory></librarian_memories>"
 )
@@ -98,7 +98,7 @@ _V24_SELF_TIMELINE = (
     'lore_total="1" lore_listed="1" lore_truncated="false"><librarian_memory '
     'id="world-031" memory_kind="world_knowledge" weight="past" '
     'known_by="every librarian" archive_years="0-212">The Vespers rang once.'
-    '</librarian_memory></lore_timeline><dated_memories window_start='
+    "</librarian_memory></lore_timeline><dated_memories window_start="
     '"2026-11-22T00:00:00+00:00" window_end="2026-11-29T00:00:00+00:00" '
     'dated_memory_count="0"></dated_memories></self_timeline>'
 )

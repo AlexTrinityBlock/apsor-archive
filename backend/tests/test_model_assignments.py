@@ -84,11 +84,7 @@ def _create_chat_row(
         body["api_key"] = api_key
     response = client.post("/api/v1/settings/providers/chat", json=body)
     assert response.status_code == 200, response.text
-    chat = next(
-        group
-        for group in response.json()["capabilities"]
-        if group["capability"] == "chat"
-    )
+    chat = next(group for group in response.json()["capabilities"] if group["capability"] == "chat")
     return int(next(item["id"] for item in chat["providers"] if item["label"] == label))
 
 
@@ -242,8 +238,12 @@ def test_assignment_uses_the_endpoint_model_and_effort(
     client.app.state.provider_probe = probe
     primary_id = _create_chat_row(client, label="primary", effort="max")
     auxiliary_id = _create_chat_row(
-        client, label="auxiliary", model="my-gateway-model", effort=None,
-        provider="openai-compatible", base_url="https://llm.example.com/v1",
+        client,
+        label="auxiliary",
+        model="my-gateway-model",
+        effort=None,
+        provider="openai-compatible",
+        base_url="https://llm.example.com/v1",
     )
     probe.calls.clear()
     target: UserClient = user_client_factory()
@@ -267,7 +267,11 @@ def test_assignment_uses_the_endpoint_model_and_effort(
     # Both endpoints passed their save-time test; no provider is called again.
     assert probe.calls == []
     assert _stored_assignment(owner_engine, target.user_id) == (
-        primary_id, auxiliary_id, None, None, None,
+        primary_id,
+        auxiliary_id,
+        None,
+        None,
+        None,
     )
 
 
@@ -521,9 +525,7 @@ def test_endpoint_and_catalog_listings_never_expose_keys_or_full_urls(
     endpoints = client.get("/api/v1/chat-endpoints")
     assert endpoints.status_code == 200, endpoints.text
     assert secret not in endpoints.text
-    item = next(
-        entry for entry in endpoints.json()["items"] if entry["id"] == row_id
-    )
+    item = next(entry for entry in endpoints.json()["items"] if entry["id"] == row_id)
     assert item["key_source"] == "database"
     assert item["configured"] is True
     assert item["verified_at"] is not None

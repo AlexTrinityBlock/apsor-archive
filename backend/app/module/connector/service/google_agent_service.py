@@ -251,6 +251,7 @@ class GoogleAgentService:
         to: Sequence[str] | None,
         subject: str | None,
         body: str,
+        html: bool,
         cc: Sequence[str] | None,
         reply_to_message_id: str | None,
         forward_message_id: str | None,
@@ -288,6 +289,7 @@ class GoogleAgentService:
                 cc=recipients(cc),
                 in_reply_to=in_reply_to,
                 references=references,
+                html=html,
             )
         except MessageInputError as exc:
             raise GoogleInvalidRequestError(str(exc)) from None
@@ -299,6 +301,7 @@ class GoogleAgentService:
         to: Sequence[str] | None,
         subject: str | None,
         body: str,
+        html: bool,
         cc: Sequence[str] | None,
         reply_to_message_id: str | None,
         draft_id: str | None,
@@ -309,6 +312,7 @@ class GoogleAgentService:
                 to=to,
                 subject=subject,
                 body=body,
+                html=html,
                 cc=cc,
                 reply_to_message_id=reply_to_message_id,
                 forward_message_id=None,
@@ -334,6 +338,7 @@ class GoogleAgentService:
         to: Sequence[str] | None,
         subject: str | None,
         body: str | None,
+        html: bool,
         cc: Sequence[str] | None,
         reply_to_message_id: str | None,
         forward_message_id: str | None,
@@ -352,6 +357,7 @@ class GoogleAgentService:
                 to=to,
                 subject=subject,
                 body=body or "",
+                html=html,
                 cc=cc,
                 reply_to_message_id=reply_to_message_id,
                 forward_message_id=forward_message_id,

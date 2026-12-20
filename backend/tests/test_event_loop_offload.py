@@ -82,9 +82,7 @@ def test_executor_runner_returns_what_inline_returns() -> None:
 
     async def both() -> tuple[Any, Any]:
         with ThreadPoolExecutor(max_workers=2) as pool:
-            pooled = await executor_cpu_runner(pool)(
-                rerank_candidates, order, texts, terms, k=60.0
-            )
+            pooled = await executor_cpu_runner(pool)(rerank_candidates, order, texts, terms, k=60.0)
         return pooled, await run_inline(rerank_candidates, order, texts, terms, k=60.0)
 
     pooled, inline = asyncio.run(both())
@@ -105,9 +103,7 @@ def _per_character_normalize(value: str) -> str:
 
 
 def test_normalize_text_matches_the_per_character_loop() -> None:
-    every_character = "".join(
-        chr(code) for code in range(0x110000) if not 0xD800 <= code <= 0xDFFF
-    )
+    every_character = "".join(chr(code) for code in range(0x110000) if not 0xD800 <= code <= 0xDFFF)
     assert normalize_text(every_character) == _per_character_normalize(every_character)
     # Only the Basic Multilingual Plane is remembered: the table stays bounded.
     assert max(ngram._TERM_CHARACTERS) < 0x10000
