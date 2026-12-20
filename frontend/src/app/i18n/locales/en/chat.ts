@@ -506,7 +506,7 @@ export const chat = {
     outputTruncated: "Output was cut off at the limit.",
     running: "Running a program…",
     waiting: "Waiting for your approval",
-    ran: "Ran a program",
+    ran: "Tool call script",
     failed: "Program failed",
     callsOne: "· {count} tool call",
     callsOther: "· {count} tool calls",

@@ -488,7 +488,7 @@ export const chat = {
     outputTruncated: "輸出已在上限處截斷。",
     running: "正在執行程式…",
     waiting: "程式等待你的核准",
-    ran: "執行了程式",
+    ran: "工具調用指令",
     failed: "程式執行失敗",
     callsOne: "· 呼叫 {count} 個工具",
     callsOther: "· 呼叫 {count} 個工具",
