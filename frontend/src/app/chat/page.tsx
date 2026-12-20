@@ -99,6 +99,8 @@ import {
   type ChatStreamView,
   type StreamOutcome,
 } from "./hook/useChatStream";
+import { createStreamView } from "./hook/stream-reducer";
+import { useConversationView } from "./hook/useConversationView";
 import { useStickToBottom } from "./hook/useStickToBottom";
 import { useScheduleConversations } from "./hook/useScheduleConversations";
 import { expiredApprovalKey } from "./schedule";
@@ -113,7 +115,11 @@ import { draftArgumentsLength } from "./tool-draft";
 import { buildMemoryTitles } from "./memory-titles";
 import { splitLiveApprovals } from "./live-approvals";
 import { shouldAttach } from "./attach-machine";
-import { invalidateConversation, invalidateConversationList } from "./query";
+import {
+  invalidateConversation,
+  invalidateConversationList,
+  seedNewConversation,
+} from "./query";
 import { CONVERSATION_LIST_POLL_MS } from "./live-sync";
 import { useConversationLiveSync } from "./hook/useConversationLiveSync";
 import {
@@ -428,6 +434,10 @@ export function ChatPage() {
   const attachmentKey = useRef(0);
   const [lastError, setLastError] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
+  // The first message of a new chat, shown at once while the conversation is
+  // being created; the new conversation's page then streams the turn.
+  const [pendingFirstTurn, setPendingFirstTurn] =
+    useState<ChatStreamView | null>(null);
   const [restoring, setRestoring] = useState(false);
   const [historyStateId, setHistoryStateId] = useState<number | null>(null);
   const [historyEntries, setHistoryEntries] = useState<AgentEntrySchema[]>([]);
@@ -529,22 +539,28 @@ export function ChatPage() {
     { query: { refetchInterval: CONVERSATION_LIST_POLL_MS } },
   );
   const refetchConversations = conversationsQuery.refetch;
+  // Opening a conversation is one `/view` request that seeds the detail,
+  // active run, approvals, and web sources caches below. Those queries wait
+  // for it, then refresh one by one (after a turn, an approval, a poll).
+  const view = useConversationView(conversationId, PAGE_SIZE);
+  const opened = view.opened;
   const conversationQuery = useGetAgentConversation(
     conversationId ?? 0,
     { limit: PAGE_SIZE },
     {
       query: {
-        enabled: conversationId !== null,
+        enabled: opened,
         retry: false,
       },
     },
   );
+  const conversationLoading = conversationQuery.isLoading || view.loading;
   const approvalsQuery = useListAgentApprovals(
     conversationId ?? 0,
     { status: "pending" },
     {
       query: {
-        enabled: conversationId !== null,
+        enabled: opened,
         retry: false,
       },
     },
@@ -559,7 +575,7 @@ export function ChatPage() {
     { status: "expired" },
     {
       query: {
-        enabled: conversationId !== null,
+        enabled: opened,
         retry: false,
       },
     },
@@ -882,15 +898,32 @@ export function ChatPage() {
       undefined,
       routeDraft.attachments,
     );
+    // The message request is already on its way; the rail learns of the new
+    // conversation after it, never ahead of it.
+    void invalidateConversationList(queryClient);
   }, [
     clearComposerAttachments,
     conversationId,
     location.pathname,
     location.state,
     navigate,
+    queryClient,
     setDraft,
     start,
   ]);
+
+  const routeDraftStream = useMemo(() => {
+    const routeDraft =
+      conversationId === null ? null : readRouteDraft(location.state);
+    return routeDraft && conversationId !== null
+      ? createStreamView(
+          conversationId,
+          routeDraft.content,
+          routeDraft.attachments,
+          null,
+        )
+      : null;
+  }, [conversationId, location.state]);
 
   const conversation = conversationQuery.data ?? null;
 
@@ -898,6 +931,7 @@ export function ChatPage() {
   // activity reach the open page by polling while it is visible.
   const activeRun = useConversationLiveSync({
     conversationId,
+    opened,
     streaming: isStreaming,
     conversation,
     conversationUpdatedAt: conversationQuery.dataUpdatedAt,
@@ -951,7 +985,7 @@ export function ChatPage() {
   // `[web:wN]` chips resolve from the conversation's numbered web pages; the
   // loaded and live tool results fill gaps (forks, or a run still streaming).
   const webSourcesQuery = useListAgentWebSources(conversationId ?? 0, {
-    query: { enabled: conversationId !== null, staleTime: 30_000, retry: false },
+    query: { enabled: opened, staleTime: 30_000, retry: false },
   });
   const liveTools = liveToolsFor(stream, conversationId);
   const webSources = useMemo(
@@ -1299,6 +1333,12 @@ export function ChatPage() {
         return;
       }
       setCreating(true);
+      // The message shows at once, like every later one; the text comes back
+      // to the composer if the conversation cannot be created.
+      setPendingFirstTurn(
+        createStreamView(0, trimmed, readyAttachments, null),
+      );
+      setDraft("");
       try {
         const created = await createConversation.mutateAsync({
           data: {
@@ -1309,17 +1349,20 @@ export function ChatPage() {
             locale,
           },
         });
-        await invalidateConversationList(queryClient);
-        setDraft("");
+        // A new conversation is empty: its page opens from these caches and
+        // sends the message without reading anything first.
+        seedNewConversation(queryClient, created, PAGE_SIZE);
         clearComposerAttachments();
         navigate(`/chat/${created.id}`, {
           replace: true,
           state: { draft: trimmed, attachments: readyAttachments },
         });
       } catch (error) {
+        setDraft(trimmed);
         setLastError(describeError(error));
       } finally {
         setCreating(false);
+        setPendingFirstTurn(null);
       }
       return;
     }
@@ -1609,6 +1652,9 @@ export function ChatPage() {
   // approval requested by the live run (a pending save_memory, for example)
   // belongs to that run's turn, so it follows the live user message and steps.
   const liveApprovals = splitLiveApprovals(pendingApprovals, stream);
+  // Until the route draft's turn starts (one effect later), the message it
+  // carries is already shown, so the bubble never blinks out on navigation.
+  const shownStream = stream ?? routeDraftStream;
   const liveTail = (
     <>
       <ApprovalStack
@@ -1617,9 +1663,9 @@ export function ChatPage() {
         archived={archived}
         onResolve={handleResolveApproval}
       />
-      {stream ? (
+      {shownStream ? (
         <StreamingTurn
-          stream={stream}
+          stream={shownStream}
           memoryTitles={memoryTitles}
           selectedTraceId={pinnedId}
           onSelectTrace={handleSelectTrace}
@@ -1659,6 +1705,20 @@ export function ChatPage() {
       );
     }
     if (conversationId === null) {
+      if (pendingFirstTurn) {
+        return (
+          <StreamingTurn
+            stream={pendingFirstTurn}
+            memoryTitles={memoryTitles}
+            selectedTraceId={pinnedId}
+            onSelectTrace={handleSelectTrace}
+            onOpenCitation={handleOpenCitation}
+            onOpenResource={handleOpenResource}
+            expandedCompactions={expandedCompactions}
+            onCompactionExpandedChange={setCompactionExpanded}
+          />
+        );
+      }
       return (
         <ChatIntro
           onSuggestion={(text) => {
@@ -1669,7 +1729,7 @@ export function ChatPage() {
         />
       );
     }
-    if (conversationQuery.isLoading) {
+    if (conversationLoading) {
       // Render the live first turn instead of flashing the loading card.
       if (isLiveForThread(stream, conversationId, location.state)) {
         return liveTail;
@@ -1912,7 +1972,7 @@ export function ChatPage() {
             archived={archived}
             disabled={
               conversationId !== null &&
-              (conversationQuery.isLoading ||
+              (conversationLoading ||
                 conversationQuery.isError ||
                 waitingForApproval)
             }

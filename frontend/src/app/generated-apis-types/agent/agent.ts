@@ -31,6 +31,7 @@ import type {
   AgentConversationForkSchema,
   AgentConversationPatchSchema,
   AgentConversationSchema,
+  AgentConversationViewSchema,
   AgentEntryPageSchema,
   AgentEntrySchema,
   AgentHistoryMessageSchema,
@@ -46,6 +47,7 @@ import type {
   AgentTurnResultSchema,
   AgentWebSourceSchema,
   GetAgentConversationParams,
+  GetAgentConversationViewParams,
   HTTPValidationError,
   LibrarianAccessSchema,
   ListAgentApprovalsParams,
@@ -1749,7 +1751,126 @@ export const useMarkAgentConversationSeen = <TError = HTTPValidationError,
       > => {
       return useMutation(getMarkAgentConversationSeenMutationOptions(options), queryClient);
     }
-    export const getListAgentWebSourcesUrl = (conversationId: number,) => {
+    export const getGetAgentConversationViewUrl = (conversationId: number,
+    params?: GetAgentConversationViewParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/agent/conversations/${conversationId}/view?${stringifiedParams}` : `/api/v1/agent/conversations/${conversationId}/view`
+}
+
+/**
+ * Open a conversation in one request: detail, active run, approvals, web sources.
+ *
+ * Each field equals its own endpoint's response; those endpoints stay for
+ * targeted refreshes and polling.
+ * @summary Get Conversation View
+ */
+export const getAgentConversationView = async (conversationId: number,
+    params?: GetAgentConversationViewParams, options?: Parameters<typeof apiFetch>[1]): Promise<AgentConversationViewSchema> => {
+
+  return apiFetch<AgentConversationViewSchema>(getGetAgentConversationViewUrl(conversationId,params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetAgentConversationViewQueryKey = (conversationId: number,
+    params?: GetAgentConversationViewParams,) => {
+    return [
+    `/api/v1/agent/conversations/${conversationId}/view`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getGetAgentConversationViewQueryOptions = <TData = Awaited<ReturnType<typeof getAgentConversationView>>, TError = HTTPValidationError>(conversationId: number,
+    params?: GetAgentConversationViewParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAgentConversationView>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetAgentConversationViewQueryKey(conversationId,params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAgentConversationView>>> = ({ signal }) => getAgentConversationView(conversationId,params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: conversationId !== null && conversationId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAgentConversationView>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetAgentConversationViewQueryResult = NonNullable<Awaited<ReturnType<typeof getAgentConversationView>>>
+export type GetAgentConversationViewQueryError = HTTPValidationError
+
+
+export function useGetAgentConversationView<TData = Awaited<ReturnType<typeof getAgentConversationView>>, TError = HTTPValidationError>(
+ conversationId: number,
+    params: undefined |  GetAgentConversationViewParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAgentConversationView>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAgentConversationView>>,
+          TError,
+          Awaited<ReturnType<typeof getAgentConversationView>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetAgentConversationView<TData = Awaited<ReturnType<typeof getAgentConversationView>>, TError = HTTPValidationError>(
+ conversationId: number,
+    params?: GetAgentConversationViewParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAgentConversationView>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAgentConversationView>>,
+          TError,
+          Awaited<ReturnType<typeof getAgentConversationView>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetAgentConversationView<TData = Awaited<ReturnType<typeof getAgentConversationView>>, TError = HTTPValidationError>(
+ conversationId: number,
+    params?: GetAgentConversationViewParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAgentConversationView>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Get Conversation View
+ */
+
+export function useGetAgentConversationView<TData = Awaited<ReturnType<typeof getAgentConversationView>>, TError = HTTPValidationError>(
+ conversationId: number,
+    params?: GetAgentConversationViewParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAgentConversationView>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetAgentConversationViewQueryOptions(conversationId,params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export const getListAgentWebSourcesUrl = (conversationId: number,) => {
 
 
 

@@ -247,6 +247,7 @@ from app.module.agent.schema.agent_schema import (
     AgentConversationForkSchema,
     AgentConversationPatchSchema,
     AgentConversationSchema,
+    AgentConversationViewSchema,
     AgentEntryPageSchema,
     AgentEntrySchema,
     AgentMessageCreateSchema,
@@ -259,6 +260,7 @@ from app.module.agent.schema.agent_schema import (
     AgentToolSchema,
     AgentTurnResultSchema,
     AgentWebSourceSchema,
+    approval_list_response,
 )
 from app.module.agent.service.code_mode import (
     CallPlan,
@@ -812,6 +814,16 @@ class AgentService:
         *,
         limit: int,
     ) -> AgentConversationDetailSchema:
+        """Return the conversation and its newest entry page, read in one transaction."""
+        async with self.repository.read_scope():
+            return await self._conversation_detail(conversation_id, limit=limit)
+
+    async def _conversation_detail(
+        self,
+        conversation_id: int,
+        *,
+        limit: int,
+    ) -> AgentConversationDetailSchema:
         conversation = await self.repository.get_conversation(conversation_id)
         if conversation is None:
             raise AgentConversationNotFoundError(conversation_id)
@@ -839,6 +851,30 @@ class AgentService:
             last_page_context_key=last_page_context_key,
             compaction_run_statuses=await self._compaction_run_statuses(page.entries),
             active_run=await self._active_run_schema(conversation_id),
+        )
+
+    async def conversation_view(
+        self,
+        conversation_id: int,
+        *,
+        limit: int,
+    ) -> AgentConversationViewSchema:
+        """Compose what the chat page reads to open a conversation.
+
+        The same service reads the individual endpoints use, run inside one
+        owner-scoped read transaction instead of one transaction per read.
+        """
+        async with self.repository.read_scope():
+            conversation = await self.get_conversation(conversation_id, limit=limit)
+            pending = await self.list_approvals(conversation_id, status="pending")
+            expired = await self.list_approvals(conversation_id, status="expired")
+            web_sources = await self.list_web_sources(conversation_id)
+        return AgentConversationViewSchema(
+            conversation=conversation,
+            active_run=AgentActiveRunSchema(run=conversation.active_run),
+            pending_approvals=approval_list_response(pending),
+            expired_approvals=approval_list_response(expired),
+            web_sources=web_sources,
         )
 
     async def _active_run_schema(self, conversation_id: int) -> AgentRunSchema | None:

@@ -88,6 +88,11 @@ _CJK_CODE_RANGES = (
     (0x1B000, 0x1B16F),  # Kana Extended and Supplement
     (0x20000, 0x2FA1F),  # CJK Unified Ideographs Extension B-F
 )
+# The same ranges as one character class: the regex engine scans a long
+# serialized request in C instead of one Python call per character.
+_CJK_RUN_PATTERN = re.compile(
+    "[" + "".join(f"{chr(start)}-{chr(end)}" for start, end in _CJK_CODE_RANGES) + "]+"
+)
 # Fixed XML envelope sizes. The bounded path reserves these before spending the
 # remaining characters on the carry line and the summary items.
 # Pasted briefs and IME output may use full-width brackets around a token.
@@ -193,17 +198,6 @@ def estimate_messages_tokens(
     return _cjk_aware_token_estimate(serialized, chars_per_token) + image_tokens
 
 
-def _is_cjk_character(character: str) -> bool:
-    """Return whether one code point belongs to a CJK or fullwidth block."""
-    code = ord(character)
-    if code < 0x1100:
-        # Latin, digits, punctuation, and the JSON envelope are the common
-        # case; rejecting them before scanning the range table keeps a large
-        # ASCII request cheap.
-        return False
-    return any(start <= code <= end for start, end in _CJK_CODE_RANGES)
-
-
 def _cjk_aware_token_estimate(value: str, chars_per_token: float) -> int:
     """Estimate tokens from one serialized request using per-script density.
 
@@ -214,7 +208,7 @@ def _cjk_aware_token_estimate(value: str, chars_per_token: float) -> int:
     randomness. Only the input estimate changes; output-token character budgets
     still use ``_char_budget`` and the catalog ratio.
     """
-    cjk_chars = sum(1 for character in value if _is_cjk_character(character))
+    cjk_chars = sum(len(run) for run in _CJK_RUN_PATTERN.findall(value))
     if cjk_chars == 0:
         return math.ceil(len(value) / chars_per_token)
     other_chars = len(value) - cjk_chars

@@ -1,6 +1,7 @@
 """Consumer-owned persistence contract for the agent service."""
 
 from collections.abc import Sequence
+from contextlib import AbstractAsyncContextManager
 from datetime import datetime
 from typing import Any, Protocol
 from uuid import UUID
@@ -43,6 +44,10 @@ class AgentRepositoryProtocol(Protocol):
         provider_session_id: UUID,
         now: datetime,
     ) -> AgentConversationModel: ...
+
+    def read_scope(self) -> AbstractAsyncContextManager[None]:
+        """Share one owner-scoped read transaction across the reads inside it."""
+        ...
 
     async def get_conversation(
         self,

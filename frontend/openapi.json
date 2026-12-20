@@ -1048,6 +1048,39 @@
         "title": "AgentConversationSchema",
         "type": "object"
       },
+      "AgentConversationViewSchema": {
+        "description": "Everything the chat page reads to open a conversation, in one response.\n\nEach field is exactly what its own endpoint returns (``getAgentConversation``,\n``getAgentActiveRun``, ``listAgentApprovals`` with ``status=pending`` and\n``status=expired``, ``listAgentWebSources``), so a client can seed those\ncaches from it and keep refreshing them one by one.",
+        "properties": {
+          "active_run": {
+            "$ref": "#/components/schemas/AgentActiveRunSchema"
+          },
+          "conversation": {
+            "$ref": "#/components/schemas/AgentConversationDetailSchema"
+          },
+          "expired_approvals": {
+            "$ref": "#/components/schemas/ListResponseSchema_AgentApprovalSchema_"
+          },
+          "pending_approvals": {
+            "$ref": "#/components/schemas/ListResponseSchema_AgentApprovalSchema_"
+          },
+          "web_sources": {
+            "items": {
+              "$ref": "#/components/schemas/AgentWebSourceSchema"
+            },
+            "title": "Web Sources",
+            "type": "array"
+          }
+        },
+        "required": [
+          "conversation",
+          "active_run",
+          "pending_approvals",
+          "expired_approvals",
+          "web_sources"
+        ],
+        "title": "AgentConversationViewSchema",
+        "type": "object"
+      },
       "AgentEntryPageSchema": {
         "description": "Bidirectional pagination over the entry log.\n\nEntries are always returned in ascending id order. ``next_after_id`` walks\nforward, while ``previous_before_id`` walks backward into older entries.",
         "properties": {
@@ -20220,6 +20253,61 @@
           }
         },
         "summary": "Mark Seen",
+        "tags": [
+          "agent"
+        ]
+      }
+    },
+    "/api/v1/agent/conversations/{conversation_id}/view": {
+      "get": {
+        "description": "Open a conversation in one request: detail, active run, approvals, web sources.\n\nEach field equals its own endpoint's response; those endpoints stay for\ntargeted refreshes and polling.",
+        "operationId": "getAgentConversationView",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "conversation_id",
+            "required": true,
+            "schema": {
+              "title": "Conversation Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 200,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentConversationViewSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Conversation View",
         "tags": [
           "agent"
         ]

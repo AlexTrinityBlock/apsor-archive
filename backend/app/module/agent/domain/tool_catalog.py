@@ -6,8 +6,11 @@ request carries the current definitions (``latest_tool_definitions``), while
 the stored snapshot and the replayed history stay verbatim.
 """
 
+import json
 from collections.abc import Mapping
+from copy import deepcopy
 from dataclasses import dataclass
+from functools import cache
 from typing import Any, cast
 
 from pydantic import BaseModel
@@ -518,18 +521,16 @@ class ToolSpec:
     summary: str = ""
 
     def parameters(self, *, companion: bool = True) -> dict[str, Any]:
-        """Return a compact, deterministic JSON schema for the arguments."""
+        """Return a compact, deterministic JSON schema for the arguments.
+
+        Pydantic's schema generation is CPU-bound and its result depends only
+        on the model class and ``required_fields``, so it is computed once per
+        process and every caller gets its own copy of the same value.
+        """
         model = self.args_model
         if not companion and self.plain_args_model is not None:
             model = self.plain_args_model
-        schema = _inline_refs(_clean_schema(model.model_json_schema()))
-        if self.required_fields:
-            required = list(schema.get("required", []))
-            for field_name in self.required_fields:
-                if field_name not in required:
-                    required.append(field_name)
-            schema["required"] = required
-        return schema
+        return deepcopy(_parameters_schema(model, self.required_fields))
 
     def definition(self, *, companion: bool = True) -> dict[str, Any]:
         """Return one OpenAI-compatible function tool definition."""
@@ -1016,7 +1017,20 @@ def tool_definitions(*, companion: bool = False) -> list[dict[str, Any]]:
     then do the archive tools carry the ``scope`` argument. Retired tools are
     never offered.
     """
-    return [spec.definition(companion=companion) for spec in TOOL_SPECS if not spec.retired]
+    return cast(list[dict[str, Any]], json.loads(_tool_definitions_json(companion)))
+
+
+@cache
+def _tool_definitions_json(companion: bool) -> str:
+    """The definition list as JSON text, built once per process and flag.
+
+    Every caller decodes its own copy, which is cheaper than deep-copying
+    the nested schemas and yields exactly the same values in the same order.
+    """
+    return json.dumps(
+        [spec.definition(companion=companion) for spec in TOOL_SPECS if not spec.retired],
+        ensure_ascii=False,
+    )
 
 
 def latest_tool_definitions(
@@ -1068,6 +1082,22 @@ def display_arguments(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         "title": arguments.get("title"),
         "caption": arguments.get("caption"),
     }
+
+
+@cache
+def _parameters_schema(
+    model: type[BaseModel],
+    required_fields: tuple[str, ...],
+) -> dict[str, Any]:
+    """Build one tool's argument schema; cached, so callers must copy it."""
+    schema = _inline_refs(_clean_schema(model.model_json_schema()))
+    if required_fields:
+        required = list(schema.get("required", []))
+        for field_name in required_fields:
+            if field_name not in required:
+                required.append(field_name)
+        schema["required"] = required
+    return schema
 
 
 def _clean_schema(value: object, *, keep_keys: bool = False) -> Any:
