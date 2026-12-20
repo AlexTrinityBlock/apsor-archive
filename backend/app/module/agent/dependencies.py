@@ -90,6 +90,10 @@ from app.module.agent.protocol.wakeup_protocol import (
 )
 from app.module.agent.repository.agent_config_repository import AgentConfigRepository
 from app.module.agent.repository.agent_repository import AgentRepository
+from app.module.agent.repository.agent_schedule_repository import (
+    AgentScheduleQueueRepository,
+    AgentScheduleRepository,
+)
 from app.module.agent.repository.agent_wakeup_repository import (
     AgentRunQueueRepository,
     AgentWakeupQueueRepository,
@@ -111,6 +115,7 @@ from app.module.agent.repository.saved_question_repository import (
 )
 from app.module.agent.repository.system_prompt_repository import SystemPromptRepository
 from app.module.agent.repository.web_source_repository import WebSourceRepository
+from app.module.agent.schema.agent_schema import AgentConversationCreateSchema
 from app.module.agent.service.agent_service import AgentService
 from app.module.agent.service.agent_settings_service import AgentSettingsService
 from app.module.agent.service.chat_file_service import ChatFileService
@@ -120,6 +125,8 @@ from app.module.agent.service.history_message_service import AgentHistoryMessage
 from app.module.agent.service.librarian_access_service import LibrarianAccessService
 from app.module.agent.service.run_attach_service import AgentRunAttachService
 from app.module.agent.service.saved_question_service import SavedQuestionService
+from app.module.agent.service.schedule_dispatcher import ScheduleDispatcher
+from app.module.agent.service.schedule_service import AgentScheduleService
 from app.module.agent.service.system_prompt_service import SystemPromptService
 from app.module.agent.service.tool_image_service import (
     ToolImageRenderError,
@@ -1575,6 +1582,77 @@ def build_wakeup_dispatcher(
     )
 
 
+class _ScheduleConversations:
+    """Create a schedule's conversation like the chat page does, outside a request.
+
+    The account's profile is read in its own short session and the active
+    companion persona through the same loader a new chat uses, so the frozen
+    system entry is the one a person's new conversation would get.
+    """
+
+    def __init__(self, state: State) -> None:
+        self.state = state
+
+    async def __call__(self, user_id: int, role: str, *, title: str, locale: str) -> int:
+        database = cast(Database, self.state.db)
+        async with database.user_session(user_id, role) as session:
+            auth = build_auth_service(session, self.state)
+            profile = await auth.get_profile(user_id)
+            explicit_name = await auth.user_repository.get_by_id(user_id)
+        persona = await _CompanionPersonaLoader(database, self.state, user_id=user_id, role=role)(
+            locale
+        )
+        service = await build_headless_agent_service(
+            self.state, user_id=user_id, role=role, conversation_id=0
+        )
+        conversation = await service.create_conversation(
+            AgentConversationCreateSchema(title=title[:200], locale=locale),  # type: ignore[arg-type]
+            user_profile=UserProfile(
+                # Only an explicitly chosen display name enters the prompt,
+                # exactly as for a conversation the person creates.
+                display_name=explicit_name.display_name if explicit_name is not None else None,
+                cards=tuple(
+                    UserProfileCard(title=card.title, content=card.content)
+                    for card in profile.cards
+                ),
+            ),
+            companion=persona,
+        )
+        return conversation.id
+
+
+def build_schedule_dispatcher(
+    state: State,
+    *,
+    on_run_created: Callable[[], None] | None = None,
+) -> ScheduleDispatcher:
+    """Compose the worker's schedule dispatcher (``APSOR_AGENT_SCHEDULE_*``)."""
+    settings = cast(Settings, state.settings)
+    database = cast(Database, state.db)
+    return ScheduleDispatcher(
+        maintenance_scope=database.maintenance_session,
+        owner_scope=database.user_session,
+        queue=AgentScheduleQueueRepository,
+        repository=AgentScheduleRepository,
+        transcript=AgentWakeupRepository,
+        quota=lambda user_id: AccountQuotaService(database, user_id),
+        conversations=_ScheduleConversations(state),
+        retry=timedelta(seconds=settings.agent_schedule_retry_seconds),
+        lease=timedelta(seconds=max(30.0, settings.agent_headless_lease_seconds)),
+        server_timezone=settings.timezone,
+        poll_seconds=settings.agent_schedule_poll_seconds,
+        on_run_created=on_run_created,
+    )
+
+
+def get_schedule_service(
+    user: UserSchema = Depends(require_authenticated),
+    session: AsyncSession = Depends(get_db_session),
+) -> AgentScheduleService:
+    """The signed-in account's own schedules on the request transaction (owner-only RLS)."""
+    return AgentScheduleService(AgentScheduleRepository(session, user.user_id))
+
+
 def _available_web_provider(
     config: ProviderConfig,
     client: object | None = None,
@@ -1641,6 +1719,7 @@ __all__ = [
     "build_headless_agent_service",
     "build_headless_run_executor",
     "build_run_attach_service",
+    "build_schedule_dispatcher",
     "build_wakeup_dispatcher",
     "get_agent_chat_generator",
     "get_agent_model_plan",
@@ -1654,6 +1733,7 @@ __all__ = [
     "get_run_attach_service",
     "get_saved_question_ask_service",
     "get_saved_question_service",
+    "get_schedule_service",
     "get_system_prompt_admin_service",
     "get_user_generator",
     "load_agent_runtime_config",

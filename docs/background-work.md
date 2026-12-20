@@ -145,6 +145,7 @@ All three `source_kind` values go through the same worker pipeline and the same 
 | Vector maintenance | `vector-maintenance` | back to back while re-embedding; 30 s when idle or paused | worker only |
 | URL downloads | `url-downloads` | 1 s poll; at most 2 downloads at once | worker; API dev mode |
 | Agent wake-ups | `agent-wakeups` | `APSOR_AGENT_WAKEUP_POLL_SECONDS` (2 s); a nudge when a download settles | worker; API dev mode |
+| Agent schedules | `agent-schedules` | `APSOR_AGENT_SCHEDULE_POLL_SECONDS` (2 s) | worker; API dev mode |
 | Headless agent runs | `agent-headless-runs` | 1 s poll, with a nudge when the dispatcher creates a run; at most 4 at once | worker; API dev mode |
 
 A failing cycle is logged (ids and counts only, never content) and the loop continues; one bad item never stops a loop.
@@ -215,6 +216,22 @@ There is no cap on consecutive wake-ups. The remaining limits are the account's 
 *Headless executor.* It polls for `headless` runs with no attempt token (`ix_agent_run_headless_running`), every 1 s or at once when the dispatcher creates one, and runs at most `APSOR_AGENT_HEADLESS_CONCURRENCY` (4) at a time. A claim in the maintenance session returns the run id and a fresh `attempt_token` with a lease of `APSOR_AGENT_HEADLESS_LEASE_SECONDS` (60 s). The owner's `AgentService` is then built outside any request and drives the ordinary turn loop; each `AgentStreamEvent` is published, best effort, on a per-run Valkey channel for the attach endpoint. A heartbeat about once a second renews the lease (fenced by the token) and reads `abort_requested`; a stop request cancels the loop and the run settles as `cancelled`. A run that pauses for approval ends here as `waiting`; the approval endpoints resume it request-bound. A run whose lease ran out (the worker died) is failed as `interrupted` and never re-run. A settled run sets the conversation's `background_activity_at`.
 
 *Failure.* A failing cycle is logged (ids and counts only) and the loop continues. If the model cannot be reached (no endpoint assigned, endpoint inactive, quota), the run fails with the matching code and the person sees the failure in the chat. Wake-up rows and runs are private rows in the owner's archive and are removed with the account. See [The agent](./agent.md#wake-ups-and-headless-runs) for the product behaviour.
+
+### 4.14 Agent schedules
+
+*What it does* (`backend/app/module/agent/service/schedule_dispatcher.py`). Fires each account's due schedules ([the agent](./agent.md#daily-schedules)) into the schedule's own conversation, reusing the wake-up path: one notification entry and one headless `agent_run` (`origin = schedule`, `schedule_id`) that the headless executor above runs. It starts with the wake-up loops (`start_agent_wakeups`); with `APSOR_AGENT_SCHEDULE_ENABLED=false` it is not built and no schedule fires (the rows are kept). The API never runs it, except in the `APSOR_INGEST_WORKER_ENABLED` development mode.
+
+*Cadence.* It looks for due schedules every `APSOR_AGENT_SCHEDULE_POLL_SECONDS` (2 s). A schedule is due when it is enabled and `next_run_at` has come, or a "Run now" request (`run_now_requested_at`) waits; a postponed one waits for `retry_after`. *Style.* A claim in the maintenance session returns ids, the owner's role, whether the account is active, and a fresh attempt token (`FOR UPDATE SKIP LOCKED`, lease of `APSOR_AGENT_HEADLESS_LEASE_SECONDS`, at least 30 s). Everything else runs in the owner's own session:
+
+1. **Conversation.** If the schedule's conversation is gone (deleted or archived), a new one titled with the schedule's name is created first, in its own short sessions, before the firing transaction.
+2. **Firing transaction.** The schedule is locked and checked against the claim's token (a lost lease fires nothing). A `running` run in the conversation postpones the firing by `APSOR_AGENT_SCHEDULE_RETRY_SECONDS` (15 s); `next_run_at` is not touched. A `waiting` run is cancelled and its approvals expire (`expired_reason = newer_run`).
+3. **Coalescing.** A regular firing counts the occurrences it missed (`merged_count`) and moves `next_run_at` to the next occurrence after now. A Run now firing leaves `next_run_at` as it was.
+4. **Quota.** An account out of chat allowance gets a `schedule_failed` notice and no run.
+5. Otherwise it appends one notification entry and creates the headless run; the entry, the run, the advanced schedule, and the firing's line in `history` (the last 10 firings) commit together, so a schedule fires exactly once.
+
+A disabled account's due occurrence is skipped (`next_run_at` moves on, nothing is written to the transcript).
+
+*Failure.* A failing cycle is logged (ids and counts only) and the loop continues; the lease runs out and a later cycle claims the schedule again. Schedules are private rows (`agent_schedule`, owner-only RLS) and are removed with the account. Deleting a schedule keeps its conversation and runs (`schedule_id` becomes NULL).
 
 ## 5. Explicit maintenance commands
 

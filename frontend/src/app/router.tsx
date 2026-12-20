@@ -44,6 +44,12 @@ const McpLibraryPage = lazy(() =>
 const McpServerPage = lazy(() =>
   import("./mcp/ServerPage").then((module) => ({ default: module.McpServerPage })),
 );
+const SchedulesPage = lazy(() =>
+  import("./schedules/page").then((module) => ({ default: module.SchedulesPage })),
+);
+const SchedulePage = lazy(() =>
+  import("./schedules/SchedulePage").then((module) => ({ default: module.SchedulePage })),
+);
 const ConnectorsPage = lazy(() =>
   import("./connectors/page").then((module) => ({ default: module.ConnectorsPage })),
 );
@@ -238,6 +244,8 @@ export const router = createBrowserRouter([
           { path: "memory/*", element: <LegacyMemoryRedirect /> },
           { path: "chat", element: <ChatEntry /> },
           { path: "chat/:conversationId", element: <ChatPage /> },
+          { path: "schedules", element: <SchedulesPage /> },
+          { path: "schedules/:scheduleId", element: <SchedulePage /> },
           { path: "questions", element: <QuestionsPage /> },
           { path: "ask", element: <AskRedirect /> },
           { path: "about", element: <AboutPage /> },

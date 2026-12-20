@@ -30,6 +30,7 @@ import {
 } from "../query";
 import { clearLastChatConversation } from "../session-storage";
 import { visibleConversations } from "./rail-conversations";
+import { useScheduleConversations } from "../hook/useScheduleConversations";
 
 interface ConversationRailProps {
   readonly conversations: readonly AgentConversationSchema[];
@@ -139,6 +140,7 @@ export const ConversationRail = memo(function ConversationRail({
   const { t, formatNumber, formatRelative } = useI18n();
   const updateConversation = useUpdateAgentConversation();
   const forkConversation = useForkAgentConversation();
+  const scheduled = useScheduleConversations();
 
   const [menu, setMenu] = useState<SessionMenuState | null>(null);
   const menuId = menu?.id ?? null;
@@ -527,9 +529,20 @@ export const ConversationRail = memo(function ConversationRail({
                             }}
                             aria-current={active ? "page" : undefined}
                           >
-                            <span className="chat-session__icon" aria-hidden="true">
-                              <Icon name="chat" size={13} />
-                            </span>
+                            {scheduled.has(conversation.id) ? (
+                              <span
+                                className="chat-session__icon"
+                                role="img"
+                                aria-label={t("chat.schedule.railIcon")}
+                                title={t("chat.schedule.railIcon")}
+                              >
+                                <Icon name="clock" size={13} />
+                              </span>
+                            ) : (
+                              <span className="chat-session__icon" aria-hidden="true">
+                                <Icon name="chat" size={13} />
+                              </span>
+                            )}
                             <span className="chat-session__copy">
                               <span
                                 className={

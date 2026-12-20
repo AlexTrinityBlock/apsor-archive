@@ -396,6 +396,10 @@ export const chat = {
     deprecateTitle: "Retire these memories?",
     writeTitle: "Save this memory?",
     pending: "Needs approval",
+    expired: "Expired",
+    expiredByRun: "A newer run of this schedule started, so this request expired. Nothing was sent or changed.",
+    expiredByDelete: "This schedule was deleted, so this request expired. Nothing was sent or changed.",
+    autoRan: "Ran without asking (schedule setting)",
     archived:
       "This thread is archived. Restore it before answering this request.",
     rejectAria: "Reject the memory action for approval {id}",
@@ -1006,6 +1010,17 @@ export const chat = {
       argumentChars: "Arguments received (characters)",
       retryAfter: "Retry-After (seconds)",
     },
+  },
+  schedule: {
+    headerLine: "Runs on schedule “{name}” · Next {time}",
+    headerPaused: "Schedule paused",
+    settings: "Schedule settings",
+    divider: "Scheduled: {name} · {time}",
+    dividerManual: "Run now: {name} · {time}",
+    dividerMergedOne: "Scheduled: {name} · {count} missed run combined",
+    dividerMergedOther: "Scheduled: {name} · {count} missed runs combined",
+    failed: "This scheduled run failed: {reason} It will try again at the next scheduled time.",
+    railIcon: "Scheduled conversation",
   },
   wakeup: {
     divider: "Background work finished — continuing",

@@ -31,6 +31,7 @@ export const core = {
     expandRail: "展开导航侧栏",
     collapseRail: "收起导航侧栏",
     chat: "对话",
+    schedules: "日常排程",
     library: "文件库",
     paperBasket: "纸篓",
     mcpLibrary: "MCP 工具库",
@@ -716,6 +717,8 @@ export const core = {
       "找不到这个文件。它可能已删除、属于历史版本，或不可用。",
     file_content_unavailable:
       "目前无法获取文件内容。文件可能仍在处理中，或已被移除。",
+    agent_schedule_limit_reached: "最多只能保留 50 个排程。请先删除一个再新建。",
+    agent_schedule_not_found: "这个排程已不存在，可能已在其他标签页删除。",
     storage_unavailable: "文件存储服务目前不可用。请稍后再试。",
     not_found: "找不到请求的项目。",
     internal_error: "档案馆发生内部错误。请重试。",

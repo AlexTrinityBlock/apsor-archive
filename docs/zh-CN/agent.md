@@ -119,6 +119,31 @@ stateDiagram-v2
 - **Worker 丢失。** 执行器每隔几秒续一次租约（`APSOR_AGENT_HEADLESS_LEASE_SECONDS`），并以尝试令牌防护。若 worker 崩溃，租约会到期，该运行会以 `interrupted` 失败，与任何中断的运行规则相同。无头运行绝不会重跑，因为某个步骤可能只做到一半。此时唤醒本身已经是 `delivered`；请发送消息或使用重试来继续。
 - **关闭。** 设置 `APSOR_AGENT_WAKEUP_ENABLED=false` 时，`download_url` 不记录唤醒意愿、不写入唤醒数据行、也不运行调度器；工具结果不再承诺会被唤醒。
 
+## 每日定时任务
+
+**定时任务（schedule）** 是一项常驻指令，代理会在设定的时间自行执行，例如“每个工作日 08:00 总结新邮件”。定时任务位于**定时任务**页面（`/api/v1/agent/schedules`）；每个账号最多保留 50 个。定时任务通过相同的唤醒路径以完整的工具集启动代理：一条通知条目与一次无头运行。
+
+### 定时任务何时触发
+
+只提供周期预设，绝不使用 cron 语法：`daily`（一个时间）、`weekdays`（周一至周五，一个时间）、`weekly`（一个或多个星期几与一个时间），以及 `interval`（每 N 分钟，至少 5、最多 1,440，从定时任务创建或上次修改时间设置时起算）。每个定时任务存储一个 IANA `time_zone`，它的时间是该时区的本地时间：夏令时切换时被跳过的时间会往后移动相同的间隔（春季拨快那晚的 02:30 会在 03:30 触发），重复出现的时间只触发一次。
+
+- **恰好一次。** worker 的定时任务调度器以 `FOR UPDATE SKIP LOCKED` 与受防护的租约领取到期的定时任务，并在同一个事务中追加通知、创建运行，以及推进 `next_run_at`。
+- **错过的触发会合并。** 若 worker 曾停止，定时任务会为所有错过的时间只触发一次（`merged_count`），`next_run_at` 则跳到现在之后的下一个时间。
+- **每个定时任务一个对话。** 第一次触发会创建一个以定时任务名称为标题的对话；之后每次触发都追加到它，重命名定时任务也会重命名对话。如果你删除该对话，下一次触发会开始新的对话。删除定时任务会保留对话。
+- **仍在进行的运行。** 对话的运行为 `running` 时，触发会等待（每次 `APSOR_AGENT_SCHEDULE_RETRY_SECONDS`），然后触发一次；时间表不会移动。正在 `waiting` 批准的运行会结算为 `cancelled`，其批准以原因 `newer_run` 过期：新的触发优先。
+- **立即运行**会在 worker 看到时让定时任务触发一次，即使定时任务已暂停也一样，而且绝不移动下一次的定期运行。
+- **未读。** 每次触发都会把对话标为未读，即使代理没有发现任何新内容；没有静默模式。
+- **聊天额度。** 用完聊天额度的账号会得到一条可见的 `ui.notice`（原因 `schedule_failed`、`usage_limit_exceeded`），且不会启动运行。停用账号的定时任务不会触发；删除账号会一并删除它们。
+- 代理没有创建或修改定时任务的工具。
+
+通知是一条新的 `pi.user` 条目，与其他条目一样只追加。它的 `model` 是一个严格的 `<scheduled_task name=... scheduled_for=... time_zone=...>` 块，内含（已转义的）指令，外加一行可信的指示：现在就执行任务，即使没有任何变化也要回复结果。它的时间上下文使用定时任务的时区。它的 `data.schedule`（`schedule_id`、`name`、`scheduled_for`、`time_zone`、`manual`、`merged_count`、`expired_run_id`、`expired_approval_ids`）标明这不是你写的内容，所以聊天会显示分隔条而不是消息气泡，每条“最后一条真正的用户消息”规则也会忽略它，与 `data.wakeup` 相同。
+
+### 定时任务运行中的批准
+
+默认情况下，所有批准规则都照常适用：需要决定的定时运行会带着卡片等待。每个定时任务有一个可选开关能改变这一点：**`allow_mail_calendar_writes`**（默认关闭）。开启时，在该定时任务启动的运行中（`origin = schedule`，带有它的 `schedule_id`），平常会询问的全部五个 Google 操作（`gmail_send`、`gmail_trash`、`calendar_create_event`、`calendar_update_event`、`calendar_delete_event`）都不经卡片直接执行。后端依据运行行与定时任务行决定，绝不依据模型的参数；你在该对话中输入启动的运行一律会询问，定时任务已被删除的运行也一样。每个这类调用存储的结果都带有 `auto_approved: "schedule"`，让对话记录显示它未经询问就执行。其他批准（档案馆修改、`save_memory`、MCP）不受影响。
+
+删除定时任务会让其等待中运行的待处理批准以原因 `schedule_deleted` 过期。过期的批准带有 `expired_reason`（`newer_run` 或 `schedule_deleted`），让卡片能说明原因。
+
 ## 工具目录
 
 代理通过 `run_code` 获取这些工具（目录位于 `backend/app/module/agent/domain/tool_catalog.py`）。每个一行；参数、结果与错误码请见 [agent-tools.md](./agent-tools.md)。
@@ -184,6 +209,7 @@ stateDiagram-v2
 | `move_file_directory` | `ask_before_move` 开启，或这次移动会改变谁能看到已共享的文件（一律询问） |
 | `trash` 的 `delete` / `restore` | `ask_before_trash` 开启时（`list` 与 `search` 从不询问） |
 | `mcp` 调用 | MCP Library 未把该工具设为 Allow |
+| `gmail_send`、`gmail_trash`、`calendar_create_event`、`calendar_update_event`、`calendar_delete_event` | 一律询问，除非是由选择开放这些操作的定时任务所启动的运行（[每日定时任务](#定时任务运行中的批准)） |
 
 **在 `run_code` 之内。** 程序中需要批准的调用会暂停整个程序。它的解释器转储存储在批准行上（`sandbox_snapshot`，仅所有者，批准被处理或过期时清除），卡片会以平常的预览显示该嵌套调用。批准时会执行该调用，并带着结果在新的沙箱中恢复程序；拒绝时会在程序内以平常的拒绝文本引发 `PermissionError`。接着程序继续运行，直到结束（这会存储它的 `run_code` 结果），或在另一个调用上暂停（该调用会在同一处成为下一个批准）。暂停能在重启后保留。
 

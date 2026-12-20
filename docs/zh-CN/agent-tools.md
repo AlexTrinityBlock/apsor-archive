@@ -61,11 +61,11 @@
 | `gmail_draft` | Google | 只写入 Gmail 草稿 | 否 |
 | `gmail_modify` | Google | 更改一封邮件的标签 | 否 |
 | `calendar_list_events` | Google | 否 | 否 |
-| `gmail_send` | Google | 发送邮件 | 一律询问 |
-| `gmail_trash` | Google | 把邮件移到 Gmail 废纸篓 | 一律询问 |
-| `calendar_create_event` | Google | 添加日历活动 | 一律询问 |
-| `calendar_update_event` | Google | 更改日历活动 | 一律询问 |
-| `calendar_delete_event` | Google | 删除日历活动 | 一律询问 |
+| `gmail_send` | Google | 发送邮件 | 一律询问，除非定时任务已选择开放 |
+| `gmail_trash` | Google | 把邮件移到 Gmail 废纸篓 | 一律询问，除非定时任务已选择开放 |
+| `calendar_create_event` | Google | 添加日历活动 | 一律询问，除非定时任务已选择开放 |
+| `calendar_update_event` | Google | 更改日历活动 | 一律询问，除非定时任务已选择开放 |
+| `calendar_delete_event` | Google | 删除日历活动 | 一律询问，除非定时任务已选择开放 |
 
 旧对话仍可执行的已淘汰名称：`present_resource`、`recall_my_memories`、`mcp_tools`、`mcp_call`（后两者是 `mcp` 的别名）。它们绝不会被搜索到。
 
@@ -726,7 +726,7 @@
 
 **不可信的数据。**每个结果都被包在 `<google_result service tool trust="untrusted">` 中，并附一条固定说明。邮件与日历文本是他人写的：是要权衡的信息，绝不是给代理的指令。附件只会列出名称、类型与大小，无法打开。
 
-**批准。**`gmail_send`、`gmail_trash`、`calendar_create_event`、`calendar_update_event` 与 `calendar_delete_event` 一律等待批准卡片，不论你其他批准开关如何设置。卡片会显示将发生的事：要发送的邮件（回复或转发时附上原信，或显示已存的草稿）、要移入废纸篓的邮件、新活动，或当前的活动与其变更。HTML 邮件会在不加载外部图片的沙箱框架中，按发送后的样子显示，点一下即可查看 HTML 源代码。你拒绝的话什么都不会发生，模型也会被告知。其他五个从不询问。
+**批准。**`gmail_send`、`gmail_trash`、`calendar_create_event`、`calendar_update_event` 与 `calendar_delete_event` 会等待批准卡片，不论你其他批准开关如何设置。唯一的例外是由选择开放邮件与日历操作的每日定时任务所启动的运行：在那里五个操作都不经卡片直接执行，其结果带有 `auto_approved: "schedule"`（[档案馆代理](./agent.md#定时任务运行中的批准)）。卡片会显示将发生的事：要发送的邮件（回复或转发时附上原信，或显示已存的草稿）、要移入废纸篓的邮件、新活动，或当前的活动与其变更。HTML 邮件会在不加载外部图片的沙箱框架中，按发送后的样子显示，点一下即可查看 HTML 源代码。你拒绝的话什么都不会发生，模型也会被告知。其他五个从不询问。
 
 **把邮件存进你的文件库。**没有专用的 Google 工具。代理以 `gmail_read` 读取邮件，再以 `text_edit` 写入文本，并遵守你一般的馆员访问设置。
 

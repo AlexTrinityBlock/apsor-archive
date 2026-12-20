@@ -10,6 +10,7 @@ import { companionAdmin as enCompanionAdmin } from "./en/companionAdmin";
 import { mcp as enMcp } from "./en/mcp";
 import { connectors as enConnectors } from "./en/connectors";
 import { trash as enTrash } from "./en/trash";
+import { schedules as enSchedules } from "./en/schedules";
 
 import { core as zhTwCore } from "./zh-TW/core";
 import { chat as zhTwChat } from "./zh-TW/chat";
@@ -23,6 +24,7 @@ import { companionAdmin as zhTwCompanionAdmin } from "./zh-TW/companionAdmin";
 import { mcp as zhTwMcp } from "./zh-TW/mcp";
 import { connectors as zhTwConnectors } from "./zh-TW/connectors";
 import { trash as zhTwTrash } from "./zh-TW/trash";
+import { schedules as zhTwSchedules } from "./zh-TW/schedules";
 
 import { core as zhCnCore } from "./zh-CN/core";
 import { chat as zhCnChat } from "./zh-CN/chat";
@@ -36,6 +38,7 @@ import { companionAdmin as zhCnCompanionAdmin } from "./zh-CN/companionAdmin";
 import { mcp as zhCnMcp } from "./zh-CN/mcp";
 import { connectors as zhCnConnectors } from "./zh-CN/connectors";
 import { trash as zhCnTrash } from "./zh-CN/trash";
+import { schedules as zhCnSchedules } from "./zh-CN/schedules";
 
 /** The locales the archive interface can render. */
 export const LOCALES = ["en", "zh-TW", "zh-CN"] as const;
@@ -60,6 +63,7 @@ export interface TranslationDictionary {
   readonly mcp: typeof enMcp;
   readonly connectors: typeof enConnectors;
   readonly trash: typeof enTrash;
+  readonly schedules: typeof enSchedules;
 }
 
 /** Namespaces are separate files so surface agents can fill them independently. */
@@ -79,6 +83,7 @@ export const NAMESPACES = [
   "mcp",
   "connectors",
   "trash",
+  "schedules",
 ] as const satisfies readonly Namespace[];
 
 /**
@@ -100,6 +105,7 @@ export const dictionaries = {
     mcp: enMcp,
     connectors: enConnectors,
     trash: enTrash,
+    schedules: enSchedules,
   },
   "zh-TW": {
     core: zhTwCore,
@@ -114,6 +120,7 @@ export const dictionaries = {
     mcp: zhTwMcp,
     connectors: zhTwConnectors,
     trash: zhTwTrash,
+    schedules: zhTwSchedules,
   },
   "zh-CN": {
     core: zhCnCore,
@@ -128,6 +135,7 @@ export const dictionaries = {
     mcp: zhCnMcp,
     connectors: zhCnConnectors,
     trash: zhCnTrash,
+    schedules: zhCnSchedules,
   },
 } satisfies Record<Locale, Record<Namespace, unknown>>;
 

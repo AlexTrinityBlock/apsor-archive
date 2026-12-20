@@ -119,6 +119,31 @@ An account that is out of its chat allowance gets a `ui.notice` with the reason 
 - **Worker loss.** The executor renews a lease (`APSOR_AGENT_HEADLESS_LEASE_SECONDS`) every few seconds, fenced by an attempt token. If the worker dies, the lease runs out and the run is failed as `interrupted`, the same rule as for any interrupted run. A headless run is never re-run, because a step may have half happened. The wake-up itself is already `delivered` by then; send a message or use retry to continue.
 - **Switching it off.** With `APSOR_AGENT_WAKEUP_ENABLED=false` `download_url` records no interest, no wake-up rows are written, and no dispatcher runs; the tool result no longer promises a wake-up.
 
+## Daily schedules
+
+A **schedule** is a standing instruction the agent carries out on its own at set times, such as "summarise new mail every weekday at 08:00". Schedules live on the **Schedules** page (`/api/v1/agent/schedules`); each account keeps at most 50. A schedule fires the agent with its full toolset through the same wake-up path: one notification entry and one headless run.
+
+### When a schedule fires
+
+Recurrence presets only, never cron syntax: `daily` (a time), `weekdays` (Monday to Friday, a time), `weekly` (one or more days and a time), and `interval` (every N minutes, at least 5 and at most 1,440, counted from when the schedule was created or its timing was last changed). Each schedule stores an IANA `time_zone`, and its times are wall-clock times in that zone: a time a daylight-saving change skips moves forward by the gap (02:30 on a spring-forward night fires at 03:30), and a time the change repeats fires once.
+
+- **Exactly once.** The worker's schedule dispatcher claims a due schedule with `FOR UPDATE SKIP LOCKED` and a fenced lease, and appends the notification, creates the run, and advances `next_run_at` in one transaction.
+- **Missed firings coalesce.** If the worker was down, the schedule fires once for all the occurrences it missed (`merged_count`), and `next_run_at` jumps to the next occurrence after now.
+- **One conversation per schedule.** The first firing creates a conversation titled with the schedule's name; every firing appends to it, and renaming the schedule renames it. If you delete the conversation, the next firing starts a new one. Deleting the schedule keeps the conversation.
+- **A run still going.** While the conversation's run is `running`, the firing waits (`APSOR_AGENT_SCHEDULE_RETRY_SECONDS` at a time) and then fires once; the timetable does not move. A run `waiting` for an approval is settled as `cancelled` and its approvals expire with the reason `newer_run`: the new firing wins.
+- **Run now** fires the schedule once as soon as the worker sees it, even while it is paused, and never moves the next regular run.
+- **Unread.** Every firing marks the conversation unread, even when the agent finds nothing new; there is no silent mode.
+- **Chat allowance.** An account out of chat allowance gets a visible `ui.notice` (reason `schedule_failed`, `usage_limit_exceeded`) and no run. A disabled account's schedules do not fire; deleting the account deletes them.
+- The agent has no tool to create or change schedules.
+
+The notification is a new `pi.user` entry, appended like every other entry. Its `model` is one strict `<scheduled_task name=... scheduled_for=... time_zone=...>` block holding the instruction (escaped), plus one trusted instruction line: do the task now and reply with the result even if nothing changed. Its time context uses the schedule's time zone. Its `data.schedule` (`schedule_id`, `name`, `scheduled_for`, `time_zone`, `manual`, `merged_count`, `expired_run_id`, `expired_approval_ids`) marks it as not written by you, so the chat shows a divider instead of a message bubble and every "last real user message" rule ignores it, like `data.wakeup`.
+
+### Approvals in scheduled runs
+
+By default every approval rule applies unchanged: a scheduled run that needs a decision waits with its card. One opt-in per schedule changes that: **`allow_mail_calendar_writes`** (off by default). When it is on, in runs that schedule started (`origin = schedule`, its `schedule_id`), all five Google actions that normally ask (`gmail_send`, `gmail_trash`, `calendar_create_event`, `calendar_update_event`, `calendar_delete_event`) run without a card. The backend decides from the run row and the schedule row, never from a model argument; a run you start by typing in that conversation always asks, and so does a run whose schedule was deleted. Each such call's stored result carries `auto_approved: "schedule"` so the transcript shows it ran without asking. Other approvals (library changes, `save_memory`, MCP) are unaffected.
+
+Deleting a schedule expires the pending approvals of its waiting run with the reason `schedule_deleted`. An expired approval carries `expired_reason` (`newer_run` or `schedule_deleted`) so its card can say why.
+
 ## The tool catalog
 
 The agent reaches these tools through `run_code` (`backend/app/module/agent/domain/tool_catalog.py` holds the catalog). One line each; parameters, results and error codes are in [agent-tools.md](./agent-tools.md).
@@ -184,6 +209,7 @@ Which calls ask:
 | `move_file_directory` | `ask_before_move` is on, or the move changes who can see a shared file (always) |
 | `trash` `delete` / `restore` | `ask_before_trash` is on (`list` and `search` never ask) |
 | `mcp` call | the MCP Library does not set that tool to Allow |
+| `gmail_send`, `gmail_trash`, `calendar_create_event`, `calendar_update_event`, `calendar_delete_event` | always, except in a run started by a schedule that opted in to them ([daily schedules](#approvals-in-scheduled-runs)) |
 
 **Inside `run_code`.** A program's call that needs approval pauses the whole program. Its interpreter dump is stored on the approval row (`sandbox_snapshot`, owner-only, cleared when the approval is resolved or expires), and the card shows the nested call with its usual preview. Approving runs the call and restores the program in a fresh sandbox with the result; rejecting raises `PermissionError` in the program with the usual rejection text. The program then runs on until it ends, which stores its `run_code` result, or pauses on another call, which becomes the next approval in the same place. The pause survives a restart.
 

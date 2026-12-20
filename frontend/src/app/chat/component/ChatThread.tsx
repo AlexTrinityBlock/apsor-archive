@@ -2,12 +2,16 @@ import { memo, useMemo } from "react";
 
 import { CopyButton } from "../../component/CopyButton";
 import { Icon } from "../../component/Icon";
-import type { AgentEntrySchema } from "../../generated-apis-types/schemas";
+import type {
+  AgentApprovalSchema,
+  AgentEntrySchema,
+} from "../../generated-apis-types/schemas";
 import { useI18n } from "../../i18n";
 import {
   assistantText,
   continuedEntryIds,
   readToolResultInfo,
+  readToolCalls,
   readUserAttachments,
   userText,
   type CitationToken,
@@ -32,6 +36,10 @@ import { ContextBoundaryCard } from "./ContextBoundaryCard";
 import { NoticeEntry } from "./NoticeEntry";
 import { WakeupDivider } from "./WakeupDivider";
 import { isWakeupEntry } from "../wakeup";
+import { ScheduleDivider } from "./ScheduleDivider";
+import { readScheduleMark } from "../schedule";
+import { ExpiredApprovals } from "./ApprovalCard";
+import { programCallId } from "../run-code-step";
 import { ToolResultCard } from "./ToolResultCard";
 import { UserMarginalia } from "./UserMarginalia";
 
@@ -44,6 +52,8 @@ interface ChatThreadProps {
   readonly memoryTitles?: ReadonlyMap<number, string>;
   /** Tool calls shown by an approval block or the live turn instead. */
   readonly approvalCallIds?: ReadonlySet<string>;
+  /** Approvals a schedule expired, shown after the step that asked for them. */
+  readonly expiredApprovals?: readonly AgentApprovalSchema[];
   readonly onForkEntry?: (entryId: number) => void;
   readonly forkingEntryId?: number | null;
   readonly forkDisabled?: boolean;
@@ -149,6 +159,16 @@ function ThreadEntry({
   }
   if (isWakeupEntry(entry)) {
     return <WakeupDivider entryId={entry.id} />;
+  }
+  const scheduleMark = readScheduleMark(entry);
+  if (scheduleMark !== null) {
+    return (
+      <ScheduleDivider
+        entryId={entry.id}
+        mark={scheduleMark}
+        createdAt={entry.created_at}
+      />
+    );
   }
   const forkAction =
     onForkEntry && (entry.kind === "pi.user" || entry.kind === "pi.assistant") ? (
@@ -266,12 +286,26 @@ function entryClassName(highlighted: boolean): string {
 
 const NO_RUN_STATUSES: CompactionRunStatuses = {};
 const NO_EXPANDED: ReadonlyMap<string, boolean> = new Map();
+const NO_APPROVALS: readonly AgentApprovalSchema[] = [];
+
+/** Expired approvals by the tool call that asked: a program's `run_code` call, or the call itself. */
+function approvalsByCall(
+  approvals: readonly AgentApprovalSchema[],
+): ReadonlyMap<string, AgentApprovalSchema[]> {
+  const map = new Map<string, AgentApprovalSchema[]>();
+  for (const approval of approvals) {
+    const key = programCallId(approval.tool_call_id) ?? approval.tool_call_id;
+    map.set(key, [...(map.get(key) ?? []), approval]);
+  }
+  return map;
+}
 
 /** The reading view for one transcript: turns, tool steps, and context boundaries. */
 export const ChatThread = memo(function ChatThread({
   entries,
   memoryTitles,
   approvalCallIds,
+  expiredApprovals = NO_APPROVALS,
   onForkEntry,
   forkingEntryId = null,
   forkDisabled = false,
@@ -306,6 +340,10 @@ export const ChatThread = memo(function ChatThread({
   );
   // A cut-off answer is continued below when a later entry names it.
   const continuedIds = useMemo(() => continuedEntryIds(entries), [entries]);
+  const expiredByCall = useMemo(
+    () => approvalsByCall(expiredApprovals),
+    [expiredApprovals],
+  );
 
   return (
     <div className="chat-thread">
@@ -433,6 +471,11 @@ export const ChatThread = memo(function ChatThread({
                   />
                 </div>
               ))}
+              <ExpiredApprovals
+                approvals={readToolCalls(item.entry).flatMap(
+                  (call) => expiredByCall.get(call.id) ?? [],
+                )}
+              />
             </div>
           );
         })}

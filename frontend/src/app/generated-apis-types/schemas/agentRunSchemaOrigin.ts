@@ -11,4 +11,5 @@ export type AgentRunSchemaOrigin = typeof AgentRunSchemaOrigin[keyof typeof Agen
 export const AgentRunSchemaOrigin = {
   user: 'user',
   wakeup: 'wakeup',
+  schedule: 'schedule',
 } as const;

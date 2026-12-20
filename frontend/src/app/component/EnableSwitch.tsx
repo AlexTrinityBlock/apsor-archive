@@ -1,4 +1,9 @@
-/** A compact switch for a list row; the visible label lives elsewhere. */
+import "./shared.css";
+
+/**
+ * A compact switch for a list row (MCP servers, schedules); the visible label
+ * lives elsewhere. A 44 px hit area around the shared switch track.
+ */
 export function EnableSwitch({
   checked,
   disabled = false,
@@ -11,7 +16,7 @@ export function EnableSwitch({
   readonly onChange: (checked: boolean) => void;
 }) {
   return (
-    <label className="mcp-switch">
+    <label className="enable-switch">
       <input
         className="switch-field__input"
         type="checkbox"

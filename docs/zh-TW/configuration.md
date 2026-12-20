@@ -1157,3 +1157,13 @@ agent 啟動的背景工作（`download_url` 的下載）結束時，worker 可�
 | `APSOR_AGENT_WAKEUP_RETRY_SECONDS` | `5` | 對話有進行中的執行時，喚醒等多久再重新查看。 |
 | `APSOR_AGENT_HEADLESS_LEASE_SECONDS` | `60` | worker 中無頭執行的租約，大約每秒更新一次；租約到期的執行會以 `interrupted` 失敗（5 到 3,600）。 |
 | `APSOR_AGENT_HEADLESS_CONCURRENCY` | `4` | 一個 worker 同時執行的無頭執行數（1 到 32）。 |
+
+#### Agent 排程
+
+每個帳號最多可保留 50 個排程，由 worker 在設定的時間以無頭執行觸發（[代理](./agent.md#每日排程)）。週期、時區與 Google 選擇開放是每個排程各自的設定，在排程頁面設定；迴圈的時間是每個部署各自的設定。
+
+| 變數 | 預設值 | 意義 |
+|---|---|---|
+| `APSOR_AGENT_SCHEDULE_ENABLED` | `true` | 開啟排程調度器。關閉時：不會觸發任何排程（排程會保留，API 仍可編輯它們）。 |
+| `APSOR_AGENT_SCHEDULE_POLL_SECONDS` | `2` | 調度器多久找一次到期的排程與「立即執行」請求（大於 0，最多 60）。 |
+| `APSOR_AGENT_SCHEDULE_RETRY_SECONDS` | `15` | 對話仍有執行中的執行時，到期的觸發等多久再重新查看（大於 0，最多 3,600）。 |

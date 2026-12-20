@@ -40,11 +40,13 @@ from app.infrastructure.security.secret_cipher import SecretCipher
 from app.module.agent.dependencies import (
     build_chat_upload_backfill,
     build_headless_run_executor,
+    build_schedule_dispatcher,
     build_wakeup_dispatcher,
 )
 from app.module.agent.service.chat_upload_backfill import ChatUploadBackfill
 from app.module.agent.service.headless_run_executor import HeadlessRunExecutor
 from app.module.agent.service.history_indexer import AgentHistoryIndexer
+from app.module.agent.service.schedule_dispatcher import ScheduleDispatcher
 from app.module.agent.service.wakeup_dispatcher import WakeupDispatcher
 from app.module.auth.dependencies import auto_initialize_root
 from app.module.auth.service.password_work import run_password_work
@@ -301,6 +303,8 @@ class BackgroundServices:
     headless_runs: HeadlessRunExecutor | None = None
     # Delivers finished background work back to the agent (APSOR_AGENT_WAKEUP_*).
     wakeups: WakeupDispatcher | None = None
+    # Fires due daily schedules into their conversations (APSOR_AGENT_SCHEDULE_*).
+    schedules: ScheduleDispatcher | None = None
     _tasks: list[asyncio.Task[None]] = field(default_factory=list)
 
     def _spawn(self, coroutine: Coroutine[Any, Any, None], name: str) -> None:
@@ -381,11 +385,13 @@ class BackgroundServices:
             self._spawn(self.url_downloads.run_forever(stop_event), "url-downloads")
 
     def start_agent_wakeups(self, stop_event: asyncio.Event | None) -> None:
-        """Start the headless-run executor and the wake-up dispatcher."""
+        """Start the headless-run executor and the wake-up and schedule dispatchers."""
         if self.headless_runs is not None:
             self._spawn(self.headless_runs.run_forever(stop_event), "agent-headless-runs")
         if self.wakeups is not None:
             self._spawn(self.wakeups.run_forever(stop_event), "agent-wakeups")
+        if self.schedules is not None:
+            self._spawn(self.schedules.run_forever(stop_event), "agent-schedules")
 
     def start_worker_loop(self) -> None:
         """Run the ingestion poller as a background task (API dev mode)."""
@@ -429,6 +435,11 @@ async def build_background_services(state: State, settings: Settings) -> Backgro
         # In-process hint: a download that just ended is looked at at once;
         # the dispatcher's poll is the floor (an API cancel, another process).
         url_downloads.on_settled = wakeups.nudge
+    schedules = (
+        build_schedule_dispatcher(state, on_run_created=headless_runs.nudge)
+        if settings.agent_schedule_enabled
+        else None
+    )
     return BackgroundServices(
         worker=worker,
         chat_upload_backfill=build_chat_upload_backfill(state),
@@ -445,6 +456,7 @@ async def build_background_services(state: State, settings: Settings) -> Backgro
         url_downloads=url_downloads,
         headless_runs=headless_runs,
         wakeups=wakeups,
+        schedules=schedules,
         chunk_range_backfill=build_chunk_range_backfill(state, database),
         vector_maintenance=build_vector_maintenance_worker(state, database),
         embedding_backfill=(

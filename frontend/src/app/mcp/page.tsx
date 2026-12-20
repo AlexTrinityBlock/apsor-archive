@@ -3,13 +3,13 @@ import { Link } from "react-router-dom";
 
 import { Button } from "../component/Button";
 import { EmptyState } from "../component/EmptyState";
+import { EnableSwitch } from "../component/EnableSwitch";
 import { Icon } from "../component/Icon";
 import { PageHeader } from "../component/PageHeader";
 import { QueryState } from "../component/QueryState";
 import { useListMcpServers } from "../generated-apis-types/mcp/mcp";
 import type { McpServerSchema } from "../generated-apis-types/schemas";
 import { useI18n } from "../i18n";
-import { EnableSwitch } from "./component/EnableSwitch";
 import { HealthPill } from "./component/HealthPill";
 import { ServerDialog } from "./component/ServerDialog";
 import { useServerToggle } from "./hook/useServerToggle";

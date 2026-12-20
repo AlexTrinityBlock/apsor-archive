@@ -1,6 +1,5 @@
 import { useEffect, useRef } from "react";
 
-import { Badge } from "../../component/Badge";
 import { Button } from "../../component/Button";
 import { Icon } from "../../component/Icon";
 import { useI18n } from "../../i18n";
@@ -12,6 +11,12 @@ import { isGoogleApproval } from "../google-approval";
 import { FileApprovalCard } from "./FileApprovalCard";
 import { GoogleApprovalCard } from "./GoogleApprovalCard";
 import { MemoryIdList } from "./MemoryStepCard";
+import {
+  ApprovalBadge,
+  ApprovalNotice,
+  blockedButtonProps,
+  isApprovalExpired,
+} from "./ApprovalState";
 
 interface ApprovalStackProps {
   readonly approvals: readonly AgentApprovalSchema[];
@@ -177,10 +182,11 @@ function McpApprovalCard({
   const argumentsJson = stringValue(preview.arguments_json) ?? "{}";
   const truncated = preview.arguments_truncated === true;
   const empty = argumentsJson.trim() === "{}";
-  const blocked = disabled || archived;
+  const expired = isApprovalExpired(approval);
+  const blocked = disabled || archived || expired;
   return (
     <article
-      className="chat-result chat-tool-step chat-approval chat-approval--mcp"
+      className={`chat-result chat-tool-step chat-approval chat-approval--mcp${expired ? " chat-approval--expired" : ""}`}
       role="group"
       aria-label={t("chat.approval.mcp.aria")}
     >
@@ -193,7 +199,7 @@ function McpApprovalCard({
           <h3>{t("chat.approval.mcp.title")}</h3>
         </div>
         <span className="chat-tool-step__badges">
-          <Badge tone="ochre">{t("chat.approval.pending")}</Badge>
+          <ApprovalBadge approval={approval} />
         </span>
       </header>
       <dl className="chat-approval__meta chat-approval__meta--mcp">
@@ -225,17 +231,14 @@ function McpApprovalCard({
         <Icon name="info" size={14} />
         {t("chat.approval.mcp.risk")}
       </p>
-      {archived ? (
-        <p className="chat-approval__notice" role="status">
-          {t("chat.approval.archived")}
-        </p>
-      ) : null}
+      <ApprovalNotice approval={approval} archived={archived} />
       <footer className="chat-approval__actions">
         <Button
           variant="secondary"
           size="sm"
           onClick={() => onResolve("reject")}
           disabled={blocked}
+          {...blockedButtonProps(approval, blocked)}
           aria-label={t("chat.approval.mcp.rejectAria", { id: approval.id })}
         >
           <Icon name="close" size={14} />
@@ -246,6 +249,7 @@ function McpApprovalCard({
           size="sm"
           onClick={() => onResolve("approve")}
           disabled={blocked}
+          {...blockedButtonProps(approval, blocked)}
           aria-label={t("chat.approval.mcp.approveAria", { id: approval.id })}
         >
           <Icon name="check" size={14} />
@@ -285,11 +289,12 @@ function MemoryApprovalCard({
   const { t } = useI18n();
   const preview = readPreview(approval);
   const deprecating = preview.mode === "deprecate";
-  const blocked = disabled || archived;
+  const expired = isApprovalExpired(approval);
+  const blocked = disabled || archived || expired;
 
   return (
     <article
-      className="chat-result chat-tool-step chat-memory-step chat-approval"
+      className={`chat-result chat-tool-step chat-memory-step chat-approval${expired ? " chat-approval--expired" : ""}`}
       role="group"
       aria-label={
         deprecating
@@ -310,17 +315,13 @@ function MemoryApprovalCard({
           </h3>
         </div>
         <span className="chat-tool-step__badges">
-          <Badge tone="ochre">{t("chat.approval.pending")}</Badge>
+          <ApprovalBadge approval={approval} />
         </span>
       </header>
 
       <ApprovalProposal preview={preview} deprecating={deprecating} />
 
-      {archived ? (
-        <p className="chat-approval__notice" role="status">
-          {t("chat.approval.archived")}
-        </p>
-      ) : null}
+      <ApprovalNotice approval={approval} archived={archived} />
 
       <footer className="chat-approval__actions">
         <Button
@@ -328,6 +329,7 @@ function MemoryApprovalCard({
           size="sm"
           onClick={() => onResolve("reject")}
           disabled={blocked}
+          {...blockedButtonProps(approval, blocked)}
           aria-label={t("chat.approval.rejectAria", { id: approval.id })}
         >
           <Icon name="close" size={14} />
@@ -338,6 +340,7 @@ function MemoryApprovalCard({
           size="sm"
           onClick={() => onResolve("approve")}
           disabled={blocked}
+          {...blockedButtonProps(approval, blocked)}
           aria-label={
             deprecating
               ? t("chat.approval.approveDeprecationAria", { id: approval.id })
@@ -405,6 +408,37 @@ export function ApprovalStack({
             disabled={disabled}
             archived={archived}
             onResolve={(decision) => decide(approval, decision)}
+          />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+const NO_DECISION = () => undefined;
+
+/**
+ * Approvals a schedule expired (a newer run started, or the schedule was
+ * deleted), shown after the step that asked for them. The cards keep their
+ * full content so the person sees exactly what was not done.
+ */
+export function ExpiredApprovals({
+  approvals,
+}: {
+  readonly approvals: readonly AgentApprovalSchema[];
+}) {
+  if (approvals.length === 0) {
+    return null;
+  }
+  return (
+    <div className="chat-approvals chat-tool-flow">
+      {approvals.map((approval) => (
+        <div key={approval.id} data-approval-id={approval.id}>
+          <ApprovalCard
+            approval={approval}
+            disabled
+            archived={false}
+            onResolve={NO_DECISION}
           />
         </div>
       ))}

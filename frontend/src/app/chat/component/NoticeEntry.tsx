@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { readWakeupNotice } from "../wakeup";
+import { readScheduleNotice, scheduleFailureKey } from "../schedule";
 import { Icon } from "../../component/Icon";
 import type { AgentEntrySchema } from "../../generated-apis-types/schemas";
 import { useI18n, type TranslationKey } from "../../i18n";
@@ -60,8 +61,17 @@ export function NoticeEntry({ entry }: { readonly entry: AgentEntrySchema }) {
   const { t } = useI18n();
   const providerFailure = readProviderFailureNotice(entry);
   const wakeup = readWakeupNotice(entry);
+  const schedule = readScheduleNotice(entry);
   let body: ReactNode;
-  if (wakeup !== null) {
+  if (schedule !== null) {
+    body = (
+      <p>
+        {t("chat.schedule.failed", {
+          reason: t(scheduleFailureKey(schedule.errorCode)),
+        })}
+      </p>
+    );
+  } else if (wakeup !== null) {
     body = <p>{t("chat.wakeup.failed")}</p>;
   } else if (providerFailure !== null) {
     body = <ProviderFailureNoticeText notice={providerFailure} />;
