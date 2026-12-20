@@ -274,7 +274,6 @@ export const chat = {
       draftUnknown: "目前無法從 Gmail 讀取這份草稿；會照原樣寄出。",
       messageId: "郵件",
       eventId: "活動",
-      field: "欄位",
       current: "目前",
       new: "修改後",
       changed: "（已修改）",

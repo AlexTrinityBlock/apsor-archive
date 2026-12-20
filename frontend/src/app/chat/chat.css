@@ -3137,8 +3137,8 @@
 
 .chat-approval__meta {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 6px 12px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
   margin: 0;
 }
 
@@ -3322,10 +3322,6 @@ ul.chat-memory-step__ids {
   .chat-approval__actions > * {
     flex: 1 1 0;
     justify-content: center;
-  }
-
-  .chat-approval__meta {
-    grid-template-columns: minmax(0, 1fr);
   }
 }
 
@@ -5023,9 +5019,8 @@ a.chat-file:hover {
 
 .chat-file-approval__facts > div {
   display: grid;
-  grid-template-columns: 52px minmax(0, 1fr);
-  gap: 8px;
-  align-items: baseline;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1px;
 }
 
 .chat-file-approval__facts dt {
@@ -5133,13 +5128,6 @@ a.chat-file:hover {
 
 .chat-move-step.is-refused {
   border-left-color: var(--accent-ochre);
-}
-
-@media (max-width: 560px) {
-  .chat-file-approval__route > div {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 1px;
-  }
 }
 
 @media (pointer: coarse) {
@@ -5776,16 +5764,14 @@ a.chat-file:hover {
   margin: 0;
 }
 
+/* Approval cards stack each label above its value: two columns crowd a phone. */
 .chat-google__fields > div {
   display: grid;
-  grid-template-columns: minmax(56px, max-content) minmax(0, 1fr);
-  gap: 10px;
-  align-items: baseline;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1px;
 }
 
-.chat-google__fields dt,
-.chat-google__compare th[scope="row"],
-.chat-google__compare thead th {
+.chat-google__fields dt {
   color: var(--mono-muted);
   font-family: var(--mono-font-mono);
   font-size: 9px;
@@ -5857,42 +5843,40 @@ a.chat-file:hover {
   font-size: 11.5px;
 }
 
-.chat-google__compare {
-  width: 100%;
-  border-collapse: collapse;
-  table-layout: fixed;
+/* A calendar change: one field per row, its current value above the new one. */
+.chat-google__diff dd {
+  display: grid;
+  gap: 2px;
 }
 
-.chat-google__compare th,
-.chat-google__compare td {
-  padding: 5px 8px 5px 0;
-  vertical-align: top;
-  border-bottom: 0.7px solid var(--mono-grid);
+.chat-google__change {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1px;
+  padding: 3px 8px;
 }
 
-.chat-google__compare thead th:first-child,
-.chat-google__compare th[scope="row"] {
-  width: 72px;
+.chat-google__change del {
+  color: var(--mono-l2);
+  text-decoration-color: var(--mono-faint);
 }
 
-.chat-google__compare td {
-  color: var(--mono-ink);
-  font-size: 12px;
-  line-height: 1.5;
-  overflow-wrap: anywhere;
-}
-
-.chat-google__compare tr.is-changed td:last-child {
-  font-weight: 600;
+.chat-google__change.is-new {
   background: var(--ochre-wash);
   box-shadow: inset 2px 0 0 var(--accent-ochre);
-  padding-left: 8px;
 }
 
-.chat-google__compare tr.is-changed td:nth-child(2) {
-  color: var(--mono-l2);
-  text-decoration: line-through;
-  text-decoration-color: var(--mono-faint);
+.chat-google__change ins {
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.chat-google__tag {
+  color: var(--mono-muted);
+  font-family: var(--mono-font-mono);
+  font-size: 8px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
 }
 
 /*

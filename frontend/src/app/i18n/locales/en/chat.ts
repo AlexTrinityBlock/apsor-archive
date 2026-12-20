@@ -287,7 +287,6 @@ export const chat = {
       draftUnknown: "The saved draft could not be read from Gmail just now; it is sent as it is.",
       messageId: "Message",
       eventId: "Event",
-      field: "Field",
       current: "Now",
       new: "After",
       changed: "(changed)",
