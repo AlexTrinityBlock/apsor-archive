@@ -8,9 +8,11 @@ The rules are intentionally conservative:
 
 * Text, JSON, embedding, search, and fetch move to the next entry on a provider
   or transport failure.
-* Agent chat only fails over before the first streamed text delta. Once output
-  reached the caller, switching providers would duplicate visible text, so the
-  error is re-raised.
+* Agent chat only fails over before the first streamed output (an answer,
+  reasoning, or tool-call argument fragment). Once output reached the caller,
+  switching providers would duplicate visible output, so the error is
+  re-raised. The wrapper observes the stream through ``_TrackingListener``, a
+  decorator around the caller's ``ChatStreamListener``.
 * Context-window and output-limit errors are never failed over; the agent owns
   compaction and the bounded output retry.
 * The notice reporter is invoked once, only after the entire chain failed, and
@@ -35,8 +37,9 @@ from typing import Any, Literal, cast
 from app.module.agent.protocol.chat_generator_protocol import (
     ChatGeneratorProtocol,
     ChatResult,
+    ChatStreamListener,
     ContextTokenCounterProtocol,
-    TextDeltaCallback,
+    ToolCallDelta,
 )
 from app.module.knowledge.domain.provider_config_domain import ProviderCapability
 from app.module.knowledge.exception.domain_error import (
@@ -421,8 +424,7 @@ class FallbackTextGenerator:
         *,
         model: str | None = None,
         stream: bool = False,
-        on_text_delta: TextDeltaCallback | None = None,
-        on_reasoning_delta: TextDeltaCallback | None = None,
+        listener: ChatStreamListener | None = None,
     ) -> ChatResult:
         entries = [
             (index, name, client)
@@ -435,20 +437,7 @@ class FallbackTextGenerator:
         failures: list[tuple[str, TextGeneratorProtocol, BaseException]] = []
         last_error: BaseException | None = None
         for chain_index, name, client in entries:
-            emitted = False
-
-            async def tracked_delta(piece: str) -> None:
-                nonlocal emitted
-                emitted = True
-                if on_text_delta is not None:
-                    await on_text_delta(piece)
-
-            async def tracked_reasoning(piece: str) -> None:
-                nonlocal emitted
-                emitted = True
-                if on_reasoning_delta is not None:
-                    await on_reasoning_delta(piece)
-
+            tracked = _TrackingListener(listener) if listener is not None else None
             try:
                 result = await cast(ChatGeneratorProtocol, client).complete_chat(
                     messages,
@@ -457,10 +446,7 @@ class FallbackTextGenerator:
                     # uses its own configured model so a chain may mix vendors.
                     model=model if chain_index == 0 else None,
                     stream=stream,
-                    on_text_delta=tracked_delta if on_text_delta is not None else None,
-                    on_reasoning_delta=(
-                        tracked_reasoning if on_reasoning_delta is not None else None
-                    ),
+                    listener=tracked,
                 )
                 # Name the endpoint and model that answered, so a provider
                 # baseline is never reused for another endpoint or model.
@@ -475,9 +461,9 @@ class FallbackTextGenerator:
                     raise
                 attempts.append(_attempt(name, exc))
                 last_error = exc
-                if emitted:
+                if tracked is not None and tracked.emitted:
                     self._name_failure(failures)
-                    # The caller already received text; a second provider would
+                    # The caller already received output; a second provider would
                     # duplicate visible output, so the chain stops here.
                     await _report(
                         self._reporter,
@@ -506,6 +492,26 @@ class FallbackTextGenerator:
         )
         self._name_failure(failures)
         raise last_error
+
+
+class _TrackingListener(ChatStreamListener):
+    """Forward every notification and remember that output reached the caller."""
+
+    def __init__(self, inner: ChatStreamListener) -> None:
+        self.inner = inner
+        self.emitted = False
+
+    async def on_text(self, delta: str) -> None:
+        self.emitted = True
+        await self.inner.on_text(delta)
+
+    async def on_reasoning(self, delta: str) -> None:
+        self.emitted = True
+        await self.inner.on_reasoning(delta)
+
+    async def on_tool_call_delta(self, delta: ToolCallDelta) -> None:
+        self.emitted = True
+        await self.inner.on_tool_call_delta(delta)
 
 
 class FallbackVisionExtractor:

@@ -6,7 +6,6 @@ import pytest
 
 from app.module.knowledge.domain.effort_preset_domain import (
     EFFORT_PRESETS,
-    GEMINI_25_BUDGETS,
     effort_preset_for,
     lowest_effort,
     normalize_model_id,
@@ -101,13 +100,12 @@ def test_catalog_integrity() -> None:
 
 
 def test_native_gemini_presets_are_expressible_by_the_client() -> None:
-    """Every native preset value maps to a thinking level or a 2.5 budget."""
+    """Every native preset value is an Interactions ``thinking_level``."""
     levels = {"minimal", "low", "medium", "high", "xhigh"}
     for preset in EFFORT_PRESETS:
         if preset.providers != ("gemini",):
             continue
-        allowed = set(GEMINI_25_BUDGETS) if "2-5" in preset.key else levels
-        assert set(preset.efforts) <= allowed, preset.key
+        assert set(preset.efforts) <= levels, preset.key
 
 
 def test_lowest_effort_is_the_first_documented_value() -> None:

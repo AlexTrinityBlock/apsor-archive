@@ -6088,3 +6088,83 @@ a.chat-file:hover {
   color: var(--mono-muted);
   font-size: 10.5px;
 }
+
+/* A run_code call the model is still writing: the open card's frame, inert. */
+.chat-run-code.is-draft .chat-run-code__toggle {
+  cursor: default;
+}
+
+.chat-run-code.is-draft .chat-run-code__toggle:hover .chat-run-code__title {
+  text-decoration: none;
+}
+
+/* Any other tool call still being written: its label and a pulse. */
+.chat-tool-draft {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 7px;
+  padding: 2px 10px;
+  color: var(--mono-muted);
+  font-size: 12px;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+/*
+ * Highlighted program text. Lines never wrap: a long one scrolls sideways
+ * inside the block, which never widens the page on a phone. Token colours
+ * come from the palette tokens, so they follow the theme.
+ */
+.chat-code-view {
+  min-width: 0;
+  max-width: 100%;
+  max-height: 320px;
+  margin: 0;
+  padding: 8px 10px;
+  overflow: auto;
+  overscroll-behavior-x: contain;
+  border: 1px solid var(--mono-l6);
+  border-radius: 6px;
+  color: var(--mono-l2);
+  background: var(--mono-card-warm);
+  font-family: var(--mono-font-mono);
+  font-size: 10.5px;
+  line-height: 1.55;
+  white-space: pre;
+  overflow-wrap: normal;
+  tab-size: 4;
+}
+
+.chat-code-view > code {
+  font: inherit;
+}
+
+.chat-code-view .hljs-keyword,
+.chat-code-view .hljs-built_in {
+  color: var(--accent-seal-deep);
+}
+
+.chat-code-view .hljs-string {
+  color: var(--accent-moss);
+}
+
+.chat-code-view .hljs-subst {
+  color: var(--mono-l2);
+}
+
+.chat-code-view .hljs-number,
+.chat-code-view .hljs-literal {
+  color: var(--accent-ochre);
+}
+
+.chat-code-view .hljs-comment {
+  color: var(--mono-muted);
+  font-style: italic;
+}
+
+.chat-code-view .hljs-title,
+.chat-code-view .hljs-meta {
+  color: var(--mono-ink);
+  font-weight: 600;
+}

@@ -770,3 +770,221 @@ describe("run_code program calls", () => {
     expect(view.segments[1].toolCalls).toEqual([]);
   });
 });
+
+function argDelta(
+  callIndex: number,
+  delta: string,
+  name: string | null = null,
+): AgentStreamEvent {
+  return {
+    type: "tool_call_delta",
+    data: { call_index: callIndex, name, arguments_delta: delta },
+  };
+}
+
+function modelToolStart(
+  id: string,
+  name: string,
+  args: Record<string, unknown>,
+  position?: number,
+): AgentStreamEvent {
+  return {
+    type: "tool_start",
+    data: {
+      entry_id: null,
+      tool_call_id: id,
+      name,
+      arguments: args,
+      ...(position === undefined ? {} : { parallel_index: position }),
+    },
+  };
+}
+
+function drafts(state: ChatStreamView): unknown[] {
+  return (state.segments.at(-1)?.toolDrafts ?? []).map((draft) => ({
+    index: draft.callIndex,
+    name: draft.name,
+    text: draft.argumentsText,
+  }));
+}
+
+describe("tool call drafts", () => {
+  const seed = createStreamView(1, "hi", [], null);
+
+  test("fragments accumulate per call index, in call order", () => {
+    const state = play(seed, [
+      start,
+      text("Let me check."),
+      argDelta(1, '{"query"', "search_knowledge"),
+      argDelta(0, '{"code": "pri', "run_code"),
+      argDelta(0, 'nt(1)"}'),
+      argDelta(1, ': "tea"}'),
+    ]);
+    expect(drafts(state)).toEqual([
+      { index: 0, name: "run_code", text: '{"code": "print(1)"}' },
+      { index: 1, name: "search_knowledge", text: '{"query": "tea"}' },
+    ]);
+    // Drafts are display only: no tool call exists yet.
+    expect(state.toolCalls).toEqual([]);
+    expect(state.segments).toHaveLength(1);
+  });
+
+  test("a later name fills a draft that started unnamed", () => {
+    const state = play(seed, [start, argDelta(0, "{"), argDelta(0, '"code"', "run_code")]);
+    expect(drafts(state)).toEqual([{ index: 0, name: "run_code", text: '{"code"' }]);
+  });
+
+  test("a call's fragment closes the step's thinking span", () => {
+    const state = [start, reasoning("plan")].reduce(
+      (current, event) => applyStreamEventAt(current, event, 100),
+      seed,
+    );
+    const after = applyStreamEventAt(state, argDelta(0, "{", "run_code"), 400);
+    expect(after.segments[0]?.reasoningSince).toBeNull();
+    expect(after.segments[0]?.reasoningMs).toBe(300);
+  });
+
+  test("each real tool_start replaces its own draft in the same transition", () => {
+    const streamed = play(seed, [
+      start,
+      argDelta(0, '{"code": "a"}', "run_code"),
+      argDelta(1, '{"code": "b"}', "run_code"),
+      {
+        type: "message_end",
+        data: { entry_id: 5, usage: {}, finish_reason: "tool_calls" },
+      },
+    ]);
+    // message_end keeps the drafts until the calls start.
+    expect(drafts(streamed)).toHaveLength(2);
+    const first = applyStreamEvent(
+      streamed,
+      modelToolStart("call-a", "run_code", { code: "a" }, 0),
+    );
+    expect(first.segments[0]?.toolCalls.map((tool) => tool.id)).toEqual(["call-a"]);
+    expect(drafts(first)).toEqual([{ index: 1, name: "run_code", text: '{"code": "b"}' }]);
+    const second = applyStreamEvent(
+      first,
+      modelToolStart("call-b", "run_code", { code: "b" }, 1),
+    );
+    expect(second.segments[0]?.toolCalls.map((tool) => tool.id)).toEqual([
+      "call-a",
+      "call-b",
+    ]);
+    expect(drafts(second)).toEqual([]);
+  });
+
+  test("without a position, tool_start replaces the earliest draft", () => {
+    const state = play(seed, [
+      start,
+      argDelta(0, "{", "run_code"),
+      argDelta(1, "{", "run_code"),
+      modelToolStart("call-a", "run_code", {}),
+    ]);
+    expect(drafts(state)).toEqual([{ index: 1, name: "run_code", text: "{" }]);
+  });
+
+  test("a position without a draft leaves the other drafts alone", () => {
+    const state = play(seed, [
+      start,
+      argDelta(1, "{", "run_code"),
+      modelToolStart("call-a", "search_knowledge", {}, 0),
+    ]);
+    expect(drafts(state)).toEqual([{ index: 1, name: "run_code", text: "{" }]);
+  });
+
+  test("a program's own call never consumes a draft", () => {
+    const state = play(seed, [
+      start,
+      argDelta(0, '{"code": "x"}', "run_code"),
+      argDelta(1, '{"code": "y', "run_code"),
+      modelToolStart("call-a", "run_code", { code: "x" }, 0),
+      {
+        type: "tool_start",
+        data: {
+          entry_id: null,
+          tool_call_id: "call-a#1",
+          parent_tool_call_id: "call-a",
+          name: "search_knowledge",
+          arguments: {},
+        },
+      },
+    ]);
+    expect(drafts(state)).toEqual([{ index: 1, name: "run_code", text: '{"code": "y' }]);
+  });
+
+  test("a discarded retry drops the step's drafts; a continued one keeps them", () => {
+    const streamed = play(seed, [start, argDelta(0, '{"code": "x', "run_code")]);
+    const retry = (discarded: boolean): AgentStreamEvent => ({
+      type: "step_retry",
+      data: {
+        reason: "provider_error",
+        kind: discarded ? "reconnect" : "continue",
+        retry: 1,
+        max_retries: 2,
+        delay_s: 0,
+        discarded,
+        provider: null,
+      },
+    });
+    expect(drafts(applyStreamEvent(streamed, retry(true)))).toEqual([]);
+    expect(drafts(applyStreamEvent(streamed, retry(false)))).toHaveLength(1);
+    // The retried attempt streams its own call from scratch.
+    const again = play(applyStreamEvent(streamed, retry(true)), [
+      argDelta(0, '{"code": "z"}', "run_code"),
+    ]);
+    expect(drafts(again)).toEqual([{ index: 0, name: "run_code", text: '{"code": "z"}' }]);
+    expect(again.retrying).toBeNull();
+  });
+
+  test("a stale draft is dropped when the next step starts", () => {
+    const state = play(seed, [start, argDelta(0, "{", "run_code"), start, text("next")]);
+    expect(state.segments.every((segment) => (segment.toolDrafts ?? []).length === 0)).toBe(
+      true,
+    );
+  });
+
+  test("the run's end, an error, or a failed attempt drops every draft", () => {
+    const streamed = play(seed, [start, argDelta(0, "{", "run_code")]);
+    const ended = applyStreamEvent(streamed, {
+      type: "run_end",
+      data: { run_id: 1, status: "failed" },
+    });
+    expect(drafts(ended)).toEqual([]);
+    const failed = applyStreamEvent(streamed, {
+      type: "error",
+      data: { code: "provider_error", detail: "x" },
+    });
+    expect(drafts(failed)).toEqual([]);
+    const stepFailed = applyStreamEvent(streamed, {
+      type: "step_failed",
+      data: {
+        entry_id: 3,
+        code: "provider_error",
+        detail: "x",
+        provider: null,
+        recovery: "retry",
+      },
+    });
+    expect(drafts(stepFailed)).toEqual([]);
+    expect(drafts(settleInterruptedStream(streamed, "failed"))).toEqual([]);
+  });
+
+  test("fragments are buffered and merged per call", () => {
+    expect(isDeltaEvent(argDelta(0, "{"))).toBe(true);
+    const merged = coalesceDeltas([
+      argDelta(0, '{"co', "run_code"),
+      argDelta(0, 'de": '),
+      argDelta(1, "{"),
+      argDelta(0, '"x'),
+    ]);
+    expect(merged).toEqual([
+      argDelta(0, '{"code": ', "run_code"),
+      argDelta(1, "{"),
+      argDelta(0, '"x'),
+    ]);
+    const events = [start, argDelta(0, '{"code": "a', "run_code"), argDelta(0, 'b"}')];
+    expect(drafts(applyStreamEvents(seed, events, 1))).toEqual(
+      drafts(events.reduce((state, event) => applyStreamEventAt(state, event, 1), seed)),
+    );
+  });
+});
