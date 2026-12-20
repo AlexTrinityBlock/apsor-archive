@@ -565,7 +565,8 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
             "questions, since the archive often holds the owner's own notes and "
             "preferences. Hits are short windows of their sources: open a whole "
             "source with read_file, read_memory, read_summary, or history_message. "
-            "Cite archive sources as [file:id#chunk], [memory:id], [summary:id], "
+            "Cite archive sources bare, never in backticks or quotes, as "
+            "[file:id#chunk], [memory:id], [summary:id], "
             "and [history:id]; a page may go beside a file label, as (p. 12), never "
             'inside it. scope "self" searches your own memory instead: the '
             "story memories (the librarians' shared story: your life, looks, wing, "

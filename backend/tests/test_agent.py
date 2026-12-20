@@ -29,6 +29,9 @@ from app.module.agent.domain.compaction_domain import (
 )
 from app.module.agent.domain.context_domain import _prefix_hash
 from app.module.agent.domain.image_tokens_domain import UNKNOWN_IMAGE_TOKENS
+from app.module.agent.protocol.chat_generator_protocol import (
+    ChatStreamListener,
+)
 from app.module.agent.service import agent_service as agent_service_module
 from app.module.agent.service.agent_service import (
     _estimated_provider_request_tokens,
@@ -3004,16 +3007,15 @@ class ContextOverflowChatGenerator:
         *,
         model: str | None = None,
         stream: bool = False,
-        on_text_delta: Any = None,
-        on_reasoning_delta: Any = None,
+        listener: ChatStreamListener | None = None,
     ) -> Any:
         del tools, model, stream
         self.requests.append([dict(message) for message in messages])
         if len(self.requests) == 1:
             raise AiContextWindowError()
         result = text_result("Recovered after compaction.")
-        if on_text_delta is not None:
-            await on_text_delta(result.text)
+        if listener is not None:
+            await listener.on_text(result.text)
         return result
 
 

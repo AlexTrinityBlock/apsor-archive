@@ -75,7 +75,7 @@ stateDiagram-v2
 
 ### 串流（SSE）或 JSON
 
-`messages` 與 `retry` 端點預設回傳 `text/event-stream`；若請求帶有 `Accept: application/json`，用戶端則取得完成後的結果。事件：`run_start`、`message_start`、`message_delta`、`reasoning_delta`、`message_end`、`tool_start`、`tool_end`、`approval_required`、`step_retry`、`run_end`、`error`（壓縮回合另有 `compaction_start`、`compaction_progress` 與 `compaction_end`；見[記憶與對話上下文](memory-and-context.md#46-看著壓縮進行)）。助理的 delta 只用於傳輸：助理項目在 `message_end` 才存入。`reasoning_delta` 在提供者回傳思考文字時承載該文字；它只供顯示，以有上限的長度存在 `data`，絕不會送回給提供者。回應會停用代理伺服器的緩衝。
+`messages` 與 `retry` 端點預設回傳 `text/event-stream`；若請求帶有 `Accept: application/json`，用戶端則取得完成後的結果。事件：`run_start`、`message_start`、`message_delta`、`reasoning_delta`、`tool_call_delta`、`message_end`、`tool_start`、`tool_end`、`approval_required`、`step_retry`、`run_end`、`error`（壓縮回合另有 `compaction_start`、`compaction_progress` 與 `compaction_end`；見[記憶與對話上下文](memory-and-context.md#46-看著壓縮進行)）。助理的 delta 只用於傳輸：助理項目在 `message_end` 才存入。`reasoning_delta` 在提供者回傳思考文字時承載該文字；它只供顯示，以有上限的長度存在 `data`，絕不會送回給提供者。`tool_call_delta`（`call_index`、`name`、`arguments_delta`）在模型撰寫工具呼叫時串流其參數的一段原始 JSON 片段，所有提供者皆然（OpenAI 格式的 `tool_calls` delta、Anthropic 的 `input_json_delta`、Gemini Interactions 的 `arguments_delta`）；聊天用它在 `run_code` 程式撰寫時即顯示出來。`call_index` 與該呼叫其後的 `parallel_index` 相同，`name` 在呼叫的第一段片段上抵達，同一索引的片段串接起來就是參數。它只供顯示且永不儲存；呼叫只以完整且經過驗證的參數執行，`discarded: true` 的 `step_retry` 會捨棄它。每個提供者用戶端都把文字、推理與參數片段回報給同一個串流監聽者（觀察者模式）；片段算是已串流的輸出，因此出現片段後，插槽的備援端點就不再接手。回應會停用代理伺服器的緩衝。
 
 ### 中斷執行的復原
 

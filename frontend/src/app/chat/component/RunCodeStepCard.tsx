@@ -13,6 +13,7 @@ import {
   runCodeSummary,
 } from "../run-code-step";
 import type { ToolResultMeta } from "../types";
+import { CodeBlock } from "./CodeBlock";
 import { TextCopyButton, ToolFullRecord } from "./ToolFullRecord";
 import { toolStatusLabel, toolStatusTone } from "./status";
 
@@ -102,9 +103,12 @@ function RunCodeBody({
               target={codeRef}
             />
           </div>
-          <pre ref={codeRef} className="chat-run-code__pre" tabIndex={0}>
-            <code>{content.code}</code>
-          </pre>
+          <CodeBlock
+            ref={codeRef}
+            code={content.code}
+            language="python"
+            label={t("chat.runCode.code")}
+          />
         </section>
       ) : null}
 

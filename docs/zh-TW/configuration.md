@@ -264,15 +264,15 @@ blink 會漏掉較多相關項目。完整數字請見[分塊與檢索](./chunks
 | Gemini | Gemini 4 Neon／Hydrogen、Helium | `low`–`xhigh`（Helium 另有 `minimal`） | `high` |
 | Gemini | Gemini 4 Carbon、3.8 Flash、3.6 Flash、3.1 Pro、3 Pro | 依模型，`minimal`/`low`–`high` | 依模型 |
 | Gemini | Gemini 3.5／3.1 Flash-Lite、3 Flash | `minimal`–`high` | 依模型 |
-| Gemini | Gemini 2.5 Pro／Flash／Flash-Lite | `none`（Pro 除外）、`low`、`medium`、`high` | 動態 |
+| Gemini | Gemini 2.5 Pro／Flash／Flash-Lite | `low`、`medium`、`high` | 動態 |
 
 型錄的每一列都引用供應商文件。型錄以外的模型，例如閘道別名、Qwen 或
 Moonshot，仍是自由文字。
 
-在 `gemini` 端點上，力度會轉成 SDK 的 `thinking_config`：Gemini 3 以後以
-`thinking_level` 接收；Gemini 2.5 接收 `thinking_budget`（`none` 0、`low`
-1,024、`medium` 8,192、`high` 24,576 個權杖），而以自由文字輸入的整數在任何
-模型上都以預算送出。在 `openai` 與 `gemini` 端點上，簡短的背景呼叫（摘要、
+在 `gemini` 端點上，力度在每個模型上都會轉成 Interactions API 的
+`generation_config.thinking_level`（依模型支援 `minimal`、`low`、`medium`、
+`high`、`xhigh`）。Interactions API 沒有權杖 `thinking_budget`，因此 `none`
+或整數的力度在那裡無法表達：它會被省略並在日誌留下警告，改用模型預設。在 `openai` 與 `gemini` 端點上，簡短的背景呼叫（摘要、
 標題）會要求模型文件所列的最低力度，因為在那裡省略力度代表使用模型預設，
 而不是不思考。
 
@@ -392,18 +392,26 @@ Claude API 兩者都接受。SDK 的 `X-Stainless-*` 遙測標頭會被省略，
 DeepSeek 的 `thinking` 開關。`openai-compatible` 與 `deepseek` 的請求內容不變。
 
 Gemini 轉接器透過 Google 官方的 `google-genai` Python SDK
-（`client.aio.models.generate_content` 與 `generate_content_stream`）呼叫
-Gemini API，絕不使用手寫的 HTTP 或 SSE 用戶端。SDK 的重試已關閉（只嘗試一次），
+（`client.aio.interactions.create`，串流或非串流）呼叫 Gemini 的
+**Interactions API**，絕不使用手寫的 HTTP 或 SSE 用戶端。每次呼叫（聊天或背景）
+都是無狀態的：送出 `store=False` 並把整段對話當作 `input` 步驟送出，從不使用
+`previous_interaction_id` 或背景模式，且 SDK 的自動接續已關閉，因此 PostgreSQL
+仍是唯一的對話紀錄，一次請求就是一次呼叫。SDK 的重試已關閉（只嘗試一次），
 逾時為端點的逾時，基礎 URL 透過 `HttpOptions` 傳入，不跟隨重新導向，捨棄 SDK
 的 `x-goog-api-client` 遙測標頭，金鑰一律明確傳入，並移除 SDK 的
 `GOOGLE_GENAI_*` 與 `GOOGLE_GEMINI_BASE_URL` 環境變數，因此金鑰的去向只由端點
-資料列決定。SDK 的 `ClientError` 與 `ServerError`
-對應到上方的狀態清單，傳輸錯誤屬於傳輸情況，脈絡長度的 400 走脈絡視窗路徑，
-沒有輸出的 `MAX_TOKENS` 是輸出上限，安全或背誦封鎖則回報為不可重試、並指出
-封鎖原因的供應商錯誤。工具呼叫會來回傳遞 Gemini 的**思考簽章**：函式呼叫（以及
-最終回覆）上的不透明簽章會隨助理訊息存入對話，並依 Gemini 3 以後的要求，在同一
-部分送回。由其他端點產生的工具呼叫（例如備援切換之前）則改為附上 Google 文件
-所述的 `skip_thought_signature_validator` 值。
+資料列決定。SDK 的狀態錯誤對應到上方的狀態清單（重新導向是會切換備援的失敗），
+傳輸錯誤屬於傳輸情況，脈絡長度的 400 走脈絡視窗路徑，沒有輸出的 `incomplete`
+互動是輸出上限（有輸出時以 `length` 結束），安全或政策封鎖回報為不可重試、並指出
+封鎖原因的供應商錯誤，串流中的 `error` 事件或在 `interaction.completed` 之前結束
+的串流則是供應商失敗。聊天會在文字、思考摘要（`thinking_summaries: "auto"`）與
+函式呼叫參數（`stream_function_call_arguments`）抵達時即串流。工具呼叫會來回傳遞
+Gemini 的**思考簽章**：簽章出現在 `thought` 步驟上，隨助理訊息存在其後的工具呼叫
+（或回覆文字）上，並依 Gemini 3 以後的要求，在該呼叫或文字之前以 `thought` 步驟
+送回。先前 `generate_content` 轉接器存下的簽章形式相同，以同樣方式重送。由其他
+端點產生的工具呼叫（例如備援切換之前）則改為附上 Google 文件所述的
+`skip_thought_signature_validator` 值。以 400 拒絕輸出上限、思考設定或串流函式
+呼叫參數的模型，會不帶該設定重試一次，並記住該端點與模型。
 
 備援也失敗時，錯誤會指出真正失敗的端點（備援），而不是插槽的第一個端點。
 其細節會在 `attempts` 中列出先前各端點的失敗。

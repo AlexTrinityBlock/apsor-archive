@@ -922,8 +922,8 @@ after the message text exactly once. The ordered system prompt sections are
 written at conversation creation and frozen into that thread. The four defaults
 are seeded as ordinary rows; Settings lets the root account edit, delete, or
 reorder every row for the whole deployment. The event names are
-`run_start`, `message_start`, `message_delta`, `reasoning_delta`, `message_end`,
-`tool_start`, `tool_end`, `approval_required`, `step_retry`, `step_failed`,
+`run_start`, `message_start`, `message_delta`, `reasoning_delta`,
+`tool_call_delta`, `message_end`, `tool_start`, `tool_end`, `approval_required`, `step_retry`, `step_failed`,
 `run_end`, and `error`. `step_retry` names its `kind` (`reconnect`,
 `compaction`, `tool_retry`, or `continue`) and tells the client whether to
 discard a step's partial output (`discarded`) before an automatic retry;
@@ -931,7 +931,15 @@ discard a step's partial output (`discarded`) before an automatic retry;
 `provider`, `recovery`) carries the stored error entry of a step the agent
 recovers from, so the live chat equals a reload. `error` carries the redacted
 provider details (see **When a step fails**). `reasoning_delta` carries provider reasoning text that arrived before the
-corresponding answer or tool call and is never merged into `message_delta`. `run_start` reports
+corresponding answer or tool call and is never merged into `message_delta`.
+`tool_call_delta` (`call_index`, `name`, `arguments_delta`) carries a raw JSON
+fragment of a tool call's arguments while the model is still writing it, from
+every provider; `call_index` is the call's position in the step (the same
+number as `parallel_index` on its later `tool_start`), `name` is set on a
+call's first fragment, and the fragments of one index concatenate to the
+arguments. It is display only: never stored, and the call still runs only from
+the complete, validated arguments. A `step_retry` with `discarded: true` drops
+the step's fragments too. `run_start` reports
 `page_context_entry_id` (or `null`), `page_context_attached`, and `resumed` so
 the client can mark whether a new snapshot was written and whether the stream
 continues a durable waiting run. `tool_start` and `tool_end` also carry

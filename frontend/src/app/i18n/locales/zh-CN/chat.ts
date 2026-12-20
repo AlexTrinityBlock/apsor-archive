@@ -531,6 +531,7 @@ export const chat = {
     showAllOutput: "显示全部输出",
     showAllResult: "显示完整结果",
     showLess: "收起",
+    writing: "正在编写工具调用指令…",
   },
   toolSearch: {
     searchLabel: "搜索工具",
@@ -793,6 +794,7 @@ export const chat = {
     inspect: "检查这个工具步骤",
     resultEyebrow: "田野笔记 · 工具结果",
     resultFallback: "工具结果",
+    writingCall: "正在编写工具调用…",
     resultNote: "完整的工具结果仍记录在对话记录中。",
     argumentsUsed: "使用的参数",
     diagnostics: "工具诊断（{count}）",

@@ -65,4 +65,49 @@ describe("remarkCitations", () => {
       { url: "/library/files/93", label: "［file:93］" },
     ]);
   });
+  test("turns a code span holding exactly one citation into a citation", () => {
+    const tree: Root = {
+      type: "root",
+      children: [
+        {
+          type: "paragraph",
+          children: [
+            { type: "text", value: "Decided " },
+            { type: "inlineCode", value: "[memory:63]" },
+            { type: "text", value: " and " },
+            { type: "inlineCode", value: " [file:10#2] " },
+          ],
+        },
+      ],
+    };
+
+    remarkCitations()(tree);
+
+    expect(links(tree).map((link) => link.label)).toEqual(["[memory:63]", "[file:10#2]"]);
+  });
+
+  test("keeps other code spans as code", () => {
+    const tree: Root = {
+      type: "root",
+      children: [
+        {
+          type: "paragraph",
+          children: [
+            { type: "inlineCode", value: "[memory:id]" },
+            { type: "inlineCode", value: "see [memory:7]" },
+            { type: "inlineCode", value: "[memory:7] [memory:8]" },
+          ],
+        },
+      ],
+    };
+
+    remarkCitations()(tree);
+
+    const paragraph = tree.children[0] as Paragraph;
+    expect(paragraph.children.map((child) => child.type)).toEqual([
+      "inlineCode",
+      "inlineCode",
+      "inlineCode",
+    ]);
+  });
 });

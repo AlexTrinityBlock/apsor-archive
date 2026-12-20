@@ -59,6 +59,21 @@ export interface AgentToolStartData {
   readonly parent_tool_call_id?: string | null;
   readonly name: string;
   readonly arguments: Readonly<Record<string, unknown>>;
+  /** The call's 0-based position in its model step, when the server sends it. */
+  readonly parallel_index?: number | null;
+}
+
+/**
+ * One raw JSON-text fragment of a tool call's arguments while the model is
+ * still writing them. Display only: fragments concatenate per `call_index`
+ * (the call's 0-based position in the current step, the same position the
+ * step's `tool_start` events use), and the step's real tool events follow.
+ */
+export interface AgentToolCallDeltaData {
+  readonly call_index: number;
+  /** Set on a call's first fragment when the provider names the tool. */
+  readonly name: string | null;
+  readonly arguments_delta: string;
 }
 
 export interface AgentToolEndData {
@@ -198,6 +213,7 @@ export type AgentStreamEvent =
       readonly data: AgentReasoningDeltaData;
     }
   | { readonly type: "message_end"; readonly data: AgentMessageEndData }
+  | { readonly type: "tool_call_delta"; readonly data: AgentToolCallDeltaData }
   | { readonly type: "tool_start"; readonly data: AgentToolStartData }
   | { readonly type: "tool_end"; readonly data: AgentToolEndData }
   | { readonly type: "approval_required"; readonly data: AgentApprovalRequiredData }
@@ -384,6 +400,47 @@ function toDeltaEvent(
   };
 }
 
+/** Normalize one `tool_start` frame. */
+function toToolStartEvent(parsed: UnknownRecord): AgentStreamEvent | null {
+  const callId = stringValue(parsed.tool_call_id);
+  const name = stringValue(parsed.name);
+  if (callId === null || name === null) {
+    return null;
+  }
+  return {
+    type: "tool_start",
+    data: {
+      entry_id: numberValue(parsed.entry_id),
+      tool_call_id: callId,
+      parent_tool_call_id: stringValue(parsed.parent_tool_call_id),
+      name,
+      arguments: isRecord(parsed.arguments) ? parsed.arguments : {},
+      parallel_index: numberValue(parsed.parallel_index),
+    },
+  };
+}
+
+/** Normalize one streamed fragment of a tool call's arguments. */
+function toToolCallDeltaEvent(parsed: UnknownRecord): AgentStreamEvent | null {
+  const callIndex = numberValue(parsed.call_index);
+  if (
+    callIndex === null ||
+    !Number.isInteger(callIndex) ||
+    callIndex < 0 ||
+    typeof parsed.arguments_delta !== "string"
+  ) {
+    return null;
+  }
+  return {
+    type: "tool_call_delta",
+    data: {
+      call_index: callIndex,
+      name: stringValue(parsed.name),
+      arguments_delta: parsed.arguments_delta,
+    },
+  };
+}
+
 const COMPACTION_PHASES: ReadonlySet<string> = new Set<AgentCompactionPhase>([
   "working",
   "writing_note",
@@ -506,21 +563,11 @@ function toStreamEvent(frame: SseFrame): AgentStreamEvent | null {
   }
 
   if (frame.event === "tool_start") {
-    const callId = stringValue(parsed.tool_call_id);
-    const name = stringValue(parsed.name);
-    if (callId === null || name === null) {
-      return null;
-    }
-    return {
-      type: "tool_start",
-      data: {
-        entry_id: numberValue(parsed.entry_id),
-        tool_call_id: callId,
-        parent_tool_call_id: stringValue(parsed.parent_tool_call_id),
-        name,
-        arguments: isRecord(parsed.arguments) ? parsed.arguments : {},
-      },
-    };
+    return toToolStartEvent(parsed);
+  }
+
+  if (frame.event === "tool_call_delta") {
+    return toToolCallDeltaEvent(parsed);
   }
 
   if (frame.event === "tool_end") {

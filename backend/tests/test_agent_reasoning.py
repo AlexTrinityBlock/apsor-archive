@@ -20,6 +20,10 @@ from app.infrastructure.ai.anthropic_client import AnthropicClient
 from app.infrastructure.ai.deepseek_client import DeepSeekClient
 from app.module.agent.domain.agent_domain import MAX_ASSISTANT_REASONING_CHARS
 from app.module.agent.domain.context_domain import _prefix_hash
+from app.module.agent.protocol.chat_generator_protocol import (
+    CallbackStreamListener,
+    ChatStreamListener,
+)
 from app.module.agent.test.fake_chat_generator import (
     FakeChatGenerator,
     text_result,
@@ -150,8 +154,7 @@ def test_deepseek_streaming_captures_reasoning_before_text(
             [{"role": "user", "content": "Hi"}],
             [],
             stream=True,
-            on_text_delta=on_text,
-            on_reasoning_delta=on_reasoning,
+            listener=CallbackStreamListener(on_text=on_text, on_reasoning=on_reasoning),
         )
     )
 
@@ -333,8 +336,7 @@ def test_anthropic_streaming_captures_thinking_deltas(
             [{"role": "user", "content": "Hi"}],
             [],
             stream=True,
-            on_text_delta=on_text,
-            on_reasoning_delta=on_reasoning,
+            listener=CallbackStreamListener(on_text=on_text, on_reasoning=on_reasoning),
         )
     )
 
@@ -552,7 +554,7 @@ def test_openai_compatible_reasoning_field_streams_incrementally(
             [{"role": "user", "content": "Hi"}],
             [],
             stream=True,
-            on_reasoning_delta=on_reasoning,
+            listener=CallbackStreamListener(on_reasoning=on_reasoning),
         )
     )
 
@@ -571,20 +573,24 @@ class _SlowThinkingGenerator(FakeChatGenerator):
         *,
         model: str | None = None,
         stream: bool = False,
-        on_text_delta: Any = None,
-        on_reasoning_delta: Any = None,
+        listener: ChatStreamListener | None = None,
     ) -> Any:
-        async def slow_reasoning(delta: str) -> None:
-            await on_reasoning_delta(delta)
-            await asyncio.sleep(0.03)
+        class SlowListener(ChatStreamListener):
+            async def on_text(self, delta: str) -> None:
+                if listener is not None:
+                    await listener.on_text(delta)
+
+            async def on_reasoning(self, delta: str) -> None:
+                if listener is not None:
+                    await listener.on_reasoning(delta)
+                await asyncio.sleep(0.03)
 
         return await super().complete_chat(
             messages,
             tools,
             model=model,
             stream=stream,
-            on_text_delta=on_text_delta,
-            on_reasoning_delta=slow_reasoning if on_reasoning_delta else None,
+            listener=SlowListener() if listener is not None else None,
         )
 
 

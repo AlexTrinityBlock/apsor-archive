@@ -713,7 +713,7 @@ client_utc_offset_minutes?}`，而 `.../retry` 接受 `{request_id?}`。最多�
 提示詞區段會在建立對話時寫入，並凍結到該討論串中。四個預設值會以一般資料列
 初始植入；設定頁讓 root 帳號能為整個部署編輯、刪除或重新排序每一個資料列。
 事件名稱為 `run_start`、`message_start`、`message_delta`、`reasoning_delta`、
-`message_end`、`tool_start`、`tool_end`、`approval_required`、`step_retry`、
+`tool_call_delta`、`message_end`、`tool_start`、`tool_end`、`approval_required`、`step_retry`、
 `step_failed`、`run_end` 與 `error`。`step_retry` 會指出它的 `kind`
 （`reconnect`、`compaction`、`tool_retry` 或 `continue`），並告訴用戶端在自動
 重試前是否捨棄某個步驟的部分輸出（`discarded`）；`continue` 會保留文字。
@@ -721,7 +721,12 @@ client_utc_offset_minutes?}`，而 `.../retry` 接受 `{request_id?}`。最多�
 已從中復原之步驟所儲存的錯誤項目，因此即時對話與重新載入後相同。`error` 則
 帶有經過遮蔽的供應商細節（見 **步驟失敗時**）。
 `reasoning_delta` 攜帶在對應回答或工具呼叫之前抵達的供應商推理文字，
-且永遠不會併入 `message_delta`。`run_start` 會回報 `page_context_entry_id`
+且永遠不會併入 `message_delta`。`tool_call_delta`（`call_index`、`name`、
+`arguments_delta`）在模型仍在撰寫工具呼叫時，攜帶其參數的一段原始 JSON 片段，
+所有供應商皆然；`call_index` 是該呼叫在步驟中的位置（與其後 `tool_start` 的
+`parallel_index` 相同），`name` 只在呼叫的第一段片段上提供，同一索引的片段
+串接起來就是參數。它只供顯示：永不儲存，呼叫仍只以完整且經過驗證的參數執行。
+`discarded: true` 的 `step_retry` 也會捨棄該步驟的片段。`run_start` 會回報 `page_context_entry_id`
 （或 `null`）、`page_context_attached` 與 `resumed`，讓用戶端能標示是否寫入了
 新快照，以及串流是否接續一筆可持久化的等待中執行。`tool_start` 與 `tool_end`
 也會帶有助理呼叫批次的 `parallel`、`batch_size` 與 `parallel_index`。

@@ -1,33 +1,45 @@
-"""Gemini API client built on the official ``google-genai`` SDK.
+"""Gemini API client built on the official ``google-genai`` SDK's Interactions API.
 
 This adapter implements both surfaces the application consumes: the knowledge
 slice's small text/JSON protocol and the agent slice's message-list chat
-protocol. Every request goes through ``client.aio.models.generate_content`` or
-``generate_content_stream`` of the official SDK
-(https://github.com/googleapis/python-genai); the SDK owns request building,
-the streamed-response parsing, typed results, and error types. This module
-only translates the application's OpenAI-shaped messages into Gemini
-``contents``, maps the SDK's typed results and exceptions onto the domain
-errors that drive the account's backup endpoint, and logs bounded metadata.
+protocol. Every request, chat or not, is one ``client.aio.interactions.create``
+call of the official SDK (https://github.com/googleapis/python-genai,
+https://aistudio.google.com/docs/interactions-overview); the SDK owns request
+building, the SSE parsing, the typed steps and stream events, and the error
+types. This module only translates the application's OpenAI-shaped messages
+into Interactions ``input`` steps, folds the SDK's typed results into a
+``ChatResult``, maps the SDK's exceptions onto the domain errors that drive the
+account's backup endpoint, and logs bounded metadata.
 
+* Stateless: every request sends ``store=False`` and the whole conversation as
+  ``input`` steps. ``previous_interaction_id`` and background mode are never
+  used, so PostgreSQL stays the only transcript. The SDK's automatic
+  continuation is off (one request per call); an interaction that stops at
+  the decode limit (``incomplete`` / ``requires_continuation``) finishes with
+  ``length``, which the agent already continues on its own.
 * A fresh SDK client, on a fresh ``httpx2.AsyncClient`` that never follows a
-  redirect, is opened and closed for every call, so the adapter stays
-  stateless between calls.
+  redirect, is opened and closed for every call.
 * The SDK's own retries are off (``HttpRetryOptions(attempts=1)``): an
   account's chat slot has an explicit backup endpoint, and
   ``FallbackTextGenerator`` must switch to it immediately.
-* Reasoning effort becomes ``thinking_config``: a ``thinking_level`` on Gemini
-  3 and later, a ``thinking_budget`` on Gemini 2.5
-  (https://aistudio.google.com/docs/thinking?generate-content=true).
-* Gemini returns an opaque ``thought_signature`` with function calls (and on
-  the last part of a reply that thought). Gemini 3 and later reject the next
-  request unless the first function call of each step in the current turn
-  carries it back
-  (https://aistudio.google.com/docs/thought-signatures?generate-content=true).
-  The signature is kept on the tool call (and on the reply) as
-  ``extra_content = {"google": {"thought_signature": "<base64>"}}``, the shape
-  Google's OpenAI compatibility layer uses, so the agent stores it with the
-  transcript and the next request turns it back into the part's signature.
+* Reasoning effort becomes ``generation_config.thinking_level`` (minimal, low,
+  medium, high, xhigh; https://aistudio.google.com/docs/thinking). Chat asks
+  for ``thinking_summaries: "auto"`` so thought summaries stream as
+  reasoning. Interactions has no token ``thinking_budget``: a numeric effort
+  or ``none`` is not expressible and is omitted with a warning.
+* Streaming follows the Observer pattern of ``ChatStreamListener``: text
+  deltas, thought-summary deltas, and function-call ``arguments_delta``
+  fragments (``stream_function_call_arguments``) are passed to the listener
+  as they arrive; the result is built from the whole stream.
+* Thought signatures live on ``thought`` steps
+  (https://aistudio.google.com/docs/thought-signatures). In stateless mode
+  every thought step must be resent. A signature is kept on the output that
+  follows its thought step, as ``extra_content = {"google":
+  {"thought_signature": "<base64>"}}`` (the shape Google's OpenAI
+  compatibility layer uses): on the tool call it precedes, or on the reply
+  text. The next request turns it back into a ``thought`` step right before
+  that call or text. Signatures stored by the earlier ``generate_content``
+  adapter use the same shape and replay the same way.
 
 It never logs a key, a prompt, or a response body.
 """
@@ -41,22 +53,25 @@ import os
 import re
 import time
 from collections.abc import AsyncIterator
-from typing import Any
+from dataclasses import dataclass, field, replace
+from typing import Any, Literal
 from urllib.parse import urlsplit
 from uuid import uuid4
 
 import httpx2
+import pydantic
 from google import genai
-from google.genai import errors as genai_errors
+from google.genai import _interactions as sdk_interactions
+from google.genai import interactions as gi
 from google.genai import types
 
 from app.infrastructure.ai.http_deadline import non_stream_deadline, retry_after_seconds
 from app.module.agent.protocol.chat_generator_protocol import (
     ChatResult,
+    ChatStreamListener,
     ChatToolCall,
-    TextDeltaCallback,
+    ToolCallDelta,
 )
-from app.module.knowledge.domain.effort_preset_domain import GEMINI_25_BUDGETS
 from app.module.knowledge.exception.domain_error import (
     AiContextWindowError,
     AiEmptyResponseError,
@@ -69,18 +84,18 @@ logger = logging.getLogger(__name__)
 
 PROVIDER = "gemini"
 DEFAULT_GEMINI_BASE_URL = "https://generativelanguage.googleapis.com"
-# The API version the SDK targets by default; thinking, thought signatures, and
-# ``parameters_json_schema`` are served there.
+# The API version the SDK targets by default; the Interactions API is served
+# there.
 _DEFAULT_API_VERSION = "v1beta"
 
-# One attempt: the SDK's retries are off (``HttpRetryOptions.attempts``). An
-# explicit ``retry_options`` also turns off the SDK's implicit transport retry.
+# One attempt: the SDK's retries are off (``HttpRetryOptions.attempts``).
 _SDK_RETRY_OPTIONS = types.HttpRetryOptions(attempts=1)
 
 _ERROR_MESSAGE_LIMIT = 300
 _RETRYABLE_STATUS_CODES = frozenset({408, 425, 429, 500, 502, 503, 504, 529})
 # Transport failures worth retrying, as httpx2 classifies them. The SDK runs on
-# the ``httpx2.AsyncClient`` this module hands it and re-raises them unchanged.
+# the ``httpx2.AsyncClient`` this module hands it and reports them as the
+# ``__cause__`` of its ``APIConnectionError``.
 _RETRYABLE_TRANSPORT_ERRORS = (
     httpx2.TimeoutException,
     httpx2.NetworkError,
@@ -101,43 +116,53 @@ _CONTEXT_ERROR_MARKERS = (
     "prompt is too long",
 )
 
-# Finish reasons that mean the provider withheld the answer.
-_BLOCKED_FINISH_REASONS = frozenset(
+# Words in an interaction error that mean the provider withheld the answer
+# (a safety, recitation, or policy block): a clear, non-retryable failure.
+_BLOCKED_MARKERS = (
+    "safety",
+    "recitation",
+    "blocklist",
+    "prohibited",
+    "spii",
+    "blocked",
+    "model_armor",
+)
+# Status codes of a stream ``error`` event that a fresh attempt will not fix.
+_PERMANENT_EVENT_CODES = frozenset(
     {
-        "SAFETY",
-        "RECITATION",
-        "BLOCKLIST",
-        "PROHIBITED_CONTENT",
-        "SPII",
-        "IMAGE_SAFETY",
-        "IMAGE_PROHIBITED_CONTENT",
-        "MODEL_ARMOR",
+        "invalid_argument",
+        "permission_denied",
+        "unauthenticated",
+        "not_found",
+        "failed_precondition",
+        "out_of_range",
+        "unimplemented",
     }
 )
-# Finish reasons where the model failed to produce a usable call: a glitch a
-# fresh attempt usually does not repeat.
-_RETRYABLE_FINISH_REASONS = frozenset(
-    {"MALFORMED_FUNCTION_CALL", "UNEXPECTED_TOOL_CALL", "MALFORMED_RESPONSE", "OTHER"}
-)
 
-# Prefix of a call id this adapter generates when Gemini returns none. Such an
-# id is never sent back to Gemini as a ``FunctionCall.id``.
+# Interaction statuses that end a request with nothing further to come.
+_LENGTH_STATUSES = frozenset({"incomplete", "requires_continuation"})
+_FAILED_STATUSES = frozenset({"failed", "cancelled", "budget_exceeded"})
+
+# Prefix of a call id this adapter generates when Gemini returns none.
 _GENERATED_CALL_PREFIX = "call_gm_"
 
-# Gemini's documented placeholder for a function call the API did not
-# generate (a conversation another endpoint answered, or a backup switch in
-# the middle of a turn). It skips the signature check on Gemini 3 and later;
-# Google calls it a last resort, so it is sent only where no real signature
-# exists. The SDK serializes ``bytes`` with URL-safe base64, so these bytes
-# reach the wire as exactly this string.
-_SKIP_SIGNATURE_TEXT = "skip_thought_signature_validator"
-_SKIP_SIGNATURE = base64.urlsafe_b64decode(_SKIP_SIGNATURE_TEXT)
+# Gemini's documented placeholder signature for a function call the API did
+# not generate (a conversation another endpoint answered, or a backup switch
+# in the middle of a turn). It skips the signature check on Gemini 3 and
+# later; Google calls it a last resort, so it is sent only where no real
+# signature exists. It is already base64 text, so it reaches the wire as is.
+_SKIP_SIGNATURE = "skip_thought_signature_validator"
 
-# (endpoint host, model) pairs that rejected the output cap or the thinking
-# configuration with a 400. A retry without it follows, and later calls in this
-# process omit it. Module level because clients are rebuilt for every run.
+# (endpoint host, model) pairs that rejected the output cap, the thinking
+# configuration, or streamed function-call arguments with a 400. A retry
+# without it follows, and later calls in this process omit it. Module level
+# because clients are rebuilt for every run.
 _CAP_UNSUPPORTED: set[tuple[str, str]] = set()
 _THINKING_UNSUPPORTED: set[tuple[str, str]] = set()
+_ARGUMENT_STREAM_UNSUPPORTED: set[tuple[str, str]] = set()
+
+_THINKING_LEVELS = frozenset({"minimal", "low", "medium", "high", "xhigh"})
 
 # The SDK request header that describes this host (SDK and Python versions).
 # Endpoint requests carry only what the adapter needs, so it is removed.
@@ -213,59 +238,65 @@ def _model_id(model: str) -> str:
     return model.strip().lower().rsplit("/", 1)[-1]
 
 
-def _uses_thinking_budget(model: str) -> bool:
-    """Gemini 2.5 and older take a token budget; later models take a level."""
-    return re.match(r"gemini-(?:1|2)[.-]", _model_id(model)) is not None
-
-
 def _requires_signatures(model: str) -> bool:
     """Gemini 3 and later reject a current-turn function call without one."""
     name = _model_id(model)
-    return name.startswith("gemini-") and not _uses_thinking_budget(name)
+    return name.startswith("gemini-") and re.match(r"gemini-(?:1|2)[.-]", name) is None
 
 
-_THINKING_LEVELS = frozenset(types.ThinkingLevel.__members__)
+def _thinking_level(model: str, effort: str | None) -> str | None:
+    """Map the endpoint's effort onto ``thinking_level``; ``None`` omits it.
 
-
-def _thinking_config(
-    model: str,
-    effort: str | None,
-    *,
-    include_thoughts: bool,
-) -> types.ThinkingConfig | None:
-    """Map the endpoint's effort onto ``thinking_config``; ``None`` omits it.
-
-    Gemini 3 and later take ``thinking_level`` (minimal, low, medium, high,
-    xhigh, depending on the model); Gemini 2.5 takes ``thinking_budget``, and
-    the preset effort names map onto ``GEMINI_25_BUDGETS``. A whole number is
-    sent as a raw budget on either family. Any other value is not
-    expressible and is omitted with a warning, so the provider default
-    applies.
+    The documented levels pass through. Anything else (``none``, a token
+    budget) has no Interactions equivalent and is omitted with a warning, so
+    the model's default applies.
     """
-    level: types.ThinkingLevel | None = None
-    budget: int | None = None
     value = (effort or "").strip().lower()
-    if value:
-        if re.fullmatch(r"-?\d+", value):
-            budget = int(value)
-        elif _uses_thinking_budget(model):
-            budget = GEMINI_25_BUDGETS.get(value)
-        elif value != "thinking_level_unspecified" and value.upper() in _THINKING_LEVELS:
-            level = types.ThinkingLevel[value.upper()]
-        if level is None and budget is None:
-            logger.warning(
-                "reasoning effort is not expressible for this model; omitting it "
-                "provider=gemini model=%s effort=%s",
-                model or "-",
-                value[:32],
-            )
-    if level is None and budget is None and not include_thoughts:
+    if not value:
         return None
-    return types.ThinkingConfig(
-        include_thoughts=True if include_thoughts else None,
-        thinking_level=level,
-        thinking_budget=budget,
+    if value in _THINKING_LEVELS:
+        return value
+    logger.warning(
+        "reasoning effort is not expressible for this model; omitting it "
+        "provider=gemini model=%s effort=%s",
+        model or "-",
+        value[:32],
     )
+    return None
+
+
+@dataclass(frozen=True)
+class _Request:
+    """The body of one ``interactions.create`` call, minus ``stream``."""
+
+    model: str
+    input: list[dict[str, Any]]
+    system_instruction: str | None = None
+    tools: list[dict[str, Any]] = field(default_factory=list)
+    generation_config: dict[str, Any] = field(default_factory=dict)
+    response_mime_type: str | None = None
+
+    @property
+    def max_output_tokens(self) -> int | None:
+        value = self.generation_config.get("max_output_tokens")
+        return value if isinstance(value, int) else None
+
+    def options(self) -> dict[str, Any]:
+        """The optional body fields that are set; an unset one is left out."""
+        options: dict[str, Any] = {}
+        if self.system_instruction:
+            options["system_instruction"] = self.system_instruction
+        if self.tools:
+            options["tools"] = self.tools
+        if self.generation_config:
+            options["generation_config"] = self.generation_config
+        if self.response_mime_type:
+            options["response_mime_type"] = self.response_mime_type
+        return options
+
+    def without(self, *keys: str) -> "_Request":
+        config = {k: v for k, v in self.generation_config.items() if k not in keys}
+        return replace(self, generation_config=config)
 
 
 class GeminiClient:
@@ -295,7 +326,7 @@ class GeminiClient:
         # applies the model's own maximum.
         self.max_tokens = max(1, int(max_tokens))
         self.chat_max_tokens = chat_max_tokens or 0
-        # Free-text effort from the endpoint; empty omits ``thinking_config``.
+        # Free-text effort from the endpoint; empty omits ``thinking_level``.
         self.reasoning_effort = reasoning_effort
         # The model's lowest documented effort, for ``complete_brief``.
         self.brief_reasoning_effort = brief_reasoning_effort
@@ -311,9 +342,10 @@ class GeminiClient:
         """Build one SDK client on ``http`` for a single call.
 
         Every argument is a documented ``genai.Client`` / ``HttpOptions``
-        option. ``vertexai=False`` and the explicit ``api_key`` keep the SDK
-        from switching to another mode or credential from the environment;
-        ``timeout`` is in milliseconds.
+        option; ``client.aio.interactions`` takes its URL, key, HTTP client,
+        timeout, and retry options from them. ``vertexai=False`` and the
+        explicit ``api_key`` keep the SDK from switching to another mode or
+        credential from the environment; ``timeout`` is in milliseconds.
         """
         clear_sdk_environment()
         base, version = _sdk_base_url(self.base_url)
@@ -338,73 +370,67 @@ class GeminiClient:
             return value
         return None
 
-    def _config(
+    def _generation_config(
         self,
         *,
         model: str,
-        system_instruction: str | None,
         max_tokens: int | None,
         effort: str | None,
-        include_thoughts: bool,
-        json_mode: bool = False,
-        tools: list[types.Tool] | None = None,
-    ) -> types.GenerateContentConfig:
+        thought_summaries: bool,
+        stream_arguments: bool = False,
+    ) -> dict[str, Any]:
         key = self._cap_key(model)
-        options: dict[str, Any] = {}
-        if system_instruction:
-            options["system_instruction"] = system_instruction
+        config: dict[str, Any] = {}
         if max_tokens and key not in _CAP_UNSUPPORTED:
-            options["max_output_tokens"] = max_tokens
+            config["max_output_tokens"] = max_tokens
         if key not in _THINKING_UNSUPPORTED:
-            thinking = _thinking_config(model, effort, include_thoughts=include_thoughts)
-            if thinking is not None:
-                options["thinking_config"] = thinking
-        if json_mode:
-            options["response_mime_type"] = "application/json"
-        if tools:
-            options["tools"] = tools
-            # Tools are declarations the agent runs itself; the SDK's
-            # automatic function calling applies only to Python callables.
-            options["automatic_function_calling"] = types.AutomaticFunctionCallingConfig(
-                disable=True
-            )
-        return types.GenerateContentConfig(**options)
+            level = _thinking_level(model, effort)
+            if level is not None:
+                config["thinking_level"] = level
+            if thought_summaries:
+                config["thinking_summaries"] = "auto"
+        if stream_arguments and key not in _ARGUMENT_STREAM_UNSUPPORTED:
+            config["stream_function_call_arguments"] = True
+        return config
 
-    def _retry_config(
-        self,
-        config: types.GenerateContentConfig,
-        exc: AiProviderError,
-        model: str,
-    ) -> types.GenerateContentConfig | None:
-        """Return the config to resend after a 400, or ``None`` to fail.
+    def _retry_request(self, request: _Request, exc: AiProviderError) -> _Request | None:
+        """Return the request to resend after a 400, or ``None`` to fail.
 
         A 400 naming the output cap is resent without it; one naming thinking
-        is resent without ``thinking_config``. Each is remembered for this
-        endpoint and model, and each can be removed only once.
+        without ``thinking_level`` and ``thinking_summaries``; one naming the
+        streamed function-call arguments without that switch. Each is
+        remembered for this endpoint and model, and each can be removed only
+        once.
         """
         if isinstance(exc, AiContextWindowError) or exc.status_code != 400:
             return None
         message = (exc.provider_error_message or str(exc)).lower()
-        key = self._cap_key(model)
-        if config.max_output_tokens is not None and (
+        key = self._cap_key(request.model)
+        config = request.generation_config
+        if "stream_function_call_arguments" in config and "stream_function_call" in message:
+            _ARGUMENT_STREAM_UNSUPPORTED.add(key)
+            setting = "stream_function_call_arguments"
+            retry = request.without("stream_function_call_arguments")
+        elif "max_output_tokens" in config and (
             "max_output_tokens" in message or "maxoutputtokens" in message
         ):
             _CAP_UNSUPPORTED.add(key)
-            logger.warning(
-                "provider rejected max_output_tokens; retrying without it "
-                "provider=gemini model=%s status=400",
-                model or "-",
-            )
-            return config.model_copy(update={"max_output_tokens": None})
-        if config.thinking_config is not None and "thinking" in message:
+            setting = "max_output_tokens"
+            retry = request.without("max_output_tokens")
+        elif ("thinking_level" in config or "thinking_summaries" in config) and (
+            "thinking" in message
+        ):
             _THINKING_UNSUPPORTED.add(key)
-            logger.warning(
-                "provider rejected thinking_config; retrying without it "
-                "provider=gemini model=%s status=400",
-                model or "-",
-            )
-            return config.model_copy(update={"thinking_config": None})
-        return None
+            setting = "thinking"
+            retry = request.without("thinking_level", "thinking_summaries")
+        else:
+            return None
+        logger.warning(
+            "provider rejected %s; retrying without it provider=gemini model=%s status=400",
+            setting,
+            request.model or "-",
+        )
+        return retry
 
     # ------------------------------------------------------------------
     # Knowledge text protocol
@@ -448,7 +474,7 @@ class GeminiClient:
         reasoning_effort: str | None = None,
         max_tokens: int = 16,
     ) -> AiCompletion:
-        """Run one tiny non-streaming generation to validate a connection.
+        """Run one tiny non-streaming interaction to validate a connection.
 
         Thinking counts against the cap, so a 16-token probe may stop at the
         limit before any text: the endpoint, key, model, and effort have all
@@ -499,19 +525,22 @@ class GeminiClient:
         request_model = model or self.model_name
         started = time.monotonic()
         effort = self._effective_effort(reasoning_effort)
-        config = self._config(
-            model=request_model,
-            system_instruction=system_prompt if system_prompt.strip() else None,
-            max_tokens=max_tokens or self.max_tokens,
-            effort=effort,
-            include_thoughts=False,
-            json_mode=json_mode,
-        )
-        parts = [types.Part(text=user_prompt)]
+        content: list[dict[str, Any]] = [{"type": "text", "text": user_prompt}]
         if image is not None:
             data, mime_type = image
-            parts.append(types.Part(inline_data=types.Blob(mime_type=mime_type, data=data)))
-        contents = [types.Content(role="user", parts=parts)]
+            content.append({"type": "image", "data": data, "mime_type": mime_type})
+        request = _Request(
+            model=request_model,
+            input=[{"type": "user_input", "content": content}],
+            system_instruction=system_prompt if system_prompt.strip() else None,
+            generation_config=self._generation_config(
+                model=request_model,
+                max_tokens=max_tokens or self.max_tokens,
+                effort=effort,
+                thought_summaries=False,
+            ),
+            response_mime_type="application/json" if json_mode else None,
+        )
         _log_request_started(
             operation=operation,
             call_id=call_id,
@@ -519,26 +548,24 @@ class GeminiClient:
             stream=False,
             messages=1,
             tools=0,
-            max_tokens=config.max_output_tokens,
+            max_tokens=request.max_output_tokens,
             effort=effort,
             timeout_seconds=self.timeout_seconds,
         )
-        response, config = await self._generate(
-            request_model,
-            contents,
-            config,
-            operation=operation,
-            call_id=call_id,
-            started=started,
-        )
-        state = _ResponseState()
-        state.consume(response, started)
-        _raise_for_blocked_prompt(state, operation, call_id, request_model, started)
+        while True:
+            try:
+                state = await self._create_once(
+                    request, operation=operation, call_id=call_id, started=started
+                )
+                break
+            except AiProviderError as exc:
+                retry = self._retry_request(request, exc)
+                if retry is None:
+                    raise
+                request = retry
         text = "".join(state.text_parts)
         if not text.strip():
-            if allow_truncated and state.finish_reason == "MAX_TOKENS":
-                text = ""
-            else:
+            if not (allow_truncated and state.status in _LENGTH_STATUSES):
                 raise _empty_output_error(
                     state,
                     operation=operation,
@@ -546,8 +573,9 @@ class GeminiClient:
                     model=request_model,
                     stream=False,
                     started=started,
-                    max_tokens=config.max_output_tokens,
+                    max_tokens=request.max_output_tokens,
                 )
+            text = ""
         if json_mode:
             try:
                 json.loads(text)
@@ -558,11 +586,10 @@ class GeminiClient:
                     provider_request_id=state.response_id,
                     provider_error_message=_clip_error_text(exc.msg),
                 ) from exc
-        usage = _normalize_usage(state.usage)
         result = AiCompletion(
             text=text.strip(),
             model=str(state.model or request_model),
-            usage=usage,
+            usage=_normalize_usage(state.usage),
         )
         _log_request_completed(
             operation=operation,
@@ -581,114 +608,57 @@ class GeminiClient:
         )
         return result
 
-    async def _generate(
+    async def _create_once(
         self,
-        model: str,
-        contents: list[types.Content],
-        config: types.GenerateContentConfig,
+        request: _Request,
         *,
         operation: str,
         call_id: str,
         started: float,
-    ) -> tuple[types.GenerateContentResponse, types.GenerateContentConfig]:
-        """Send one non-streaming ``generate_content`` within the total deadline.
+    ) -> "_ResponseState":
+        """Send one non-streaming interaction within the total deadline.
 
         The per-request ``timeout`` bounds a silent connection; the
         ``asyncio.timeout`` bounds an endpoint that keeps a request alive
-        without answering (see ``http_deadline.py``). A 400 naming the cap or
-        the thinking configuration is resent once without it.
+        without answering (see ``http_deadline.py``).
         """
-        while True:
-            try:
-                return (
-                    await self._generate_once(
-                        model,
-                        contents,
-                        config,
-                        operation=operation,
-                        call_id=call_id,
-                        started=started,
-                    ),
-                    config,
-                )
-            except AiProviderError as exc:
-                retry = self._retry_config(config, exc, model)
-                if retry is None:
-                    raise
-                config = retry
-
-    async def _generate_once(
-        self,
-        model: str,
-        contents: list[types.Content],
-        config: types.GenerateContentConfig,
-        *,
-        operation: str,
-        call_id: str,
-        started: float,
-    ) -> types.GenerateContentResponse:
         try:
             async with (
                 asyncio.timeout(non_stream_deadline(self.timeout_seconds)),
                 _http_client() as http,
             ):
                 client = self._sdk_client(http)
-                response = await client.aio.models.generate_content(
-                    model=model, contents=contents, config=config
+                interaction = await client.aio.interactions.create(
+                    model=request.model,
+                    input=request.input,
+                    **request.options(),
+                    store=False,
+                    automatic_continuation=False,
                 )
-        except genai_errors.APIError as exc:
-            raise _status_error(
+        except _SDK_ERRORS as exc:
+            raise _sdk_failure(
                 exc,
                 operation=operation,
                 call_id=call_id,
-                model=model,
+                model=request.model,
                 stream=False,
                 started=started,
+                state=None,
             ) from None
-        except httpx2.HTTPError as exc:
-            raise _connection_error(
-                exc,
-                operation=operation,
-                call_id=call_id,
-                model=model,
-                stream=False,
-                started=started,
-            ) from exc
-        except TimeoutError as exc:
-            raise _connection_error(
-                None,
-                operation=operation,
-                call_id=call_id,
-                model=model,
-                stream=False,
-                started=started,
-                detail="total request deadline exceeded",
-            ) from exc
-        except ValueError:
-            # A 2xx body the SDK could not parse. The exception text can
-            # quote the body: neither logged nor chained.
+        if not isinstance(interaction, gi.Interaction):
             _log_invalid_response(
                 operation=operation,
                 call_id=call_id,
-                model=model,
-                stream=False,
-                request_id=None,
-                started=started,
-                reason="malformed_response",
-            )
-            raise AiProviderError("malformed completion response", retryable=True) from None
-        if not isinstance(response, types.GenerateContentResponse):
-            _log_invalid_response(
-                operation=operation,
-                call_id=call_id,
-                model=model,
+                model=request.model,
                 stream=False,
                 request_id=None,
                 started=started,
                 reason="malformed_response",
             )
             raise AiProviderError("malformed completion response", status_code=200, retryable=True)
-        return response
+        state = _ResponseState()
+        state.consume_interaction(interaction, started)
+        return state
 
     # ------------------------------------------------------------------
     # Agent chat protocol
@@ -701,123 +671,89 @@ class GeminiClient:
         *,
         model: str | None = None,
         stream: bool = False,
-        on_text_delta: TextDeltaCallback | None = None,
-        on_reasoning_delta: TextDeltaCallback | None = None,
+        listener: ChatStreamListener | None = None,
     ) -> ChatResult:
-        """Run one chat completion, optionally streaming text and thought deltas."""
+        """Run one chat interaction, optionally streaming to ``listener``."""
         request_model = model or self.model_name
-        system_instruction, contents = translate_messages(messages, model=request_model)
+        system_instruction, steps = translate_messages(messages, model=request_model)
         translated_tools = translate_tools(tools)
-        config = self._config(
+        should_stream = stream or listener is not None
+        request = _Request(
             model=request_model,
+            input=steps,
             system_instruction=system_instruction,
-            max_tokens=self.chat_max_tokens or None,
-            effort=self._effective_effort(None),
-            include_thoughts=True,
             tools=translated_tools,
+            generation_config=self._generation_config(
+                model=request_model,
+                max_tokens=self.chat_max_tokens or None,
+                effort=self._effective_effort(None),
+                thought_summaries=True,
+                stream_arguments=should_stream and bool(translated_tools),
+            ),
         )
-        should_stream = stream or on_text_delta is not None or on_reasoning_delta is not None
         # A 400 arrives before any output, so a retry cannot duplicate
-        # visible text. Each recovery runs at most once.
+        # visible output. Each recovery runs at most once.
         while True:
             try:
                 if should_stream:
-                    return await self._stream_chat(
-                        request_model,
-                        contents,
-                        config,
-                        tool_count=len(translated_tools),
-                        on_text_delta=on_text_delta,
-                        on_reasoning_delta=on_reasoning_delta,
-                    )
-                return await self._chat_once(
-                    request_model, contents, config, tool_count=len(translated_tools)
-                )
+                    return await self._stream_chat(request, listener or ChatStreamListener())
+                return await self._chat_once(request)
             except AiProviderError as exc:
-                retry = self._retry_config(config, exc, request_model)
+                retry = self._retry_request(request, exc)
                 if retry is None:
                     raise
-                config = retry
+                request = retry
 
-    async def _chat_once(
-        self,
-        model: str,
-        contents: list[types.Content],
-        config: types.GenerateContentConfig,
-        *,
-        tool_count: int,
-    ) -> ChatResult:
+    async def _chat_once(self, request: _Request) -> ChatResult:
         operation = "chat"
         call_id = _call_id()
         started = time.monotonic()
+        self._log_chat_started(request, call_id=call_id, stream=False)
+        state = await self._create_once(
+            request, operation=operation, call_id=call_id, started=started
+        )
+        return self._chat_result(
+            state, request=request, call_id=call_id, stream=False, started=started
+        )
+
+    def _log_chat_started(self, request: _Request, *, call_id: str, stream: bool) -> None:
         _log_request_started(
-            operation=operation,
+            operation="chat",
             call_id=call_id,
-            model=model,
-            stream=False,
-            messages=len(contents),
-            tools=tool_count,
-            max_tokens=config.max_output_tokens,
+            model=request.model,
+            stream=stream,
+            messages=len(request.input),
+            tools=len(request.tools),
+            max_tokens=request.max_output_tokens,
             effort=self._effective_effort(None),
             timeout_seconds=self.timeout_seconds,
         )
-        response = await self._generate_once(
-            model, contents, config, operation=operation, call_id=call_id, started=started
-        )
-        state = _ResponseState()
-        state.consume(response, started)
-        return self._chat_result(
-            state,
-            config=config,
-            operation=operation,
-            call_id=call_id,
-            model=model,
-            stream=False,
-            started=started,
-        )
 
-    async def _stream_chat(
-        self,
-        model: str,
-        contents: list[types.Content],
-        config: types.GenerateContentConfig,
-        *,
-        tool_count: int,
-        on_text_delta: TextDeltaCallback | None,
-        on_reasoning_delta: TextDeltaCallback | None,
-    ) -> ChatResult:
-        """Stream one chat turn through ``generate_content_stream``.
+    async def _stream_chat(self, request: _Request, listener: ChatStreamListener) -> ChatResult:
+        """Stream one chat interaction (``stream=True``).
 
-        Each streamed ``GenerateContentResponse`` carries whole parts (text,
-        thought summaries, complete function calls). Only the SDK's own work
-        (opening the stream and reading the next chunk) is translated into
-        provider errors; an exception raised by a delta callback propagates
-        unchanged. A chunk must arrive within ``timeout_seconds`` of the last
-        one, so a stalled stream fails over.
+        The SDK yields typed SSE events (``interaction.created``,
+        ``step.start`` / ``step.delta`` / ``step.stop``,
+        ``interaction.completed``, ``error``). Only the SDK's own work (opening
+        the stream and reading the next event) is translated into provider
+        errors; an exception the listener raises propagates unchanged. An
+        event must arrive within ``timeout_seconds`` of the last one, so a
+        stalled stream fails over.
         """
         operation = "chat"
         call_id = _call_id()
         started = time.monotonic()
         state = _ResponseState()
         idle_limit = max(1.0, float(self.timeout_seconds))
-        _log_request_started(
-            operation=operation,
-            call_id=call_id,
-            model=model,
-            stream=True,
-            messages=len(contents),
-            tools=tool_count,
-            max_tokens=config.max_output_tokens,
-            effort=self._effective_effort(None),
-            timeout_seconds=self.timeout_seconds,
-        )
+        self._log_chat_started(request, call_id=call_id, stream=True)
 
         def failure(exc: BaseException) -> AiProviderError:
-            return _stream_failure(
+            return _sdk_failure(
                 exc,
                 operation=operation,
                 call_id=call_id,
-                model=model,
+                model=request.model,
+                stream=True,
                 started=started,
                 state=state,
             )
@@ -826,39 +762,57 @@ class GeminiClient:
             client = self._sdk_client(http)
             try:
                 async with asyncio.timeout(idle_limit):
-                    stream = await client.aio.models.generate_content_stream(
-                        model=model, contents=contents, config=config
+                    stream = await client.aio.interactions.create(
+                        model=request.model,
+                        input=request.input,
+                        **request.options(),
+                        store=False,
+                        stream=True,
+                        automatic_continuation=False,
                     )
-            except _SDK_STREAM_ERRORS as exc:
+            except _SDK_ERRORS as exc:
                 raise failure(exc) from None
-            chunks: AsyncIterator[types.GenerateContentResponse] = aiter(stream)
+            if not isinstance(stream, sdk_interactions.AsyncStream):
+                raise failure(ValueError("not an event stream"))
+            events: AsyncIterator[object] = aiter(stream)
             try:
                 while True:
                     try:
                         async with asyncio.timeout(idle_limit):
-                            chunk = await anext(chunks)
+                            event = await anext(events)
                     except StopAsyncIteration:
                         break
-                    except _SDK_STREAM_ERRORS as exc:
+                    except _SDK_ERRORS as exc:
                         raise failure(exc) from None
-                    text, thinking = state.consume(chunk, started)
-                    # Callbacks run outside the translation above: their own
-                    # exceptions reach the agent unchanged.
-                    if text and on_text_delta is not None:
-                        await on_text_delta(text)
-                    if thinking and on_reasoning_delta is not None:
-                        await on_reasoning_delta(thinking)
+                    outputs = state.consume_event(event, started)
+                    if state.stream_error is not None:
+                        raise _event_error(
+                            state.stream_error,
+                            operation=operation,
+                            call_id=call_id,
+                            model=request.model,
+                            started=started,
+                            state=state,
+                        )
+                    if state.malformed:
+                        raise failure(ValueError("malformed stream event"))
+                    # The listener runs outside the translation above: its
+                    # own exceptions reach the agent unchanged.
+                    for output in outputs:
+                        if isinstance(output, ToolCallDelta):
+                            await listener.on_tool_call_delta(output)
+                        elif output[0] == "text":
+                            await listener.on_text(output[1])
+                        else:
+                            await listener.on_reasoning(output[1])
             finally:
-                close = getattr(chunks, "aclose", None)
-                if close is not None:
-                    await close()
+                await stream.close()
 
-        _raise_for_blocked_prompt(state, operation, call_id, model, started, stream=True)
-        if state.finish_reason is None:
+        if state.status is None:
             _log_invalid_response(
                 operation=operation,
                 call_id=call_id,
-                model=model,
+                model=request.model,
                 stream=True,
                 request_id=state.response_id,
                 started=started,
@@ -871,48 +825,40 @@ class GeminiClient:
                 provider_request_id=state.response_id,
             )
         return self._chat_result(
-            state,
-            config=config,
-            operation=operation,
-            call_id=call_id,
-            model=model,
-            stream=True,
-            started=started,
+            state, request=request, call_id=call_id, stream=True, started=started
         )
 
     def _chat_result(
         self,
         state: "_ResponseState",
         *,
-        config: types.GenerateContentConfig,
-        operation: str,
+        request: _Request,
         call_id: str,
-        model: str,
         stream: bool,
         started: float,
     ) -> ChatResult:
-        """Turn a finished response into a ``ChatResult`` or a domain error."""
-        _raise_for_blocked_prompt(state, operation, call_id, model, started, stream=stream)
+        """Turn a finished interaction into a ``ChatResult`` or a domain error."""
+        operation = "chat"
         text = "".join(state.text_parts)
         reasoning = "".join(state.reasoning_parts)
-        tool_calls = state.tool_calls
+        tool_calls = state.tool_calls()
         if not text.strip() and not tool_calls:
             raise _empty_output_error(
                 state,
                 operation=operation,
                 call_id=call_id,
-                model=model,
+                model=request.model,
                 stream=stream,
                 started=started,
-                max_tokens=config.max_output_tokens,
+                max_tokens=request.max_output_tokens,
             )
-        finish_reason = _finish_reason(state.finish_reason, tool_calls)
-        extra_content = _signature_extra(state.text_signature) if not tool_calls else None
+        finish_reason = _finish_reason(state, tool_calls)
+        extra_content = _signature_extra(state.text_signature)
         result = ChatResult(
             text=text,
             tool_calls=tool_calls,
             finish_reason=finish_reason,
-            model=str(state.model or model),
+            model=str(state.model or request.model),
             usage=_normalize_usage(state.usage),
             raw_assistant_message=_raw_assistant_message(text, tool_calls, extra_content),
             reasoning=reasoning,
@@ -921,7 +867,7 @@ class GeminiClient:
         _log_request_completed(
             operation=operation,
             call_id=call_id,
-            model=model,
+            model=request.model,
             stream=stream,
             request_id=state.response_id,
             started=started,
@@ -936,120 +882,247 @@ class GeminiClient:
         return result
 
 
-# What the SDK raises while it opens or reads a stream: its API errors, the
-# httpx2 transport errors of the client it runs on, the ``ValueError`` of a
-# chunk it cannot parse, and the ``TimeoutError`` of the idle deadline.
-_SDK_STREAM_ERRORS = (TimeoutError, genai_errors.APIError, httpx2.HTTPError, ValueError)
+# What the SDK raises while it sends a request or reads a stream: its
+# Interactions API errors (status, connection, timeout, response validation),
+# httpx2 errors of the client it runs on, the ``ValueError`` of a body it
+# cannot parse, and the ``TimeoutError`` of a deadline.
+_SDK_ERRORS = (TimeoutError, sdk_interactions.APIError, httpx2.HTTPError, ValueError)
+
+# One streamed output for the listener: answer text, reasoning text, or a
+# tool-call argument fragment.
+_Output = tuple[Literal["text", "reasoning"], str] | ToolCallDelta
+
+
+@dataclass
+class _CallSlot:
+    """One function call being collected from its step."""
+
+    position: int
+    call_id: str
+    name: str
+    initial: dict[str, Any] | None
+    signature: str | None
+    arguments: str = ""
 
 
 class _ResponseState:
-    """The result collected from one response or a stream of chunks."""
+    """The result collected from one interaction or a stream of its events.
+
+    Steps arrive in order. A ``thought`` step's signature is held until the
+    next step: a ``function_call`` takes it, or the first reply text does
+    (``text_signature``). A signature nothing follows stays on the reply.
+    """
 
     def __init__(self) -> None:
         self.text_parts: list[str] = []
         self.reasoning_parts: list[str] = []
-        self.tool_calls: list[ChatToolCall] = []
-        self.text_signature: bytes | None = None
-        self.usage: types.GenerateContentResponseUsageMetadata | None = None
-        self.finish_reason: str | None = None
-        self.block_reason: str | None = None
+        self.calls: list[_CallSlot] = []
+        self.open_calls: dict[int, _CallSlot] = {}
+        self.thoughts: dict[int, str | None] = {}
+        self.pending_signature: str | None = None
+        self.text_signature: str | None = None
+        self.usage: gi.Usage | None = None
+        self.status: str | None = None
+        self.errors: list[tuple[str | None, str | None]] = []
+        self.stream_error: gi.ErrorEvent | None = None
+        self.malformed = False
         self.model: str | None = None
         self.response_id: str | None = None
         self.event_count = 0
         self.first_chunk_ms: int | None = None
 
-    def consume(self, response: types.GenerateContentResponse, started: float) -> tuple[str, str]:
-        """Apply one response (or streamed chunk); return the text and thought it adds."""
+    # -- whole interaction ------------------------------------------------
+
+    def consume_interaction(self, interaction: gi.Interaction, started: float) -> None:
+        """Apply a non-streaming ``Interaction``."""
+        self._lifecycle(interaction, started)
+        for index, step in enumerate(interaction.steps or []):
+            self._start(index, step)
+            self._stop(index)
+        self._finish()
+        self.errors.extend((error.code, error.message) for error in interaction.errors or [])
+
+    # -- stream events ----------------------------------------------------
+
+    def consume_event(self, event: object, started: float) -> list[_Output]:
+        """Apply one SSE event; return the outputs it adds for the listener."""
         self.event_count += 1
         if self.first_chunk_ms is None:
             self.first_chunk_ms = _elapsed_ms(started)
-        if response.model_version:
-            self.model = response.model_version
-        if response.response_id:
-            self.response_id = response.response_id
-        if response.usage_metadata is not None:
-            # Streamed counts are cumulative: the latest replaces the earlier.
-            self.usage = response.usage_metadata
-        feedback = response.prompt_feedback
-        if feedback is not None and feedback.block_reason is not None:
-            self.block_reason = _enum_name(feedback.block_reason)
-        candidates = response.candidates or []
-        if not candidates:
-            return "", ""
-        candidate = candidates[0]
-        if candidate.finish_reason is not None:
-            self.finish_reason = _enum_name(candidate.finish_reason)
-        content = candidate.content
-        parts = content.parts if content is not None and content.parts else []
-        text_added: list[str] = []
-        thought_added: list[str] = []
-        for part in parts:
-            if part.function_call is not None:
-                self.tool_calls.append(
-                    _tool_call(part.function_call, part.thought_signature, len(self.tool_calls))
-                )
-                continue
-            if part.thought_signature:
-                # The signature of a reply without function calls (it may come
-                # on a part whose text is empty); the last one wins.
-                self.text_signature = part.thought_signature
-            if not part.text:
-                continue
-            if part.thought:
-                self.reasoning_parts.append(part.text)
-                thought_added.append(part.text)
-            else:
-                self.text_parts.append(part.text)
-                text_added.append(part.text)
-        return "".join(text_added), "".join(thought_added)
+        if isinstance(event, gi.StepDelta):
+            return self._delta(event.index, event.delta)
+        if isinstance(event, gi.StepStart):
+            return self._start(event.index, event.step)
+        if isinstance(event, gi.StepStop):
+            if event.usage is not None:
+                self.usage = event.usage
+            self._stop(event.index)
+        elif isinstance(event, gi.InteractionCreatedEvent):
+            self._lifecycle(event.interaction, started, final=False)
+        elif isinstance(event, gi.InteractionCompletedEvent):
+            self._lifecycle(event.interaction, started)
+            self._finish()
+        elif isinstance(event, gi.InteractionStatusUpdate):
+            if event.usage is not None:
+                self.usage = event.usage
+        elif isinstance(event, gi.ErrorEvent):
+            self.stream_error = event
+        elif not isinstance(event, pydantic.BaseModel):
+            # A ``data:`` line the SDK could not decode reaches the caller
+            # as its raw text.
+            self.malformed = True
+        return []
+
+    # -- shared -----------------------------------------------------------
+
+    def _lifecycle(
+        self,
+        interaction: gi.Interaction | gi.InteractionSseEventInteraction,
+        started: float,
+        *,
+        final: bool = True,
+    ) -> None:
+        if self.first_chunk_ms is None:
+            self.first_chunk_ms = _elapsed_ms(started)
+        if isinstance(interaction.model, str) and interaction.model:
+            self.model = interaction.model
+        if interaction.id:
+            self.response_id = interaction.id
+        if interaction.usage is not None:
+            self.usage = interaction.usage
+        if final:
+            self.status = str(interaction.status)
+
+    def _start(self, index: int, step: object) -> list[_Output]:
+        outputs: list[_Output] = []
+        if isinstance(step, gi.ThoughtStep):
+            self.thoughts[index] = step.signature
+            for summary in step.summary or []:
+                text = getattr(summary, "text", None)
+                if isinstance(text, str) and text:
+                    self.reasoning_parts.append(text)
+                    outputs.append(("reasoning", text))
+        elif isinstance(step, gi.FunctionCallStep):
+            slot = _CallSlot(
+                position=len(self.calls),
+                call_id=step.id,
+                name=step.name,
+                initial=dict(step.arguments) if isinstance(step.arguments, dict) else None,
+                signature=self._take_signature(),
+            )
+            self.calls.append(slot)
+            self.open_calls[index] = slot
+            # The call's name, announced as soon as the step starts.
+            outputs.append(ToolCallDelta(slot.position, slot.name or None, ""))
+        elif isinstance(step, gi.ModelOutputStep):
+            for content in step.content or []:
+                if isinstance(content, gi.TextContent) and content.text:
+                    outputs.append(self._text(content.text))
+            if step.error is not None:
+                self.errors.append((str(step.error.code or ""), step.error.message))
+        return outputs
+
+    def _delta(self, index: int, delta: object) -> list[_Output]:
+        if isinstance(delta, gi.TextDelta):
+            return [self._text(delta.text)] if delta.text else []
+        if isinstance(delta, gi.ThoughtSummaryDelta):
+            text = getattr(delta.content, "text", None)
+            if isinstance(text, str) and text:
+                self.reasoning_parts.append(text)
+                return [("reasoning", text)]
+        elif isinstance(delta, gi.ThoughtSignatureDelta):
+            if delta.signature:
+                self.thoughts[index] = delta.signature
+        elif isinstance(delta, gi.ArgumentsDelta):
+            slot = self.open_calls.get(index)
+            if slot is not None and delta.arguments:
+                slot.arguments += delta.arguments
+                return [ToolCallDelta(slot.position, None, delta.arguments)]
+        return []
+
+    def _stop(self, index: int) -> None:
+        self.open_calls.pop(index, None)
+        if index in self.thoughts:
+            signature = self.thoughts.pop(index)
+            if signature:
+                self.pending_signature = signature
+
+    def _finish(self) -> None:
+        for index in list(self.thoughts):
+            self._stop(index)
+        if self.pending_signature and self.text_signature is None:
+            self.text_signature = self._take_signature()
+
+    def _take_signature(self) -> str | None:
+        signature, self.pending_signature = self.pending_signature, None
+        return signature
+
+    def _text(self, text: str) -> _Output:
+        if not self.text_parts and self.text_signature is None:
+            self.text_signature = self._take_signature()
+        self.text_parts.append(text)
+        return ("text", text)
+
+    def tool_calls(self) -> list[ChatToolCall]:
+        return [_tool_call(slot) for slot in self.calls]
+
+    def failure(self) -> tuple[str, str | None] | None:
+        """The first recorded error as (code, message), if any."""
+        for code, message in self.errors:
+            if code or message:
+                return (code or "", message)
+        return None
+
+    def blocked(self) -> bool:
+        """Whether the provider withheld the answer (safety or policy)."""
+        failure = self.failure()
+        if failure is None:
+            return False
+        text = f"{failure[0]} {failure[1] or ''}".lower()
+        return any(marker in text for marker in _BLOCKED_MARKERS)
 
 
-def _enum_name(value: object) -> str:
-    """Return an SDK enum's name (``"STOP"``), or the raw string."""
-    name = getattr(value, "value", value)
-    return str(name)
-
-
-def _tool_call(
-    function_call: types.FunctionCall,
-    signature: bytes | None,
-    index: int,
-) -> ChatToolCall:
-    raw_args = function_call.args
-    arguments = dict(raw_args) if isinstance(raw_args, dict) else {}
-    parse_error = (
-        None
-        if raw_args is None or isinstance(raw_args, dict)
-        else "Tool arguments must be a JSON object."
-    )
-    call_id = function_call.id or f"{_GENERATED_CALL_PREFIX}{uuid4().hex[:16]}"
+def _tool_call(slot: _CallSlot) -> ChatToolCall:
+    """Build a tool call from its streamed or complete arguments."""
+    parse_error: str | None = None
+    if slot.arguments.strip():
+        try:
+            parsed = json.loads(slot.arguments)
+        except json.JSONDecodeError:
+            parsed = None
+            parse_error = "Tool arguments are not valid JSON."
+        if parsed is not None and not isinstance(parsed, dict):
+            parse_error = "Tool arguments must be a JSON object."
+        arguments = parsed if isinstance(parsed, dict) else {}
+        raw_arguments = _json_arguments(arguments) if parse_error is None else slot.arguments
+    else:
+        arguments = slot.initial or {}
+        raw_arguments = _json_arguments(arguments)
     return ChatToolCall(
-        call_id=call_id,
-        name=function_call.name or "unknown",
+        call_id=slot.call_id or f"{_GENERATED_CALL_PREFIX}{uuid4().hex[:16]}",
+        name=slot.name or "unknown",
         arguments=arguments,
-        raw_arguments=_json_arguments(arguments),
+        raw_arguments=raw_arguments,
         parse_error=parse_error,
-        extra_content=_signature_extra(signature),
+        extra_content=_signature_extra(slot.signature),
     )
 
 
-def _signature_extra(signature: bytes | None) -> dict[str, Any] | None:
-    """Store a thought signature the way Google's OpenAI compatibility layer does."""
+def _signature_extra(signature: str | None) -> dict[str, Any] | None:
+    """Store a thought signature the way Google's OpenAI compatibility layer does.
+
+    The API sends the signature as base64 text; it is stored as standard
+    base64 so it matches what the ``generate_content`` adapter stored.
+    """
     if not signature:
         return None
-    encoded = base64.b64encode(signature).decode("ascii")
+    raw = _decode_signature(signature)
+    encoded = base64.b64encode(raw).decode("ascii") if raw is not None else signature
     return {"google": {"thought_signature": encoded}}
 
 
-def _stored_signature(holder: object) -> bytes | None:
-    """Read a signature stored by ``_signature_extra`` (standard or URL-safe base64)."""
-    if not isinstance(holder, dict):
-        return None
-    extra = holder.get("extra_content")
-    google = extra.get("google") if isinstance(extra, dict) else None
-    value = google.get("thought_signature") if isinstance(google, dict) else None
-    if not isinstance(value, str) or not value.strip():
-        return None
+def _decode_signature(value: str) -> bytes | None:
+    """Decode standard or URL-safe base64; ``None`` when it is neither."""
     text = value.strip().replace("+", "-").replace("/", "_")
     text += "=" * (-len(text) % 4)
     try:
@@ -1058,48 +1131,26 @@ def _stored_signature(holder: object) -> bytes | None:
         return None
 
 
-def _finish_reason(finish: str | None, tool_calls: list[ChatToolCall]) -> str:
-    if tool_calls and finish in {None, "STOP"}:
-        return "tool_calls"
-    if finish == "MAX_TOKENS":
+def _stored_signature(holder: object) -> bytes | None:
+    """Read a signature stored by ``_signature_extra``."""
+    if not isinstance(holder, dict):
+        return None
+    extra = holder.get("extra_content")
+    google = extra.get("google") if isinstance(extra, dict) else None
+    value = google.get("thought_signature") if isinstance(google, dict) else None
+    if not isinstance(value, str) or not value.strip():
+        return None
+    return _decode_signature(value)
+
+
+def _finish_reason(state: _ResponseState, tool_calls: list[ChatToolCall]) -> str:
+    if state.status in _LENGTH_STATUSES:
         return "length"
-    if finish in _BLOCKED_FINISH_REASONS:
+    if state.blocked():
         return "content_filter"
     if tool_calls:
         return "tool_calls"
     return "stop"
-
-
-def _raise_for_blocked_prompt(
-    state: _ResponseState,
-    operation: str,
-    call_id: str,
-    model: str,
-    started: float,
-    *,
-    stream: bool = False,
-) -> None:
-    """A prompt Gemini refused to answer is a clear, non-retryable failure."""
-    if state.block_reason is None or state.text_parts or state.tool_calls:
-        return
-    _log_invalid_response(
-        operation=operation,
-        call_id=call_id,
-        model=model,
-        stream=stream,
-        request_id=state.response_id,
-        started=started,
-        reason="prompt_blocked",
-    )
-    raise AiProviderError(
-        f"Gemini blocked the prompt ({state.block_reason})",
-        status_code=200,
-        retryable=False,
-        provider_request_id=state.response_id,
-        provider_error_code=state.block_reason,
-        provider_error_type="prompt_blocked",
-        provider_error_message=f"The prompt was blocked: {state.block_reason}.",
-    )
 
 
 def _empty_output_error(
@@ -1112,13 +1163,16 @@ def _empty_output_error(
     started: float,
     max_tokens: int | None,
 ) -> AiProviderError:
-    """Classify a response with neither text nor a function call."""
-    finish = state.finish_reason
+    """Classify an interaction with neither text nor a function call."""
+    status = state.status or ""
+    failure = state.failure()
     reasoning_chars = sum(len(part) for part in state.reasoning_parts)
-    if finish == "MAX_TOKENS":
+    if status in _LENGTH_STATUSES:
         reason = "output_limit"
-    elif finish in _BLOCKED_FINISH_REASONS:
+    elif state.blocked():
         reason = "response_blocked"
+    elif failure is not None or status in _FAILED_STATUSES:
+        reason = "interaction_failed"
     else:
         reason = "empty_completion"
     _log_invalid_response(
@@ -1131,37 +1185,35 @@ def _empty_output_error(
         reason=reason,
         events=state.event_count if stream else None,
     )
-    if finish == "MAX_TOKENS":
+    if reason == "output_limit":
         # Thinking used the whole output budget: not an outage.
         return AiOutputLimitError(reasoning_chars=reasoning_chars, max_tokens=max_tokens)
-    if finish in _BLOCKED_FINISH_REASONS:
+    code = _clip_error_text(failure[0]) if failure is not None else None
+    message = _clip_error_text(failure[1]) if failure is not None else None
+    if reason == "response_blocked":
         return AiProviderError(
-            f"Gemini withheld the response ({finish})",
+            f"Gemini withheld the response ({code or status})",
             status_code=200,
             retryable=False,
             provider_request_id=state.response_id,
-            provider_error_code=finish,
+            provider_error_code=code,
             provider_error_type="content_filter",
-            provider_error_message=f"The response was blocked: {finish}.",
+            provider_error_message=message or "The response was blocked.",
         )
-    if finish in _RETRYABLE_FINISH_REASONS:
+    if reason == "interaction_failed":
+        # A failed interaction (a malformed call, an internal fault) is a
+        # glitch a fresh attempt usually does not repeat; a cancelled one or
+        # an exhausted budget is not.
         return AiProviderError(
-            f"the model finished ({finish}) without a usable answer",
+            f"the interaction ended ({status or 'failed'}) without an answer",
             status_code=200,
-            retryable=True,
+            retryable=status not in {"cancelled", "budget_exceeded"},
             provider_request_id=state.response_id,
-            provider_error_code=finish,
-        )
-    if finish is not None and finish not in {"STOP", "FINISH_REASON_UNSPECIFIED"}:
-        return AiProviderError(
-            f"the model finished ({finish}) without an answer",
-            status_code=200,
-            retryable=False,
-            provider_request_id=state.response_id,
-            provider_error_code=finish,
+            provider_error_code=code or status or None,
+            provider_error_message=message,
         )
     return AiEmptyResponseError(
-        finish_reason=finish.lower() if finish else None,
+        finish_reason=status or None,
         reasoning_chars=reasoning_chars,
         status_code=200,
         provider_request_id=state.response_id,
@@ -1177,44 +1229,46 @@ def translate_messages(
     messages: list[dict[str, Any]],
     *,
     model: str,
-) -> tuple[str | None, list[types.Content]]:
-    """Translate OpenAI-shaped messages into ``system_instruction`` and ``contents``.
+) -> tuple[str | None, list[dict[str, Any]]]:
+    """Translate OpenAI-shaped messages into ``system_instruction`` and ``input`` steps.
 
     * Leading ``system`` messages become ``system_instruction``. A later
-      ``system`` message (the agent's per-step status) becomes a user text
-      part in place, so the earlier contents stay a stable prefix for
-      Gemini's implicit cache.
-    * ``user`` text and ``data:`` image URLs become text and ``inline_data``
-      parts.
-    * ``assistant`` text and ``tool_calls`` become a ``model`` turn of text
-      and ``function_call`` parts, each call with its stored thought
-      signature. On Gemini 3 and later, the first call of a step without one
-      gets Google's documented skip value.
-    * ``tool`` results become ``function_response`` parts of a user turn; the
-      images a tool returned follow every response of that run, each labelled
-      with its call id, so responses are never interleaved with other parts.
-    * Consecutive turns of one role are merged; the conversation must end on
-      a user turn.
+      ``system`` message (the agent's per-step status) becomes user text in
+      place, so the earlier steps stay a stable prefix for Gemini's implicit
+      cache.
+    * ``user`` text and ``data:`` image URLs become a ``user_input`` step of
+      ``text`` and ``image`` content.
+    * ``assistant`` text becomes a ``model_output`` step and each tool call a
+      ``function_call`` step. A stored thought signature becomes a
+      ``thought`` step right before the text or call it was kept on. On
+      Gemini 3 and later, the first call of a step without one gets Google's
+      documented skip value.
+    * ``tool`` results become ``function_result`` steps; the images a tool
+      returned follow every result of that run in one ``user_input`` step,
+      each labelled with its call id, so results are never interleaved with
+      other steps.
+    * Consecutive user content is merged into one ``user_input`` step; the
+      conversation must end on user content or a tool result.
     """
     system_parts: list[str] = []
-    contents: list[types.Content] = []
+    steps: list[dict[str, Any]] = []
     call_names: dict[str, str] = {}
-    pending_images: list[types.Part] = []
+    pending_images: list[dict[str, Any]] = []
     needs_signature = _requires_signatures(model)
     seen_turn = False
 
-    def append(role: str, parts: list[types.Part]) -> None:
-        if not parts:
+    def append_user(content: list[dict[str, Any]]) -> None:
+        if not content:
             return
-        last = contents[-1] if contents else None
-        if last is not None and last.role == role and last.parts is not None:
-            last.parts.extend(parts)
+        last = steps[-1] if steps else None
+        if last is not None and last["type"] == "user_input":
+            last["content"].extend(content)
         else:
-            contents.append(types.Content(role=role, parts=list(parts)))
+            steps.append({"type": "user_input", "content": list(content)})
 
     def flush_images() -> None:
         if pending_images:
-            append("user", list(pending_images))
+            append_user(list(pending_images))
             pending_images.clear()
 
     for message in messages:
@@ -1228,32 +1282,29 @@ def translate_messages(
             if not text:
                 continue
             if seen_turn:
-                append("user", [types.Part(text=text)])
+                append_user([{"type": "text", "text": text}])
             else:
                 system_parts.append(text)
             continue
         if role == "user":
             seen_turn = True
-            append("user", _user_parts(message.get("content")))
+            append_user(_user_content(message.get("content")))
         elif role == "assistant":
             seen_turn = True
-            append(
-                "model",
-                _assistant_parts(message, call_names, needs_signature=needs_signature),
-            )
+            steps.extend(_assistant_steps(message, call_names, needs_signature=needs_signature))
         elif role == "tool":
             seen_turn = True
-            response, images = _tool_parts(message, call_names)
-            if response is not None:
-                append("user", [response])
+            result, images = _tool_steps(message, call_names)
+            if result is not None:
+                steps.append(result)
             pending_images.extend(images)
     flush_images()
-    if not contents:
+    if not steps:
         raise AiProviderError("empty conversation", retryable=False)
-    if contents[-1].role == "model":
+    if steps[-1]["type"] not in {"user_input", "function_result"}:
         raise AiProviderError("assistant prefill is not supported", retryable=False)
     system_instruction = "\n\n".join(system_parts) if system_parts else None
-    return system_instruction, contents
+    return system_instruction, steps
 
 
 def _content_text(content: object) -> str:
@@ -1271,12 +1322,12 @@ def _content_text(content: object) -> str:
     return "\n".join(parts)
 
 
-def _user_parts(content: object) -> list[types.Part]:
+def _user_content(content: object) -> list[dict[str, Any]]:
     if isinstance(content, str):
-        return [types.Part(text=content)] if content else []
+        return [{"type": "text", "text": content}] if content else []
     if not isinstance(content, list):
         return []
-    parts: list[types.Part] = []
+    parts: list[dict[str, Any]] = []
     for item in content:
         if not isinstance(item, dict):
             continue
@@ -1284,24 +1335,24 @@ def _user_parts(content: object) -> list[types.Part]:
         if kind == "text":
             text = item.get("text")
             if isinstance(text, str) and text:
-                parts.append(types.Part(text=text))
+                parts.append({"type": "text", "text": text})
         elif kind == "image_url":
             image = item.get("image_url")
             url = image.get("url") if isinstance(image, dict) else None
-            part = _image_part(url)
+            part = _image_content(url)
             if part is not None:
                 parts.append(part)
         elif kind == "image":
             source = item.get("source")
             if isinstance(source, dict) and source.get("type") == "base64":
-                part = _base64_image_part(source.get("media_type"), source.get("data"))
+                part = _base64_image(source.get("media_type"), source.get("data"))
                 if part is not None:
                     parts.append(part)
     return parts
 
 
-def _image_part(url: object) -> types.Part | None:
-    """Convert one ``data:<mime>;base64,...`` URL into an ``inline_data`` part."""
+def _image_content(url: object) -> dict[str, Any] | None:
+    """Convert one ``data:<mime>;base64,...`` URL into ``image`` content."""
     if not isinstance(url, str) or not url.startswith("data:"):
         return None
     header, separator, payload = url.partition(",")
@@ -1310,10 +1361,10 @@ def _image_part(url: object) -> types.Part | None:
     metadata = header[len("data:") :]
     if ";base64" not in metadata:
         return None
-    return _base64_image_part(metadata.split(";", 1)[0], payload)
+    return _base64_image(metadata.split(";", 1)[0], payload)
 
 
-def _base64_image_part(media_type: object, data: object) -> types.Part | None:
+def _base64_image(media_type: object, data: object) -> dict[str, Any] | None:
     if not isinstance(data, str):
         return None
     try:
@@ -1323,16 +1374,16 @@ def _base64_image_part(media_type: object, data: object) -> types.Part | None:
     if not raw:
         return None
     mime = media_type if isinstance(media_type, str) and media_type else "application/octet-stream"
-    return types.Part(inline_data=types.Blob(mime_type=mime, data=raw))
+    return {"type": "image", "data": raw, "mime_type": mime}
 
 
-def _assistant_parts(
+def _assistant_steps(
     message: dict[str, Any],
     call_names: dict[str, str],
     *,
     needs_signature: bool,
-) -> list[types.Part]:
-    parts: list[types.Part] = []
+) -> list[dict[str, Any]]:
+    steps: list[dict[str, Any]] = []
     text = _content_text(message.get("content"))
     raw_calls = message.get("tool_calls")
     calls = (
@@ -1341,9 +1392,10 @@ def _assistant_parts(
         else []
     )
     if text:
-        # Without calls, the reply's own signature goes back on its last part.
-        signature = _stored_signature(message) if not calls else None
-        parts.append(types.Part(text=text, thought_signature=signature))
+        reply_signature = _stored_signature(message)
+        if reply_signature is not None:
+            steps.append({"type": "thought", "signature": reply_signature})
+        steps.append({"type": "model_output", "content": [{"type": "text", "text": text}]})
     first = True
     for index, call in enumerate(calls):
         function = call.get("function")
@@ -1358,28 +1410,28 @@ def _assistant_parts(
         raw_id = call.get("id")
         call_id = raw_id if isinstance(raw_id, str) and raw_id else f"call_{index}"
         call_names[call_id] = name
-        signature = _stored_signature(call)
+        signature: bytes | str | None = _stored_signature(call)
         if signature is None and first and needs_signature:
             signature = _SKIP_SIGNATURE
         first = False
-        parts.append(
-            types.Part(
-                function_call=types.FunctionCall(
-                    id=None if call_id.startswith(_GENERATED_CALL_PREFIX) else call_id,
-                    name=name,
-                    args=_parse_arguments(arguments),
-                ),
-                thought_signature=signature,
-            )
+        if signature is not None:
+            steps.append({"type": "thought", "signature": signature})
+        steps.append(
+            {
+                "type": "function_call",
+                "id": call_id,
+                "name": name,
+                "arguments": _parse_arguments(arguments),
+            }
         )
-    return parts
+    return steps
 
 
-def _tool_parts(
+def _tool_steps(
     message: dict[str, Any],
     call_names: dict[str, str],
-) -> tuple[types.Part | None, list[types.Part]]:
-    """Return one ``function_response`` part and the images the tool returned."""
+) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+    """Return one ``function_result`` step and the images the tool returned."""
     raw_id = message.get("tool_call_id")
     if not isinstance(raw_id, str) or not raw_id:
         return None, []
@@ -1387,7 +1439,7 @@ def _tool_parts(
     if not isinstance(name, str) or not name:
         name = call_names.get(raw_id, "unknown")
     content = message.get("content")
-    images: list[types.Part] = []
+    images: list[dict[str, Any]] = []
     if isinstance(content, list):
         texts: list[str] = []
         label = re.sub(r"[^A-Za-z0-9_.:-]", "", raw_id)
@@ -1398,9 +1450,9 @@ def _tool_parts(
                 texts.append(item["text"])
             elif item.get("type") == "image_url":
                 image = item.get("image_url")
-                part = _image_part(image.get("url") if isinstance(image, dict) else None)
+                part = _image_content(image.get("url") if isinstance(image, dict) else None)
                 if part is not None:
-                    images.append(types.Part(text=f'<tool_image call_id="{label}" />'))
+                    images.append({"type": "text", "text": f'<tool_image call_id="{label}" />'})
                     images.append(part)
         output = "\n\n".join(texts)
     elif isinstance(content, str):
@@ -1409,23 +1461,17 @@ def _tool_parts(
         output = ""
     else:
         output = str(content)
-    response = types.Part(
-        function_response=types.FunctionResponse(
-            id=None if raw_id.startswith(_GENERATED_CALL_PREFIX) else raw_id,
-            name=name,
-            response={"output": output},
-        )
-    )
-    return response, images
+    result = {"type": "function_result", "call_id": raw_id, "name": name, "result": output}
+    return result, images
 
 
-def translate_tools(tools: list[dict[str, Any]]) -> list[types.Tool]:
-    """Translate OpenAI-shaped tool definitions into function declarations.
+def translate_tools(tools: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Translate OpenAI-shaped tool definitions into Interactions ``function`` tools.
 
-    ``parameters_json_schema`` carries the tool's JSON Schema unchanged, so
-    any schema an MCP server or the agent's catalog declares passes through.
+    ``parameters`` carries the tool's JSON Schema unchanged, so any schema an
+    MCP server or the agent's catalog declares passes through.
     """
-    declarations: list[types.FunctionDeclaration] = []
+    declarations: list[dict[str, Any]] = []
     for tool in tools:
         if not isinstance(tool, dict):
             continue
@@ -1441,19 +1487,18 @@ def translate_tools(tools: list[dict[str, Any]]) -> list[types.Tool]:
         if not isinstance(name, str) or not name.strip():
             continue
         declarations.append(
-            types.FunctionDeclaration(
-                name=name,
-                description=description if isinstance(description, str) else "",
-                parameters_json_schema=(
+            {
+                "type": "function",
+                "name": name,
+                "description": description if isinstance(description, str) else "",
+                "parameters": (
                     parameters
                     if isinstance(parameters, dict)
                     else {"type": "object", "properties": {}}
                 ),
-            )
+            }
         )
-    if not declarations:
-        return []
-    return [types.Tool(function_declarations=declarations)]
+    return declarations
 
 
 def _parse_arguments(value: object) -> dict[str, Any]:
@@ -1496,19 +1541,19 @@ def _raw_assistant_message(
     return message
 
 
-def _normalize_usage(usage: types.GenerateContentResponseUsageMetadata | None) -> dict[str, int]:
-    """Map Gemini's usage metadata onto the repository's OpenAI-shaped keys.
+def _normalize_usage(usage: gi.Usage | None) -> dict[str, int]:
+    """Map Interactions ``usage`` onto the repository's OpenAI-shaped keys.
 
-    ``prompt_token_count`` includes the cached tokens; thinking tokens are
+    ``total_input_tokens`` includes the cached tokens; thought tokens are
     output tokens, also reported on their own as ``reasoning_tokens``.
     """
     if usage is None:
         return {}
-    prompt = _usage_int(usage.prompt_token_count) + _usage_int(usage.tool_use_prompt_token_count)
-    cached = _usage_int(usage.cached_content_token_count)
-    thoughts = _usage_int(usage.thoughts_token_count)
-    output = _usage_int(usage.candidates_token_count) + thoughts
-    total = _usage_int(usage.total_token_count) or prompt + output
+    prompt = _usage_int(usage.total_input_tokens) + _usage_int(usage.total_tool_use_tokens)
+    cached = _usage_int(usage.total_cached_tokens)
+    thoughts = _usage_int(usage.total_thought_tokens)
+    output = _usage_int(usage.total_output_tokens) + thoughts
+    total = _usage_int(usage.total_tokens) or prompt + output
     result = {
         "input_tokens": max(0, prompt - cached),
         "cache_read_input_tokens": cached,
@@ -1543,20 +1588,27 @@ def _clip_error_text(value: object, limit: int = _ERROR_MESSAGE_LIMIT) -> str | 
     return text[:limit]
 
 
-def _error_reason(details: object) -> str | None:
-    """Return the ``ErrorInfo.reason`` of a Google API error body, if any."""
-    error = details.get("error") if isinstance(details, dict) else None
-    items = error.get("details") if isinstance(error, dict) else None
-    if not isinstance(items, list):
-        return None
-    for item in items:
-        if isinstance(item, dict) and isinstance(item.get("reason"), str):
-            return item["reason"]
-    return None
+def _error_fields(body: object) -> tuple[str | None, str | None, str | None]:
+    """Return the ``status``, ``message``, and ``ErrorInfo.reason`` of an error body."""
+    error = body.get("error") if isinstance(body, dict) else None
+    if not isinstance(error, dict):
+        return None, _clip_error_text(body), None
+    reason: str | None = None
+    items = error.get("details")
+    if isinstance(items, list):
+        for item in items:
+            if isinstance(item, dict) and isinstance(item.get("reason"), str):
+                reason = item["reason"]
+                break
+    return (
+        _clip_error_text(error.get("status")),
+        _clip_error_text(error.get("message")),
+        _clip_error_text(reason),
+    )
 
 
 def _status_error(
-    exc: genai_errors.APIError,
+    exc: sdk_interactions.APIError,
     *,
     operation: str,
     call_id: str,
@@ -1564,23 +1616,22 @@ def _status_error(
     stream: bool,
     started: float,
 ) -> AiProviderError:
-    """Classify an SDK ``APIError`` (``ClientError`` 4xx, ``ServerError`` 5xx).
+    """Classify an SDK ``APIError`` that carries an HTTP status.
 
-    The typed ``code``, ``status``, and ``message`` fields replace body
-    parsing; the body itself is never logged. Google reports a bad key as a
-    400 ``INVALID_ARGUMENT`` with the reason ``API_KEY_INVALID``, which is
-    mapped to the ``invalid_api_key`` code the failure categories know.
+    The parsed error body replaces message parsing; the body itself is never
+    logged. Google reports a bad key as a 400 ``INVALID_ARGUMENT`` with the
+    reason ``API_KEY_INVALID``, which is mapped to the ``invalid_api_key``
+    code the failure categories know. A redirect (never followed) arrives
+    here too, as an ``APIError`` with its 3xx status.
     """
-    status_code = exc.code if isinstance(exc.code, int) else 0
-    error_type = _clip_error_text(exc.status)
-    error_message = _clip_error_text(exc.message)
-    reason = _clip_error_text(_error_reason(exc.details))
+    status_code = exc.status_code if isinstance(exc.status_code, int) else 0
+    error_type, error_message, reason = _error_fields(exc.body)
     error_code = "invalid_api_key" if reason == "API_KEY_INVALID" else reason
     context_window = status_code in {400, 413} and any(
         marker in (error_message or "").lower() for marker in _CONTEXT_ERROR_MARKERS
     )
     retryable = status_code in _RETRYABLE_STATUS_CODES
-    response = exc.response
+    response = getattr(exc, "response", None)
     headers = getattr(response, "headers", None)
     retry_after = headers.get("retry-after") if headers is not None else None
     logger.warning(
@@ -1671,23 +1722,39 @@ def _connection_error(
     )
 
 
-def _stream_failure(
+def _sdk_failure(
     exc: BaseException,
     *,
     operation: str,
     call_id: str,
     model: str,
+    stream: bool,
     started: float,
-    state: _ResponseState,
+    state: _ResponseState | None,
 ) -> AiProviderError:
-    """Translate an error the SDK raised while opening or reading a stream."""
-    if isinstance(exc, genai_errors.APIError):
+    """Translate an error the SDK raised while sending a request or reading a stream."""
+    if isinstance(exc, sdk_interactions.APIConnectionError):
+        # The SDK wraps the httpx2 transport error it ran into; a client-side
+        # timeout is its ``APITimeoutError`` around an httpx2 timeout.
+        cause = exc.__cause__
+        return _connection_error(
+            cause if isinstance(cause, httpx2.HTTPError) else None,
+            operation=operation,
+            call_id=call_id,
+            model=model,
+            stream=stream,
+            started=started,
+            detail=exc.message,
+        )
+    if isinstance(exc, sdk_interactions.APIError) and not isinstance(
+        exc, sdk_interactions.APIResponseValidationError
+    ):
         return _status_error(
-            exc, operation=operation, call_id=call_id, model=model, stream=True, started=started
+            exc, operation=operation, call_id=call_id, model=model, stream=stream, started=started
         )
     if isinstance(exc, httpx2.HTTPError):
         return _connection_error(
-            exc, operation=operation, call_id=call_id, model=model, stream=True, started=started
+            exc, operation=operation, call_id=call_id, model=model, stream=stream, started=started
         )
     if isinstance(exc, TimeoutError):
         return _connection_error(
@@ -1695,24 +1762,76 @@ def _stream_failure(
             operation=operation,
             call_id=call_id,
             model=model,
-            stream=True,
+            stream=stream,
             started=started,
-            detail="stream made no progress within the timeout",
+            detail=(
+                "stream made no progress within the timeout"
+                if stream
+                else "total request deadline exceeded"
+            ),
         )
-    # A chunk the SDK could not parse. The exception text can quote the
-    # stream, so it is neither logged nor chained.
+    # A body or event the SDK could not parse. The exception text can quote
+    # it, so it is neither logged nor chained.
+    request_id = state.response_id if state is not None else None
     _log_invalid_response(
         operation=operation,
         call_id=call_id,
         model=model,
-        stream=True,
-        request_id=state.response_id,
+        stream=stream,
+        request_id=request_id,
         started=started,
-        reason="malformed_stream",
-        events=state.event_count,
+        reason="malformed_stream" if stream else "malformed_response",
+        events=state.event_count if state is not None and stream else None,
     )
+    if stream:
+        return AiProviderError("malformed stream", retryable=True, provider_request_id=request_id)
+    return AiProviderError("malformed completion response", status_code=200, retryable=True)
+
+
+def _event_error(
+    event: gi.ErrorEvent,
+    *,
+    operation: str,
+    call_id: str,
+    model: str,
+    started: float,
+    state: _ResponseState,
+) -> AiProviderError:
+    """Map an ``error`` event inside a stream onto a domain error."""
+    error = event.error
+    code = _clip_error_text(error.code if error is not None else None)
+    message = _clip_error_text(error.message if error is not None else None)
+    lowered = (message or "").lower()
+    context_window = any(marker in lowered for marker in _CONTEXT_ERROR_MARKERS)
+    retryable = (code or "").lower() not in _PERMANENT_EVENT_CODES and not context_window
+    logger.warning(
+        "provider stream error provider=gemini operation=%s call_id=%s model=%s "
+        "duration_ms=%d request_id=%s events=%d error_code=%s error_message=%r retryable=%s",
+        operation,
+        call_id,
+        model or "-",
+        _elapsed_ms(started),
+        state.response_id or "-",
+        state.event_count,
+        code or "-",
+        message or "-",
+        retryable,
+    )
+    if context_window:
+        return AiContextWindowError(
+            "stream error: context window exceeded",
+            status_code=200,
+            provider_error_code=code,
+            provider_error_message=message,
+        )
     return AiProviderError(
-        "malformed stream", retryable=True, provider_request_id=state.response_id
+        f"stream error ({code or 'unknown'}): {message or 'no detail'}",
+        status_code=200,
+        retryable=retryable,
+        provider_request_id=state.response_id,
+        provider_error_code=code,
+        provider_error_type="stream_error",
+        provider_error_message=message,
     )
 
 
