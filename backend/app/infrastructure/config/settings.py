@@ -186,6 +186,8 @@ class Settings(BaseSettings):
     agent_code_max_duration_seconds: float = Field(default=30.0, gt=0, le=600)
     agent_code_max_memory_mb: int = Field(default=256, ge=16, le=4_096)
     agent_code_max_tool_calls: int = Field(default=100, ge=1, le=1_000)
+    # The longest program, in characters (100,000 is about 1,000 lines).
+    agent_code_max_chars: int = Field(default=100_000, ge=1_000, le=1_000_000)
     # URL downloads (the agent's download_url tool). The dedicated worker holds
     # the HTTP connection, streams the body into storage, and hands it to an
     # ordinary ingest job. A download is also capped by ``max_upload_bytes``,

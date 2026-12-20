@@ -849,6 +849,7 @@ Pydantic 和匹配的 PostgreSQL 检查约束会强制执行范围以及一条�
 | `APSOR_AGENT_CODE_MAX_DURATION_SECONDS` | `30` | 大于 0，最多 600 | 每次运行的执行秒数；等待工具的时间不计入。 |
 | `APSOR_AGENT_CODE_MAX_MEMORY_MB` | `256` | 16–4,096 | 每次运行的堆内存，单位为 MiB。 |
 | `APSOR_AGENT_CODE_MAX_TOOL_CALLS` | `100` | 1–1,000 | 每次运行的宿主函数调用次数（`search_tools`、`get_tools`、`call_tool`）；超过后的调用会在程序内引发错误。 |
+| `APSOR_AGENT_CODE_MAX_CHARS` | `100000` | 1,000–1,000,000 | 程序的最大长度，以字符计（默认约 1,000 行 Python）；更长的调用会失败并说明上限。 |
 
 工具搜索使用已配置的嵌入模型对工具排序；没有可用的嵌入模型时，退回按词汇排序。
 

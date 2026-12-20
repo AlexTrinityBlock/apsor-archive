@@ -755,7 +755,7 @@
 
 | 参数 | 类型 | 必填 | 默认／范围 |
 |---|---|---|---|
-| `code` | string | 是 | Python 源代码，1–20,000 个字符；`await` 可在顶层使用 |
+| `code` | string | 是 | Python 源代码，默认 1–100,000 个字符（`APSOR_AGENT_CODE_MAX_CHARS`）；`await` 可在顶层使用 |
 
 **沙箱。** 程序在 [Monty](https://github.com/pydantic/monty) 中运行；Monty 是 Pydantic 用 Rust 编写的 Python 解释器（`pydantic-monty`，在 `backend/uv.lock` 中固定版本并锁定哈希），并在 worker 子进程中运行。每次运行都使用全新的 worker，并从零开始：变量不会延续到下一次 `run_code`。没有文件系统、网络、环境或子进程的访问；尝试访问会在程序内引发错误。可使用 `json`、`re`、`math`、`datetime`、`collections` 与 `asyncio`。`asyncio.sleep` 会立即返回。
 
