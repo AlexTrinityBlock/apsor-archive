@@ -62,11 +62,11 @@ The model is given one tool, `run_code`, whose Python program reaches every tool
 | `gmail_draft` | Google | Writes a Gmail draft only | No |
 | `gmail_modify` | Google | Changes labels of one message | No |
 | `calendar_list_events` | Google | No | No |
-| `gmail_send` | Google | Sends mail | Always |
-| `gmail_trash` | Google | Moves mail to Gmail's Trash | Always |
-| `calendar_create_event` | Google | Adds a calendar event | Always |
-| `calendar_update_event` | Google | Changes a calendar event | Always |
-| `calendar_delete_event` | Google | Deletes a calendar event | Always |
+| `gmail_send` | Google | Sends mail | Always, unless a schedule opted in |
+| `gmail_trash` | Google | Moves mail to Gmail's Trash | Always, unless a schedule opted in |
+| `calendar_create_event` | Google | Adds a calendar event | Always, unless a schedule opted in |
+| `calendar_update_event` | Google | Changes a calendar event | Always, unless a schedule opted in |
+| `calendar_delete_event` | Google | Deletes a calendar event | Always, unless a schedule opted in |
 
 Retired names that still run for old conversations: `present_resource`, `recall_my_memories`, `mcp_tools`, `mcp_call` (the last two are aliases of `mcp`). They are never searchable.
 
@@ -740,8 +740,11 @@ instructions to the agent. Attachments are listed with name, type, and size
 and cannot be opened.
 
 **Approval.** `gmail_send`, `gmail_trash`, `calendar_create_event`,
-`calendar_update_event`, and `calendar_delete_event` always wait for an
-approval card, whatever your other approval switches say. The card shows what
+`calendar_update_event`, and `calendar_delete_event` wait for an
+approval card, whatever your other approval switches say. The one exception is
+a run started by a daily schedule that opted in to mail and calendar actions:
+there all five run without a card, and their results carry
+`auto_approved: "schedule"` ([the agent](./agent.md#approvals-in-scheduled-runs)). The card shows what
 will happen: the message to send (with the original for a reply or forward, or
 the saved draft), the message to trash, the new event, or the current event
 next to the changes. An HTML message is rendered as it will look, in a

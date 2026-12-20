@@ -93,6 +93,8 @@ class AgentWakeupRepositoryProtocol(Protocol):
         entry_id: int,
         *,
         now: datetime,
+        origin: str = "wakeup",
+        schedule_id: int | None = None,
     ) -> AgentRunModel: ...
 
     async def settle(

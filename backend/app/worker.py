@@ -117,6 +117,9 @@ async def run_worker(settings: Settings, *, once: bool = False) -> None:
                 if services.vector_maintenance is not None:
                     await services.vector_maintenance.drain()
                 wakeups = len(await services.wakeups.drain()) if services.wakeups is not None else 0
+                schedules = (
+                    len(await services.schedules.drain()) if services.schedules is not None else 0
+                )
                 headless_runs = (
                     await services.headless_runs.drain()
                     if services.headless_runs is not None
@@ -126,7 +129,7 @@ async def run_worker(settings: Settings, *, once: bool = False) -> None:
                     "Worker --once finished; rebuild_jobs=%s processed=%s "
                     "chat_uploads_backfilled=%s history_examined=%s history_indexed=%s "
                     "thumbnails=%s life_stories=%s embeddings_backfilled=%s storage_cleanups=%s "
-                    "url_downloads=%s wakeups=%s headless_runs=%s",
+                    "url_downloads=%s wakeups=%s schedules=%s headless_runs=%s",
                     rebuilds,
                     processed,
                     moved,
@@ -138,6 +141,7 @@ async def run_worker(settings: Settings, *, once: bool = False) -> None:
                     cleanups,
                     downloads,
                     wakeups,
+                    schedules,
                     headless_runs,
                 )
             else:

@@ -139,6 +139,7 @@ from app.module.agent.domain.run_code_domain import (
     invalid_code_argument,
     run_code_definition,
 )
+from app.module.agent.domain.schedule_domain import AUTO_APPROVED_BY_SCHEDULE
 from app.module.agent.domain.self_compaction_domain import (
     CARRIED_FROM_KEY,
     COMPACTION_RUN_KEY,
@@ -265,6 +266,7 @@ from app.module.agent.service.code_mode import (
     invalid_code_outcome,
     nested_answer,
     run_program,
+    with_auto_approved,
 )
 from app.module.agent.service.context_token_meter import ContextMeasure, ContextTokenMeter
 from app.module.agent.service.file_approval import DECLINED_CODE as FILE_DECLINED_CODE
@@ -520,6 +522,9 @@ class AgentService:
         # Per-run companion state for the run this service instance drives;
         # every tool result of the run shares it.
         self._companion_turn: CompanionTurnContext | None = None
+        # The run whose tool calls ``_plan_call`` decides (a schedule's
+        # Google opt-in is read from this run's row).
+        self._plan_run_id: int | None = None
         # The compaction turn now running, whose entries the context keeps;
         # the entries of every other compaction turn are never replayed.
         self._compaction_run_key: str | None = None
@@ -1705,6 +1710,12 @@ class AgentService:
             return bool(self.tool_registry.requires_confirmation(call.name, call.arguments))
         return bool(await check(call.name, call.arguments))
 
+    async def _schedule_allows(self, tool_name: str) -> bool:
+        """Whether this run's schedule lets ``tool_name`` run without approval."""
+        if self._plan_run_id is None or tool_name not in GOOGLE_APPROVAL_TOOL_NAMES:
+            return False
+        return await self.repository.schedule_allows_google_writes(self._plan_run_id)
+
     async def _plan_call(self, call: ChatToolCall) -> CallPlan:
         """Decide how one call proceeds: run it, ask the person, or settle it now.
 
@@ -1717,6 +1728,10 @@ class AgentService:
         """
         if not await self._call_needs_approval(call):
             return CallPlan()
+        if call.name in GOOGLE_APPROVAL_TOOL_NAMES and await self._schedule_allows(call.name):
+            # The run's schedule opted in: its Google actions run without a
+            # card. Decided from the run and schedule rows, never the model.
+            return CallPlan(approved=True, auto_approved=AUTO_APPROVED_BY_SCHEDULE)
         if not (
             call.name in MCP_CALL_TOOLS
             or call.name in FILE_CHANGE_TOOLS
@@ -2749,6 +2764,7 @@ class AgentService:
         conversation_id = turn.conversation.id
         run_id = turn.run.id
         self._companion_turn = _companion_turn(turn)
+        self._plan_run_id = run_id
         self._companion_active = await self._current_companion_active(conversation_id)
         self._relationship = await self._relationship_status(turn)
         terminal = False
@@ -3285,6 +3301,7 @@ class AgentService:
                 # Approval-card previews of library changes, by call index.
                 file_previews: dict[int, dict[str, Any]] = {}
                 backend_approved_indices: set[int] = set()
+                auto_approved: dict[int, str] = {}
                 batch_plot_titles: set[str] = set()
                 for index, call in enumerate(calls):
                     yield AgentStreamEvent(
@@ -3329,6 +3346,8 @@ class AgentService:
                         # backend authorizes the write itself; a model-supplied
                         # user_confirmed never participates in this decision.
                         backend_approved_indices.add(index)
+                    if plan.auto_approved is not None:
+                        auto_approved[index] = plan.auto_approved
                     eligible_indices.append(index)
 
                 code_runs: dict[int, CodeRun] = {}
@@ -3353,6 +3372,8 @@ class AgentService:
                         executed,
                         strict=True,
                     ):
+                        if index in auto_approved:
+                            outcome = with_auto_approved(outcome, auto_approved[index])
                         code_run = self._code_run_store().pop(calls[index].call_id, None)
                         if code_run is not None:
                             code_runs[index] = code_run
@@ -3777,6 +3798,7 @@ class AgentService:
         conversation_id = claimed.conversation_id
         # The state a run sets up at its start, for the program's later calls.
         self._companion_turn = CompanionTurnContext(conversation_id=conversation_id, run_id=run_id)
+        self._plan_run_id = run_id
         self._companion_active = await self._current_companion_active(conversation_id)
         if last_entry_id is not None:
             await self._offered_tools_only(

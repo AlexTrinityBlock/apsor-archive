@@ -31,6 +31,7 @@ export const core = {
     expandRail: "展開導覽側欄",
     collapseRail: "收合導覽側欄",
     chat: "對話",
+    schedules: "日常排程",
     library: "檔案庫",
     paperBasket: "紙簍",
     mcpLibrary: "MCP 工具庫",
@@ -719,6 +720,8 @@ export const core = {
       "找不到這個檔案。它可能已刪除、屬於歷史版本，或無法取得。",
     file_content_unavailable:
       "目前無法取得檔案內容。檔案可能仍在處理中，或已被移除。",
+    agent_schedule_limit_reached: "最多只能保留 50 個排程。請先刪除一個再新增。",
+    agent_schedule_not_found: "這個排程已不存在，可能已在其他分頁刪除。",
     storage_unavailable: "檔案儲存服務目前無法使用。請稍後再試。",
     not_found: "找不到要求的項目。",
     internal_error: "檔案館發生內部錯誤。請再試一次。",

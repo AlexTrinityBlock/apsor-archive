@@ -145,6 +145,7 @@ worker 用 `SELECT ... FOR UPDATE SKIP LOCKED` 领取最旧的排队任务：已
 | 向量维护 | `vector-maintenance` | 重新嵌入时连续处理；空闲或暂停时 30 秒 | 仅 worker |
 | 网址下载 | `url-downloads` | 每 1 秒轮询；同时最多 2 个下载 | worker；API 开发模式 |
 | 代理唤醒 | `agent-wakeups` | `APSOR_AGENT_WAKEUP_POLL_SECONDS`（2 秒）；下载结束时会立即催促 | worker；API 开发模式 |
+| 代理定时任务 | `agent-schedules` | `APSOR_AGENT_SCHEDULE_POLL_SECONDS`（2 秒） | worker；API 开发模式 |
 | 无头代理运行 | `agent-headless-runs` | 每 1 秒轮询，调度器创建运行时立即催促；同时最多 4 个 | worker；API 开发模式 |
 
 某个周期失败时会记录日志（只含 id 与数量，绝不含内容），循环继续；一个坏项目绝不会让循环停下。
@@ -215,6 +216,22 @@ worker 用 `SELECT ... FOR UPDATE SKIP LOCKED` 领取最旧的排队任务：已
 *无头执行器。* 它轮询没有尝试令牌的 `headless` 运行（`ix_agent_run_headless_running`），每 1 秒一次，调度器创建运行时立即进行，同时最多执行 `APSOR_AGENT_HEADLESS_CONCURRENCY`（4）个。在维护会话中认领时返回运行 id 与新的 `attempt_token`，租约为 `APSOR_AGENT_HEADLESS_LEASE_SECONDS`（60 秒）。接着在任何请求之外构建所有者的 `AgentService`，驱动一般的轮次循环；每个 `AgentStreamEvent` 都以尽力而为的方式发布到每个运行一个的 Valkey 频道，供附加端点使用。心跳大约每秒一次，续租约（以令牌防护）并读取 `abort_requested`；收到停止请求就取消循环，运行结算为 `cancelled`。暂停等待批准的运行在此以 `waiting` 结束；由批准端点以绑定请求的方式继续。租约到期（worker 崩溃）的运行会以 `interrupted` 失败，绝不重跑。运行结算后会设置对话的 `background_activity_at`。
 
 *失败。* 失败的周期会被记录（只有 id 与数量），循环继续。若无法连到模型（未分配端点、端点停用、额度），运行会以对应的代码失败，用户在聊天中看到失败。唤醒数据行与运行都是所有者存档中的私有数据行，会随账号一起移除。产品行为见 [代理](./agent.md#唤醒与无头运行)。
+
+### 4.14 代理定时任务
+
+*做什么*（`backend/app/module/agent/service/schedule_dispatcher.py`）。把每个账号到期的定时任务（[代理](./agent.md#每日定时任务)）触发到定时任务自己的对话中，沿用唤醒路径：一条通知条目与一个无头 `agent_run`（`origin = schedule`、`schedule_id`），由上述的无头执行器执行。它与唤醒循环一起启动（`start_agent_wakeups`）；设置 `APSOR_AGENT_SCHEDULE_ENABLED=false` 时不会创建它，也不会触发任何定时任务（数据行会保留）。API 绝不运行它，`APSOR_INGEST_WORKER_ENABLED` 开发模式除外。
+
+*节奏。* 每 `APSOR_AGENT_SCHEDULE_POLL_SECONDS`（2 秒）查找一次到期的定时任务。定时任务在启用且 `next_run_at` 已到，或有等待中的“立即运行”请求（`run_now_requested_at`）时到期；被推迟的定时任务会等到 `retry_after`。*方式。* 在维护会话中认领时返回 id、所有者的角色、账号是否启用，以及新的尝试令牌（`FOR UPDATE SKIP LOCKED`，租约为 `APSOR_AGENT_HEADLESS_LEASE_SECONDS`，至少 30 秒）。其余一切都在所有者自己的会话中执行：
+
+1. **对话。** 若定时任务的对话已不存在（已删除或归档），会先以定时任务名称为标题创建新的对话，在它自己的简短会话中、于触发事务之前完成。
+2. **触发事务。** 定时任务被锁定，并与认领的令牌比对（丢失租约时不触发任何东西）。对话中有 `running` 的运行时，触发会推迟 `APSOR_AGENT_SCHEDULE_RETRY_SECONDS`（15 秒）；`next_run_at` 不变。`waiting` 的运行会被取消，其批准过期（`expired_reason = newer_run`）。
+3. **合并。** 定期触发会计算它错过的次数（`merged_count`），并把 `next_run_at` 移到现在之后的下一个时间。“立即运行”的触发则保持 `next_run_at` 不变。
+4. **额度。** 用完聊天额度的账号会得到 `schedule_failed` 通知，不会启动运行。
+5. 否则它会追加一条通知条目并创建无头运行；条目、运行、推进后的定时任务，以及触发在 `history` 中的那一行（最近 10 次触发）一起提交，所以定时任务恰好触发一次。
+
+停用账号的到期时间会被跳过（`next_run_at` 继续前进，对话记录不写入任何东西）。
+
+*失败。* 失败的周期会被记录（只有 id 与数量），循环继续；租约到期后，之后的周期会再次认领该定时任务。定时任务是私有数据行（`agent_schedule`，仅所有者的 RLS），会随账号一起移除。删除定时任务会保留它的对话与运行（`schedule_id` 变为 NULL）。
 
 ## 5. 显式的维护命令
 

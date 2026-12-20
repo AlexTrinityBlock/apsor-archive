@@ -36,6 +36,9 @@ import type {
   AgentMessageCreateSchema,
   AgentRetrySchema,
   AgentRunSchema,
+  AgentScheduleCreateSchema,
+  AgentScheduleDetailSchema,
+  AgentScheduleUpdateSchema,
   AgentSettingsReadSchema,
   AgentSettingsUpdateSchema,
   AgentToolCatalogSchema,
@@ -49,6 +52,7 @@ import type {
   ListAgentEntriesParams,
   ListResponseSchemaAgentApprovalSchema,
   ListResponseSchemaAgentConversationSchema,
+  ListResponseSchemaAgentScheduleSchema,
   ListResponseSchemaSystemPromptSectionReadSchema,
   ListSavedQuestionsParams,
   SavedQuestionCreateSchema,
@@ -2559,6 +2563,533 @@ export const useAskSavedQuestion = <TError = HTTPValidationError,
         TContext
       > => {
       return useMutation(getAskSavedQuestionMutationOptions(options), queryClient);
+    }
+    export const getListAgentSchedulesUrl = () => {
+
+
+
+
+  return `/api/v1/agent/schedules`
+}
+
+/**
+ * List the account's schedules (at most 50) with what each did last.
+ * @summary List Schedules
+ */
+export const listAgentSchedules = async ( options?: Parameters<typeof apiFetch>[1]): Promise<ListResponseSchemaAgentScheduleSchema> => {
+
+  return apiFetch<ListResponseSchemaAgentScheduleSchema>(getListAgentSchedulesUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListAgentSchedulesQueryKey = () => {
+    return [
+    `/api/v1/agent/schedules`
+    ] as const;
+    }
+
+
+export const getListAgentSchedulesQueryOptions = <TData = Awaited<ReturnType<typeof listAgentSchedules>>, TError = unknown>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAgentSchedules>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getListAgentSchedulesQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof listAgentSchedules>>> = ({ signal }) => listAgentSchedules({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof listAgentSchedules>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ListAgentSchedulesQueryResult = NonNullable<Awaited<ReturnType<typeof listAgentSchedules>>>
+export type ListAgentSchedulesQueryError = unknown
+
+
+export function useListAgentSchedules<TData = Awaited<ReturnType<typeof listAgentSchedules>>, TError = unknown>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAgentSchedules>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listAgentSchedules>>,
+          TError,
+          Awaited<ReturnType<typeof listAgentSchedules>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useListAgentSchedules<TData = Awaited<ReturnType<typeof listAgentSchedules>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAgentSchedules>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof listAgentSchedules>>,
+          TError,
+          Awaited<ReturnType<typeof listAgentSchedules>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useListAgentSchedules<TData = Awaited<ReturnType<typeof listAgentSchedules>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAgentSchedules>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary List Schedules
+ */
+
+export function useListAgentSchedules<TData = Awaited<ReturnType<typeof listAgentSchedules>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof listAgentSchedules>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getListAgentSchedulesQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export const getCreateAgentScheduleUrl = () => {
+
+
+
+
+  return `/api/v1/agent/schedules`
+}
+
+/**
+ * Create a schedule; its conversation is created when it first runs.
+ * @summary Create Schedule
+ */
+export const createAgentSchedule = async (agentScheduleCreateSchema: AgentScheduleCreateSchema, options?: Parameters<typeof apiFetch>[1]): Promise<AgentScheduleDetailSchema> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return apiFetch<AgentScheduleDetailSchema>(getCreateAgentScheduleUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(agentScheduleCreateSchema)
+  }
+);}
+
+
+
+
+
+export const getCreateAgentScheduleMutationKey = () => ['createAgentSchedule'] as const;
+
+export const getCreateAgentScheduleMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createAgentSchedule>>, TError,CreateAgentScheduleMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof createAgentSchedule>>, TError,CreateAgentScheduleMutationVariables, TContext> => {
+
+const mutationKey = getCreateAgentScheduleMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof createAgentSchedule>>, CreateAgentScheduleMutationVariables> = (props) => {
+          const {data} = props ?? {};
+
+          return  createAgentSchedule(data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type CreateAgentScheduleMutationResult = NonNullable<Awaited<ReturnType<typeof createAgentSchedule>>>
+    export type CreateAgentScheduleMutationBody = AgentScheduleCreateSchema
+    export type CreateAgentScheduleMutationError = HTTPValidationError
+    export type CreateAgentScheduleMutationVariables = {data: AgentScheduleCreateSchema}
+
+    /**
+ * @summary Create Schedule
+ */
+export const useCreateAgentSchedule = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof createAgentSchedule>>, TError,CreateAgentScheduleMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof createAgentSchedule>>,
+        TError,
+        CreateAgentScheduleMutationVariables,
+        TContext
+      > => {
+      return useMutation(getCreateAgentScheduleMutationOptions(options), queryClient);
+    }
+    export const getDeleteAgentScheduleUrl = (scheduleId: number,) => {
+
+
+
+
+  return `/api/v1/agent/schedules/${scheduleId}`
+}
+
+/**
+ * Delete a schedule; its conversation stays, and a pending approval expires.
+ * @summary Delete Schedule
+ */
+export const deleteAgentSchedule = async (scheduleId: number, options?: Parameters<typeof apiFetch>[1]): Promise<void> => {
+
+  return apiFetch<void>(getDeleteAgentScheduleUrl(scheduleId),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getDeleteAgentScheduleMutationKey = () => ['deleteAgentSchedule'] as const;
+
+export const getDeleteAgentScheduleMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteAgentSchedule>>, TError,DeleteAgentScheduleMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof deleteAgentSchedule>>, TError,DeleteAgentScheduleMutationVariables, TContext> => {
+
+const mutationKey = getDeleteAgentScheduleMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof deleteAgentSchedule>>, DeleteAgentScheduleMutationVariables> = (props) => {
+          const {scheduleId} = props ?? {};
+
+          return  deleteAgentSchedule(scheduleId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type DeleteAgentScheduleMutationResult = NonNullable<Awaited<ReturnType<typeof deleteAgentSchedule>>>
+
+    export type DeleteAgentScheduleMutationError = HTTPValidationError
+    export type DeleteAgentScheduleMutationVariables = {scheduleId: number}
+
+    /**
+ * @summary Delete Schedule
+ */
+export const useDeleteAgentSchedule = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof deleteAgentSchedule>>, TError,DeleteAgentScheduleMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof deleteAgentSchedule>>,
+        TError,
+        DeleteAgentScheduleMutationVariables,
+        TContext
+      > => {
+      return useMutation(getDeleteAgentScheduleMutationOptions(options), queryClient);
+    }
+    export const getGetAgentScheduleUrl = (scheduleId: number,) => {
+
+
+
+
+  return `/api/v1/agent/schedules/${scheduleId}`
+}
+
+/**
+ * Return one schedule with its recent runs (newest first, at most 10).
+ * @summary Get Schedule
+ */
+export const getAgentSchedule = async (scheduleId: number, options?: Parameters<typeof apiFetch>[1]): Promise<AgentScheduleDetailSchema> => {
+
+  return apiFetch<AgentScheduleDetailSchema>(getGetAgentScheduleUrl(scheduleId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetAgentScheduleQueryKey = (scheduleId: number,) => {
+    return [
+    `/api/v1/agent/schedules/${scheduleId}`
+    ] as const;
+    }
+
+
+export const getGetAgentScheduleQueryOptions = <TData = Awaited<ReturnType<typeof getAgentSchedule>>, TError = HTTPValidationError>(scheduleId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAgentSchedule>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetAgentScheduleQueryKey(scheduleId);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAgentSchedule>>> = ({ signal }) => getAgentSchedule(scheduleId, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: scheduleId !== null && scheduleId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAgentSchedule>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetAgentScheduleQueryResult = NonNullable<Awaited<ReturnType<typeof getAgentSchedule>>>
+export type GetAgentScheduleQueryError = HTTPValidationError
+
+
+export function useGetAgentSchedule<TData = Awaited<ReturnType<typeof getAgentSchedule>>, TError = HTTPValidationError>(
+ scheduleId: number, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAgentSchedule>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAgentSchedule>>,
+          TError,
+          Awaited<ReturnType<typeof getAgentSchedule>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetAgentSchedule<TData = Awaited<ReturnType<typeof getAgentSchedule>>, TError = HTTPValidationError>(
+ scheduleId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAgentSchedule>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAgentSchedule>>,
+          TError,
+          Awaited<ReturnType<typeof getAgentSchedule>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetAgentSchedule<TData = Awaited<ReturnType<typeof getAgentSchedule>>, TError = HTTPValidationError>(
+ scheduleId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAgentSchedule>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Get Schedule
+ */
+
+export function useGetAgentSchedule<TData = Awaited<ReturnType<typeof getAgentSchedule>>, TError = HTTPValidationError>(
+ scheduleId: number, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAgentSchedule>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetAgentScheduleQueryOptions(scheduleId,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export const getUpdateAgentScheduleUrl = (scheduleId: number,) => {
+
+
+
+
+  return `/api/v1/agent/schedules/${scheduleId}`
+}
+
+/**
+ * Change any of a schedule's fields; a rename also renames its conversation.
+ * @summary Update Schedule
+ */
+export const updateAgentSchedule = async (scheduleId: number,
+    agentScheduleUpdateSchema: AgentScheduleUpdateSchema, options?: Parameters<typeof apiFetch>[1]): Promise<AgentScheduleDetailSchema> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return apiFetch<AgentScheduleDetailSchema>(getUpdateAgentScheduleUrl(scheduleId),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(agentScheduleUpdateSchema)
+  }
+);}
+
+
+
+
+
+export const getUpdateAgentScheduleMutationKey = () => ['updateAgentSchedule'] as const;
+
+export const getUpdateAgentScheduleMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateAgentSchedule>>, TError,UpdateAgentScheduleMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof updateAgentSchedule>>, TError,UpdateAgentScheduleMutationVariables, TContext> => {
+
+const mutationKey = getUpdateAgentScheduleMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof updateAgentSchedule>>, UpdateAgentScheduleMutationVariables> = (props) => {
+          const {scheduleId,data} = props ?? {};
+
+          return  updateAgentSchedule(scheduleId,data,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type UpdateAgentScheduleMutationResult = NonNullable<Awaited<ReturnType<typeof updateAgentSchedule>>>
+    export type UpdateAgentScheduleMutationBody = AgentScheduleUpdateSchema
+    export type UpdateAgentScheduleMutationError = HTTPValidationError
+    export type UpdateAgentScheduleMutationVariables = {scheduleId: number;data: AgentScheduleUpdateSchema}
+
+    /**
+ * @summary Update Schedule
+ */
+export const useUpdateAgentSchedule = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof updateAgentSchedule>>, TError,UpdateAgentScheduleMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof updateAgentSchedule>>,
+        TError,
+        UpdateAgentScheduleMutationVariables,
+        TContext
+      > => {
+      return useMutation(getUpdateAgentScheduleMutationOptions(options), queryClient);
+    }
+    export const getRunAgentScheduleNowUrl = (scheduleId: number,) => {
+
+
+
+
+  return `/api/v1/agent/schedules/${scheduleId}/run`
+}
+
+/**
+ * Run the schedule once now, even while paused; the next regular run does not move.
+ * @summary Run Schedule Now
+ */
+export const runAgentScheduleNow = async (scheduleId: number, options?: Parameters<typeof apiFetch>[1]): Promise<AgentScheduleDetailSchema> => {
+
+  return apiFetch<AgentScheduleDetailSchema>(getRunAgentScheduleNowUrl(scheduleId),
+  {
+    ...options,
+    method: 'POST'
+
+
+  }
+);}
+
+
+
+
+
+export const getRunAgentScheduleNowMutationKey = () => ['runAgentScheduleNow'] as const;
+
+export const getRunAgentScheduleNowMutationOptions = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof runAgentScheduleNow>>, TError,RunAgentScheduleNowMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+): UseMutationOptions<Awaited<ReturnType<typeof runAgentScheduleNow>>, TError,RunAgentScheduleNowMutationVariables, TContext> => {
+
+const mutationKey = getRunAgentScheduleNowMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof runAgentScheduleNow>>, RunAgentScheduleNowMutationVariables> = (props) => {
+          const {scheduleId} = props ?? {};
+
+          return  runAgentScheduleNow(scheduleId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type RunAgentScheduleNowMutationResult = NonNullable<Awaited<ReturnType<typeof runAgentScheduleNow>>>
+
+    export type RunAgentScheduleNowMutationError = HTTPValidationError
+    export type RunAgentScheduleNowMutationVariables = {scheduleId: number}
+
+    /**
+ * @summary Run Schedule Now
+ */
+export const useRunAgentScheduleNow = <TError = HTTPValidationError,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof runAgentScheduleNow>>, TError,RunAgentScheduleNowMutationVariables, TContext>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof runAgentScheduleNow>>,
+        TError,
+        RunAgentScheduleNowMutationVariables,
+        TContext
+      > => {
+      return useMutation(getRunAgentScheduleNowMutationOptions(options), queryClient);
     }
     export const getGetAgentSettingsUrl = () => {
 

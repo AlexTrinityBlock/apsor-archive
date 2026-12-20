@@ -22,7 +22,7 @@ from app.module.agent.domain.agent_domain import (
     RUN_RUNNING,
     EntryDraft,
 )
-from app.module.agent.domain.wakeup_domain import WAKEUP_DATA_KEY
+from app.module.agent.domain.schedule_domain import NOTIFICATION_DATA_KEYS
 from app.module.agent.model.agent_model import (
     AGENT_COMMIT_SEQUENCE,
     AgentConversationModel,
@@ -233,14 +233,14 @@ class AgentWakeupRepository:
         return int(value) if value is not None else None
 
     async def last_real_user_entry(self, conversation_id: int) -> AgentEntryModel | None:
-        """The newest ``pi.user`` entry the person wrote (not a wake-up notification)."""
+        """The newest ``pi.user`` entry the person wrote (not a wake-up or schedule notice)."""
         statement = (
             select(AgentEntryModel)
             .where(
                 AgentEntryModel.user_id == self.user_id,
                 AgentEntryModel.conversation_id == conversation_id,
                 AgentEntryModel.kind == KIND_USER,
-                AgentEntryModel.data[WAKEUP_DATA_KEY].is_(None),
+                *(AgentEntryModel.data[key].is_(None) for key in NOTIFICATION_DATA_KEYS),
             )
             .order_by(AgentEntryModel.id.desc())
             .limit(1)
@@ -286,15 +286,22 @@ class AgentWakeupRepository:
         entry_id: int,
         *,
         now: datetime,
+        origin: str = RUN_ORIGIN_WAKEUP,
+        schedule_id: int | None = None,
     ) -> AgentRunModel:
-        """A headless, never-claimed run answering the notification entry."""
+        """A headless, never-claimed run answering the notification entry.
+
+        ``origin`` is ``wakeup`` for the wake-up dispatcher and ``schedule``
+        (with its ``schedule_id``) for the schedule dispatcher.
+        """
         run = AgentRunModel(
             user_id=self.user_id,
             conversation_id=conversation_id,
             request_id=None,
             user_entry_id=entry_id,
             purpose="message",
-            origin=RUN_ORIGIN_WAKEUP,
+            origin=origin,
+            schedule_id=schedule_id,
             headless=True,
             status=RUN_RUNNING,
             last_entry_id=entry_id,

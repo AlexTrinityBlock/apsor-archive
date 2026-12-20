@@ -1151,3 +1151,13 @@ GitHub-Flavored Markdown 措辞，响应也会带回警告。
 | `APSOR_AGENT_WAKEUP_RETRY_SECONDS` | `5` | 对话有进行中的运行时，唤醒等多久再重新查看。 |
 | `APSOR_AGENT_HEADLESS_LEASE_SECONDS` | `60` | worker 中无头运行的租约，大约每秒续一次；租约到期的运行会以 `interrupted` 失败（5 到 3,600）。 |
 | `APSOR_AGENT_HEADLESS_CONCURRENCY` | `4` | 一个 worker 同时执行的无头运行数（1 到 32）。 |
+
+#### 代理定时任务
+
+每个账号最多可保留 50 个定时任务，由 worker 在设定的时间以无头运行触发（[代理](./agent.md#每日定时任务)）。周期、时区与 Google 选择开放是每个定时任务各自的设置，在定时任务页面设置；循环的时间是每个部署各自的设置。
+
+| 变量 | 默认值 | 含义 |
+|---|---|---|
+| `APSOR_AGENT_SCHEDULE_ENABLED` | `true` | 开启定时任务调度器。关闭时：不会触发任何定时任务（定时任务会保留，API 仍可编辑它们）。 |
+| `APSOR_AGENT_SCHEDULE_POLL_SECONDS` | `2` | 调度器多久查找一次到期的定时任务与“立即运行”请求（大于 0，最多 60）。 |
+| `APSOR_AGENT_SCHEDULE_RETRY_SECONDS` | `15` | 对话仍有正在运行的运行时，到期的触发等多久再重新查看（大于 0，最多 3,600）。 |

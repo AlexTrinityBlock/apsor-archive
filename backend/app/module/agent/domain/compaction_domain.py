@@ -34,7 +34,7 @@ from app.module.agent.domain.context_domain import (
     active_start_entry_id,
 )
 from app.module.agent.domain.image_tokens_domain import data_url_image_tokens
-from app.module.agent.domain.wakeup_domain import is_wakeup_entry_data
+from app.module.agent.domain.schedule_domain import is_notification_entry_data
 from app.module.agent.domain.xml_domain import (
     attributes,
     clip,
@@ -425,7 +425,7 @@ def _user_request_entries(
         for entry in ordered[start:]
         if entry.kind == KIND_USER
         and not _carried_copy(entry)
-        and not is_wakeup_entry_data(entry.data)
+        and not is_notification_entry_data(entry.data)
         and (_user_text(entry).strip() or _attachment_names(entry))
     ]
 

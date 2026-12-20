@@ -154,16 +154,6 @@
   color: var(--mono-muted);
 }
 
-.mcp-switch {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 44px;
-  min-height: 44px;
-  cursor: pointer;
-}
-
 /* Detail ------------------------------------------------------------------ */
 
 .mcp-summary {

@@ -222,6 +222,12 @@ class Settings(BaseSettings):
     # waits before it looks again while the conversation has an active run.
     agent_wakeup_poll_seconds: float = Field(default=2.0, gt=0, le=60)
     agent_wakeup_retry_seconds: float = Field(default=5.0, gt=0, le=3_600)
+    # Daily schedules: the worker's dispatcher fires due schedules into their
+    # conversations as headless runs. ``retry`` is the wait while the
+    # schedule's conversation still has a running run.
+    agent_schedule_enabled: bool = True
+    agent_schedule_poll_seconds: float = Field(default=2.0, gt=0, le=60)
+    agent_schedule_retry_seconds: float = Field(default=15.0, gt=0, le=3_600)
     # Headless agent runs (wake-ups) execute in the worker under a lease that
     # the executor renews; a run whose lease runs out fails as interrupted.
     agent_headless_lease_seconds: float = Field(default=60.0, ge=5, le=3_600)

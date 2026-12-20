@@ -1,7 +1,6 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 
-import { Badge } from "../../component/Badge";
 import { Button } from "../../component/Button";
 import { Icon, type IconName } from "../../component/Icon";
 import { useI18n } from "../../i18n";
@@ -22,6 +21,12 @@ import {
 } from "../file-approval";
 import { AccessChange } from "./AccessChange";
 import { FileRef, PathList, PathText, WithSlot } from "./FilePathText";
+import {
+  ApprovalBadge,
+  ApprovalNotice,
+  blockedButtonProps,
+  isApprovalExpired,
+} from "./ApprovalState";
 
 interface FileApprovalCardProps {
   readonly approval: AgentApprovalSchema;
@@ -85,10 +90,11 @@ function FileApprovalShell({
   children,
 }: ShellProps) {
   const { t, formatRelative } = useI18n();
-  const blocked = disabled || archived;
+  const expired = isApprovalExpired(approval);
+  const blocked = disabled || archived || expired;
   return (
     <article
-      className="chat-result chat-tool-step chat-approval chat-file-approval"
+      className={`chat-result chat-tool-step chat-approval chat-file-approval${expired ? " chat-approval--expired" : ""}`}
       role="group"
       aria-label={t("chat.approval.files.aria")}
     >
@@ -101,7 +107,7 @@ function FileApprovalShell({
           <h3>{title}</h3>
         </div>
         <span className="chat-tool-step__badges">
-          <Badge tone="ochre">{t("chat.approval.pending")}</Badge>
+          <ApprovalBadge approval={approval} />
         </span>
       </header>
       {children}
@@ -109,17 +115,14 @@ function FileApprovalShell({
         <Icon name="info" size={14} />
         {risk}
       </p>
-      {archived ? (
-        <p className="chat-approval__notice" role="status">
-          {t("chat.approval.archived")}
-        </p>
-      ) : null}
+      <ApprovalNotice approval={approval} archived={archived} />
       <footer className="chat-approval__actions">
         <Button
           variant="secondary"
           size="sm"
           onClick={() => onResolve("reject")}
           disabled={blocked}
+          {...blockedButtonProps(approval, blocked)}
           aria-label={t("chat.approval.files.rejectAria", { id: approval.id })}
         >
           <Icon name="close" size={14} />
@@ -130,6 +133,7 @@ function FileApprovalShell({
           size="sm"
           onClick={() => onResolve("approve")}
           disabled={blocked}
+          {...blockedButtonProps(approval, blocked)}
           aria-label={t("chat.approval.files.approveAria", { id: approval.id })}
         >
           <Icon name={approveIcon} size={14} />

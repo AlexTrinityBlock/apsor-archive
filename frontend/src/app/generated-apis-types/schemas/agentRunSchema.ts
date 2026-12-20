@@ -28,6 +28,7 @@ export interface AgentRunSchema {
   prompt_tokens: number;
   purpose?: AgentRunSchemaPurpose;
   request_id: string | null;
+  schedule_id?: number | null;
   started_at: string;
   status: AgentRunSchemaStatus;
   total_tokens: number;

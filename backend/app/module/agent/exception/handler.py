@@ -21,6 +21,9 @@ from app.module.agent.exception.domain_error import (
     AgentRunNotActiveError,
     AgentRunNotFoundError,
     AgentRunNotRetryableError,
+    AgentScheduleInvalidError,
+    AgentScheduleLimitError,
+    AgentScheduleNotFoundError,
     AgentSystemPromptNotFoundError,
     AgentUsageLimitExceededError,
     ModelNotAssignedError,
@@ -44,6 +47,9 @@ def register_exceptions() -> None:
         "agent_history_message_not_found",
     )
     ExceptionRegistry.register(AgentRequestDuplicateError, 409, "agent_request_duplicate")
+    ExceptionRegistry.register(AgentScheduleNotFoundError, 404, "agent_schedule_not_found")
+    ExceptionRegistry.register(AgentScheduleLimitError, 409, "agent_schedule_limit_reached")
+    ExceptionRegistry.register(AgentScheduleInvalidError, 400, "invalid_request")
     ExceptionRegistry.register(AgentRunNotFoundError, 404, "agent_run_not_found")
     ExceptionRegistry.register(AgentRunNotRetryableError, 409, "agent_run_not_retryable")
     ExceptionRegistry.register(AgentRunNotActiveError, 409, "agent_run_not_active")

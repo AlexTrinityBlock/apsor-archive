@@ -30,6 +30,7 @@ export const core = {
     expandRail: "Expand navigation rail",
     collapseRail: "Collapse navigation rail",
     chat: "Chat",
+    schedules: "Schedules",
     library: "File library",
     paperBasket: "Paper basket",
     mcpLibrary: "MCP Library",
@@ -754,6 +755,8 @@ export const core = {
       "That file could not be found. It may be deleted, historical, or unavailable.",
     file_content_unavailable:
       "The file content is not available. It may still be processing or may have been removed.",
+    agent_schedule_limit_reached: "You can keep at most 50 schedules. Delete one to add another.",
+    agent_schedule_not_found: "That schedule no longer exists. It may have been deleted in another tab.",
     storage_unavailable:
       "File storage is unavailable. Try again shortly.",
     not_found: "The requested item could not be found.",
