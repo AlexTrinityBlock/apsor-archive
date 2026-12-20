@@ -25,6 +25,7 @@ from app.module.agent.domain.tool_catalog import (
     tool_definitions,
 )
 from app.module.agent.test.fake_chat_generator import FakeChatGenerator
+from tests.prompt_seed_history import v35_sections
 
 BACKEND = Path(__file__).resolve().parents[1]
 CONVERSATIONS = "/api/v1/agent/conversations"
@@ -57,7 +58,7 @@ def migration() -> ModuleType:
 
 def seed_at_v30() -> dict[str, str]:
     """Return the seeded section bodies as they stood at archive-agent-v30."""
-    bodies = {section["title"]: section["body"] for section in default_sections()}
+    bodies = {section["title"]: section["body"] for section in v35_sections()}
     for title, old, new in migration()._REPLACEMENTS:
         bodies[title] = bodies[title].replace(new, old)
     return bodies
@@ -68,7 +69,7 @@ def _all_seed_text() -> str:
 
 
 def test_versions() -> None:
-    assert PROMPT_VERSION == "archive-agent-v35"
+    assert PROMPT_VERSION == "archive-agent-v36"
     # TOOLS_VERSION moved on to archive-tools-v37 (MCP tools, trash, one MCP tool, SVG read_image);
     # no prompt change.
     assert TOOLS_VERSION == "archive-tools-v45"
@@ -88,14 +89,14 @@ def test_seed_keeps_the_behaviour() -> None:
     instructions = next(
         section["body"] for section in default_sections() if section["title"] == "Instructions"
     )
-    assert "do not stop at the first hit" in instructions
-    assert "read the neighbouring chunks of that file" in instructions
-    assert "neighbouring messages of that conversation" in instructions
-    assert "- Be curious." in instructions
+    # archive-agent-v36 condensed the wording; the behaviour stays.
+    assert "first read around it (neighbouring chunks or messages)" in instructions
+    assert "just before or after the first hit" in instructions
+    assert "- Be curious:" in instructions
     assert "viewer card" in instructions
     assert "look at the picture itself" in instructions
-    assert "latest user request verbatim" in instructions
-    assert "[web:w3]" in instructions
+    assert "the latest verbatim" in instructions
+    assert "ids like w3" in instructions
 
 
 def test_tool_descriptions_carry_the_removed_mechanics() -> None:
@@ -120,7 +121,7 @@ def test_tool_descriptions_carry_the_removed_mechanics() -> None:
 def test_migration_maps_the_v30_seed_onto_the_v31_seed_and_back() -> None:
     module = migration()
     old = seed_at_v30()
-    current = {section["title"]: section["body"] for section in default_sections()}
+    current = {section["title"]: section["body"] for section in v35_sections()}
     upgraded = dict(old)
     for title, before, after in module._REPLACEMENTS:
         assert old[title].count(before) == 1, before
@@ -134,7 +135,7 @@ def test_migration_maps_the_v30_seed_onto_the_v31_seed_and_back() -> None:
 def test_migration_rewrites_exact_text_only_and_downgrades(owner_engine: Engine) -> None:
     module = migration()
     old = seed_at_v30()
-    current = {section["title"]: section["body"] for section in default_sections()}
+    current = {section["title"]: section["body"] for section in v35_sections()}
     customised = "- Use tools. Pass show_user_file=true to read_file, my way."
     with owner_engine.connect() as connection:
         transaction = connection.begin()
@@ -189,7 +190,7 @@ def test_new_conversation_freezes_v31_and_an_old_one_keeps_its_bytes(
     conversation_id = created.json()["id"]
     detail = client.get(f"{CONVERSATIONS}/{conversation_id}").json()
     system = next(entry for entry in detail["entries"] if entry["kind"] == "pi.system")
-    assert system["data"]["prompt_version"] == "archive-agent-v35"
+    assert system["data"]["prompt_version"] == "archive-agent-v36"
     prompt = system["model"][0]["content"]
     assert "show_user_file=true" not in prompt and "chunk_range (for example" not in prompt
 

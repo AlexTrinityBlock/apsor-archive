@@ -146,47 +146,45 @@ def google_tool_reasons(state: str, *, gmail: bool, calendar: bool) -> dict[str,
 ATTRIBUTE_DESCRIPTIONS: tuple[tuple[str, str], ...] = (
     (
         TOOL_RESULT_TEXT_MAX_CHARS,
-        "The most characters any one tool result can contain. A longer result is "
-        "cut and ends with a <truncated /> element; ask for a smaller window "
-        "(fewer chunks, a narrower date range, the next page) to read the rest.",
+        "Max characters per tool result; a longer one is cut, ending with "
+        "<truncated />: ask for a smaller window (fewer chunks, narrower dates, "
+        "the next page) for the rest.",
     ),
     (
         USER_VIEWED_APP_PAGE_TEXT_MAX_CHARS,
-        "The most characters kept from a <page_context> snapshot, the plain text of "
-        "the Apsor Archive page the user is looking at (a library file, a memory, "
-        "the timeline, settings, and so on). When the snapshot says "
-        'truncated="true", read the underlying file or memory with read_file or '
-        "read_memory for the rest.",
+        "Max characters kept of a <page_context> snapshot (plain text of the Apsor "
+        "Archive page the user views: a library file, memory, the timeline, "
+        'settings, ...); if truncated="true", read the rest with read_file or '
+        "read_memory.",
     ),
     (
         REPLY_OUTPUT_MAX_TOKENS,
-        "The most tokens your next reply can use, visible text and tool-call "
-        "arguments together. Keep long outputs, such as chart data, well below it.",
+        "Max tokens for your next reply, text and tool-call arguments together; "
+        "keep long outputs (chart data) well below it.",
     ),
     (
         CONTEXT_WINDOW_USED_ESTIMATED_TOKENS,
-        "A conservative estimate, in tokens, of this whole request: system prompt, "
-        "tools, the conversation so far, and this block.",
+        "Conservative token estimate of this whole request (system prompt, tools, "
+        "conversation so far, this block).",
     ),
     (
         CONTEXT_WINDOW_LIMIT_TOKENS,
-        "The most input tokens one request may use.",
+        "Max input tokens per request.",
     ),
     (
         CONTEXT_WINDOW_REMAINING_TOKENS,
-        "context_window_limit_tokens minus context_window_used_estimated_tokens. "
-        "When it is small, prefer short tool results and a concise answer.",
+        "Limit minus used; when small, prefer short tool results and a concise answer.",
     ),
     (
         AUTO_COMPACTION_THRESHOLD_TOKENS,
-        "When the request reaches this many tokens, the system asks you to write "
-        "yourself a handoff note before the next step; the conversation then "
-        "continues from that note, and earlier turns leave the context.",
+        "At this many tokens the system asks you to write yourself a handoff note "
+        "before the next step; the conversation continues from it and earlier "
+        "turns leave the context.",
     ),
     (
         TOKENS_UNTIL_AUTO_COMPACTION,
-        "How many tokens are left before that request. Near zero, finish the "
-        "current step and keep exact ids and sources at hand for the note.",
+        "Tokens left until then; near zero, finish the current step and keep "
+        "exact ids and sources at hand for the note.",
     ),
 )
 # The legacy attribute, explained in guides frozen from archive-agent-v24 to
@@ -199,24 +197,23 @@ UNAVAILABLE_TOOL_NAMES_DESCRIPTION = (
 # The <tool_status> child, explained once in the frozen guide from v32 on.
 TOOL_STATUS_DESCRIPTION = (
     "A <tool_status> child appears only when tools the tool list describes are "
-    "switched off for this request. It has one element per capability "
-    "(web_access, librarian_memory, other_tools): state is off (all of its tools) "
-    "or partial, tools lists the switched-off tools, and reason is one code "
-    "(no_provider, disabled_for_account, allowance_exhausted, not_allowed, "
-    "no_librarian) or tool:code pairs when they differ. Never call those tools or "
-    "claim to have used them: with web_access off, do not claim to have browsed; "
-    "answer from the archive and say web lookup is unavailable."
+    "off for this request: one element per capability (web_access, "
+    "librarian_memory, other_tools) with state off (all its tools) or partial, "
+    "tools (those off), and reason, one code (no_provider, disabled_for_account, "
+    "allowance_exhausted, not_allowed, no_librarian) or tool:code pairs when they "
+    "differ. Never call those tools or claim to have used them; with web_access "
+    "off, do not claim to have browsed: answer from the archive and say web "
+    "lookup is unavailable."
 )
 # The <relationship> child, explained once in the frozen guide.
 RELATIONSHIP_DESCRIPTION = (
-    "A <relationship> child appears when a librarian is speaking. of is her name; "
-    "first_met_date is the person's local date of your first conversation "
-    "(absent before you have finished one); days_known is how many calendar days "
-    "have passed since then in the person's own timezone (0 on the day you met); "
-    "conversation_count is how many conversations you have had together. They "
-    "are recomputed for every request, so trust them over any count in an older "
-    "message, and let them inform how much you share, never how you address the "
-    "person."
+    "A <relationship> child appears while a librarian speaks: of (her name), "
+    "first_met_date (the person's local date of your first conversation; absent "
+    "until you have finished one), days_known (calendar days since then in the "
+    "person's timezone; 0 on the day you met), and conversation_count "
+    "(conversations you have had together). They are recomputed every request: "
+    "trust them over any count in an older message, and let them shape how much "
+    "you share, never how you address the person."
 )
 AGENT_STATUS_SECTION_NAME = "agent_status_guide"
 AGENT_STATUS_SECTION_TITLE = "The <agent_status> block"
@@ -418,15 +415,14 @@ def unavailable_tool_names_attribute(names: Sequence[str]) -> str | None:
 def agent_status_guide() -> dict[str, str]:
     """Return the frozen system section that explains every status attribute once."""
     lines = [
-        "The last system message of every request is an <agent_status> element. It is "
-        "written by the system, not by the user, and describes only this request. "
-        "Its attributes are:",
+        "The last system message of every request is an <agent_status> element, "
+        "written by the system (not the user) about this request only. Attributes:",
     ]
     lines.extend(f"- {name}: {description}" for name, description in ATTRIBUTE_DESCRIPTIONS)
     lines.append(
-        "- A <retry_notice> child explains why the previous attempt was retried and "
-        "what to do differently. A <speaker_rule> child explains the reply wrapper "
-        "on past replies."
+        "- A <retry_notice> child says why the previous attempt was retried and what "
+        "to do differently; a <speaker_rule> child explains the reply wrapper on "
+        "past replies."
     )
     lines.append(f"- {RELATIONSHIP_DESCRIPTION}")
     lines.append(f"- {TOOL_STATUS_DESCRIPTION}")

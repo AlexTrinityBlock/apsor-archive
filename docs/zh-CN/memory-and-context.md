@@ -103,7 +103,7 @@
 
 创建对话时，会收到恰好一条 `pi.system` 条目（`backend/app/module/agent/domain/system_entry_domain.py`，`build_system_data`）。它按顺序冻结：
 
-1. `system_prompt_section` 中按顺序排列的行（默认为 Identity、Instructions、Examples 与 Context protocol；所有者可以编辑、重新排序或删除）。
+1. `system_prompt_section` 中按顺序排列的行（默认为 Identity、Instructions、Examples 与 Context protocol；所有者可以编辑、重新排序或删除）。从 `archive-agent-v36` 起，默认的 Instructions 一开头就要求代理在每个新任务先搜索工具（在 `run_code` 中调用 `search_tools`），且每个上下文标记只说明一次。
 2. 每次请求的 `<agent_status>` 块说明，由代码生成，因此一定与程序实际发送的内容一致。
 3. 可选的**用户资料**部分，由账号显示名称与其 `user_profile_card` 卡片（标题与内容成对）组成。
 4. 馆员对话中，**伙伴人设（companion persona）**作为最后一个部分（人设，然后是优先于它的规则）。

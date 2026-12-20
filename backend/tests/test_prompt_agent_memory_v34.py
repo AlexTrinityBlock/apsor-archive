@@ -12,9 +12,9 @@ from types import ModuleType
 
 from sqlalchemy import Engine, text
 
-from app.module.agent.domain.system_entry_domain import default_sections
 from app.module.agent.domain.tool_catalog import PROMPT_VERSION
 from app.module.companion.service.companion_seeder import load_seed_bundle
+from tests.prompt_seed_history import v35_sections
 
 BACKEND = Path(__file__).resolve().parents[1]
 MIGRATION = "alembic/versions/d8f3b6a1c4e7_agent_memory_without_asking.py"
@@ -29,13 +29,12 @@ def migration() -> ModuleType:
 
 
 def _instructions() -> str:
-    return next(
-        section["body"] for section in default_sections() if section["title"] == "Instructions"
-    )
+    """The seeded Instructions before archive-agent-v36 condensed them."""
+    return next(section["body"] for section in v35_sections() if section["title"] == "Instructions")
 
 
 def test_version_is_bumped() -> None:
-    assert PROMPT_VERSION == "archive-agent-v35"
+    assert PROMPT_VERSION == "archive-agent-v36"
 
 
 def test_seed_lets_the_agent_save_its_own_memory_without_asking() -> None:
