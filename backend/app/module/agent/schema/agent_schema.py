@@ -20,6 +20,7 @@ from app.module.agent.domain.companion_persona_domain import (
     strip_speaker_attribution,
 )
 from app.module.agent.schema.schedule_schema import AgentScheduleGrant
+from app.shared.types.list_response import ListResponseSchema
 
 AgentConversationStatus = Literal["active", "archived"]
 AgentProvider = Literal["deepseek", "openai-compatible", "anthropic", "openai", "gemini"]
@@ -442,6 +443,36 @@ class AgentWebSourceSchema(BaseModel):
     ref: str = Field(description="Short id cited inline as [web:<ref>], for example w3.")
     url: str
     title: str | None = None
+
+
+def approval_list_response(
+    resources: list[AgentApprovalSchema],
+) -> ListResponseSchema[AgentApprovalSchema]:
+    """The approvals list envelope ``listAgentApprovals`` returns."""
+    return ListResponseSchema[AgentApprovalSchema](
+        total_results=len(resources),
+        start_index=1 if resources else 0,
+        items_per_page=len(resources),
+        resources=resources,
+    )
+
+
+class AgentConversationViewSchema(BaseModel):
+    """Everything the chat page reads to open a conversation, in one response.
+
+    Each field is exactly what its own endpoint returns (``getAgentConversation``,
+    ``getAgentActiveRun``, ``listAgentApprovals`` with ``status=pending`` and
+    ``status=expired``, ``listAgentWebSources``), so a client can seed those
+    caches from it and keep refreshing them one by one.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    conversation: AgentConversationDetailSchema
+    active_run: AgentActiveRunSchema
+    pending_approvals: ListResponseSchema[AgentApprovalSchema]
+    expired_approvals: ListResponseSchema[AgentApprovalSchema]
+    web_sources: list[AgentWebSourceSchema]
 
 
 class AgentTurnResultSchema(BaseModel):

@@ -29,6 +29,7 @@ from app.module.agent.schema.agent_schema import (
     AgentConversationPatchSchema,
     AgentConversationSchema,
     AgentConversationStatus,
+    AgentConversationViewSchema,
     AgentEntryPageSchema,
     AgentEntrySchema,
     AgentMessageCreateSchema,
@@ -36,6 +37,7 @@ from app.module.agent.schema.agent_schema import (
     AgentRunSchema,
     AgentTurnResultSchema,
     AgentWebSourceSchema,
+    approval_list_response,
 )
 from app.module.agent.service.agent_service import AgentService
 from app.module.agent.service.run_attach_service import AgentRunAttachService
@@ -127,6 +129,24 @@ async def get_conversation(
 ) -> AgentConversationDetailSchema:
     """Return conversation metadata and the first entry page."""
     return await agent_service.get_conversation(conversation_id, limit=limit)
+
+
+@router.get(
+    "/{conversation_id}/view",
+    response_model=AgentConversationViewSchema,
+    operation_id="getAgentConversationView",
+)
+async def get_conversation_view(
+    conversation_id: int,
+    limit: int = Query(default=50, ge=1, le=200),
+    agent_service: AgentService = Depends(get_agent_service),
+) -> AgentConversationViewSchema:
+    """Open a conversation in one request: detail, active run, approvals, web sources.
+
+    Each field equals its own endpoint's response; those endpoints stay for
+    targeted refreshes and polling.
+    """
+    return await agent_service.conversation_view(conversation_id, limit=limit)
 
 
 @router.get(
@@ -282,12 +302,7 @@ async def list_approvals(
         conversation_id,
         status=status_filter,
     )
-    return ListResponseSchema[AgentApprovalSchema](
-        total_results=len(resources),
-        start_index=1 if resources else 0,
-        items_per_page=len(resources),
-        resources=resources,
-    )
+    return approval_list_response(resources)
 
 
 @router.post(
