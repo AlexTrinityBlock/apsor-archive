@@ -165,9 +165,9 @@ function RunCodeBody({
 }
 
 /**
- * One `run_code` step as a single summary row ("Ran a program · 2 tool
+ * One `run_code` step as a single summary row ("Tool call script · 2 tool
  * calls"), the way chat apps show a code run: the program, what it printed,
- * and its value sit behind the row, open while it runs and when it failed.
+ * and its value sit behind the row, open only while it runs.
  * The tools it called are not inside: they follow the card as ordinary rows.
  */
 export function RunCodeStepCard({
@@ -185,10 +185,10 @@ export function RunCodeStepCard({
   const phase = runCodePhase(meta.status, programSteps);
   const toolCalls = programToolCalls(programSteps).length;
   const lookedUp = lookedUpTools(programSteps);
-  // Open while it runs and when it failed; a finished run folds to its row,
-  // and so does a paused one, whose approval card is what needs the reader.
-  // The reader's own toggle wins until the phase changes again.
-  const defaultOpen = phase === "running" || phase === "failed";
+  // Open only while it runs; a finished, failed, or paused run folds to its
+  // row and opens when the reader asks. The reader's own toggle wins until
+  // the phase changes again.
+  const defaultOpen = phase === "running";
   const [toggle, setToggle] = useState<{ phase: string; open: boolean } | null>(null);
   const open = toggle !== null && toggle.phase === phase ? toggle.open : defaultOpen;
   const empty =
