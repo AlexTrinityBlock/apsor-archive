@@ -521,8 +521,8 @@ protected.
   so sign-in can find the account before a user context exists, so like
   `user_session` it sits outside RLS. One subject belongs to at most one account
   and an account has at most one identity. It only signs in an already linked,
-  active, non-root account: **there is no automatic sign-up**, and root signs in
-  only with its password. Linking is refused while impersonating, and sign-in
+  active account, root included (root's password keeps working): **there is no
+  automatic sign-up**. Linking is refused while impersonating, and sign-in
   uses the same throttle as password login.
 - **The OAuth flow** uses the official `google-auth`, `google-auth-oauthlib`, and
   `google-api-python-client` libraries, never hand-written OAuth or REST. It uses

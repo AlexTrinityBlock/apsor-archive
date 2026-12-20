@@ -247,15 +247,13 @@ class AuthService:
         is checked; everything else is exactly password sign-in: a disabled
         account is refused, the login time is recorded, expired sessions are
         swept, and a forced password change stays forced (the request guards
-        enforce it). Root signs in with its password only.
+        enforce it). Root may sign in this way too; its password still works.
         """
         user = await self.user_repository.get_by_id(user_id)
         if user is None:
             raise AccountNotFoundError(user_id)
         if not user.is_active:
             raise AccountDisabledError()
-        if user.role == "root":
-            raise ForbiddenError()
         now = utcnow()
         await self.user_repository.touch_login(user, now)
         await self.session_repository.delete_expired(now)

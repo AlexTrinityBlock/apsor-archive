@@ -1385,8 +1385,8 @@ Each account can link **its own Google account** on the **Connectors** page,
 after root has set up a Google OAuth client once. Linking enables two things:
 
 - **Sign in with Google** on the login page, for accounts that have linked
-  Google. There is no automatic sign-up, root keeps using its password, and
-  attempts are throttled like password sign-in.
+  Google, root included (root's password keeps working). There is no automatic
+  sign-up, and attempts are throttled like password sign-in.
 - **Ten agent tools** for Gmail and Google Calendar. Searching and reading mail,
   drafting, labelling and archiving, and listing events run at once. Sending
   mail, moving mail to the Trash, and creating, changing, or deleting an

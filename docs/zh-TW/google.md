@@ -146,7 +146,7 @@ Google 會把未經驗證的正式版應用程式限制在一生約 100 位使�
 root 設定好用戶端後，登入頁就會提供**用 Google 登入**。
 
 - 它只適用於**已經**在連接器頁面連結過該 Google 帳號的帳號。**沒有自動註冊**：沒有連結的 Google 帳號會被拒絕，新成員必須先由 root 替他建立帳號。
-- **root 無法用 Google 登入。**root 一律使用密碼。
+- **root 也能用 Google 登入**，前提是先在連接器頁面連結自己的 Google 帳號；密碼照樣可用，所以 Google 設定壞掉時 root 也不會被鎖在外面。
 - 已停用的帳號無法登入。
 - 嘗試次數會和密碼登入一樣被**節流**，重複嘗試會被減慢幾分鐘。
 - 這種登入只向 Google 詢問你是誰（`openid` 與 `email`），絕不讀取郵件。
@@ -217,7 +217,6 @@ root 可以從精靈移除整個用戶端。這不會在 Google 端撤銷大家�
 | `google_account_in_use` | 該 Google 帳號已連結到另一個 archive 帳號 | 改用另一個 Google 帳號，或先從另一個帳號中斷連結 |
 | `google_no_refresh_token` | Google 沒有給長效權杖，所以 archive 無法保留連線 | 到 [myaccount.google.com/permissions](https://myaccount.google.com/permissions) 移除該應用程式，然後重新連結 |
 | `google_not_linked` | 用沒有任何 archive 帳號連結的 Google 帳號登入 | 用密碼登入，然後在連接器頁面連結 Google。沒有自動註冊 |
-| `google_root_password_only` | root 嘗試用 Google 登入 | root 用密碼登入 |
 | `google_account_disabled` | 連結的帳號已停用 | 請 root 啟用該帳號 |
 | `google_sign_in_throttled` | 登入嘗試次數過多 | 等幾分鐘再試 |
 | `google_state_invalid` | 登入請求已過期（十分鐘）、已被使用，或在不同瀏覽器中完成 | 從 archive 重新開始，並在同一個瀏覽器完成。不要重新整理 Google 分頁，也不要在另一個瀏覽器或設定檔中開啟連結。封鎖 archive 的 cookie 也會造成這個錯誤 |
