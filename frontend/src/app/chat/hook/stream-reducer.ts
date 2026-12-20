@@ -35,6 +35,19 @@ export interface ChatStreamTool {
   readonly parentId?: string | null;
 }
 
+/**
+ * A tool call the model is still writing: its raw argument text so far, from
+ * `tool_call_delta` fragments. Display only; it gives way to the step's real
+ * tool card when that call's `tool_start` arrives.
+ */
+export interface ChatStreamToolDraft {
+  /** The call's 0-based position in its step. */
+  readonly callIndex: number;
+  readonly name: string | null;
+  /** The raw JSON text of the arguments received so far. */
+  readonly argumentsText: string;
+}
+
 /** One assistant step and the tool calls made after its prose. */
 export interface ChatStreamSegment {
   /** 1-based step number within this turn. */
@@ -60,6 +73,11 @@ export interface ChatStreamSegment {
    * entry takes over.
    */
   readonly failure?: ChatStreamFailure | null;
+  /**
+   * Tool calls still being written, by call index, until their `tool_start`;
+   * absent or empty when none is.
+   */
+  readonly toolDrafts?: readonly ChatStreamToolDraft[];
 }
 
 /** A stored failed attempt the run is recovering from. */
@@ -291,6 +309,80 @@ function updateSegmentTool(
   );
 }
 
+const NO_DRAFTS: readonly ChatStreamToolDraft[] = [];
+
+/** Append one argument fragment to its call's draft, in call-index order. */
+function appendToolDraft(
+  drafts: readonly ChatStreamToolDraft[],
+  callIndex: number,
+  name: string | null,
+  delta: string,
+): ChatStreamToolDraft[] {
+  const existing = drafts.find((draft) => draft.callIndex === callIndex);
+  if (existing === undefined) {
+    return [...drafts, { callIndex, name, argumentsText: delta }].sort(
+      (left, right) => left.callIndex - right.callIndex,
+    );
+  }
+  return drafts.map((draft) =>
+    draft === existing
+      ? {
+          ...draft,
+          name: draft.name ?? name,
+          argumentsText: draft.argumentsText + delta,
+        }
+      : draft,
+  );
+}
+
+/** A segment without any tool-call drafts (the same object when it has none). */
+function withoutDrafts(segment: ChatStreamSegment): ChatStreamSegment {
+  return (segment.toolDrafts?.length ?? 0) > 0
+    ? { ...segment, toolDrafts: NO_DRAFTS }
+    : segment;
+}
+
+/** Drop every draft: no real tool event will follow them any more. */
+function dropAllDrafts(state: ChatStreamView): ChatStreamView {
+  if (!state.segments.some((segment) => (segment.toolDrafts?.length ?? 0) > 0)) {
+    return state;
+  }
+  return withSegments(state, state.segments.map(withoutDrafts));
+}
+
+/**
+ * The real `tool_start` of a model call replaces its draft: the draft at the
+ * call's position when the server sends one, else the earliest draft (a
+ * step's calls start in order).
+ */
+function settleDraft(
+  segments: readonly ChatStreamSegment[],
+  callId: string,
+  position: number | null,
+): readonly ChatStreamSegment[] {
+  const target = segments.findIndex((segment) =>
+    segment.toolCalls.some((tool) => tool.id === callId),
+  );
+  const segment = segments[target];
+  const drafts = segment?.toolDrafts ?? NO_DRAFTS;
+  if (drafts.length === 0) {
+    return segments;
+  }
+  const match =
+    position === null
+      ? drafts[0]
+      : drafts.find((draft) => draft.callIndex === position);
+  if (match === undefined) {
+    return segments;
+  }
+  const next = segments.slice();
+  next[target] = {
+    ...segment,
+    toolDrafts: drafts.filter((draft) => draft !== match),
+  };
+  return next;
+}
+
 /** Close every open reasoning span: thinking has ended for this step. */
 function endThinking(state: ChatStreamView, now: number): ChatStreamView {
   if (!state.segments.some((segment) => segment.reasoningSince !== null)) {
@@ -306,7 +398,8 @@ function startAssistantSegment(
   state: ChatStreamView,
   now: number,
 ): ChatStreamView {
-  const segments = endThinking(state, now).segments.slice();
+  // A draft whose tool events never came (a cut-off step) is stale now.
+  const segments = endThinking(state, now).segments.map(withoutDrafts);
   const current = segments.at(-1);
   const fresh =
     current === undefined ||
@@ -377,6 +470,23 @@ export function applyStreamEventAt(
         clearRetry(state),
         appendReasoningDelta(state.segments, event.data.delta, now),
       );
+    case "tool_call_delta": {
+      // The model has moved from thinking to writing a call.
+      const ended = endThinking(clearRetry(state), now);
+      const { call_index, name, arguments_delta } = event.data;
+      return withSegments(
+        ended,
+        updateLastSegment(ended.segments, (segment) => ({
+          ...segment,
+          toolDrafts: appendToolDraft(
+            segment.toolDrafts ?? NO_DRAFTS,
+            call_index,
+            name,
+            arguments_delta,
+          ),
+        })),
+      );
+    }
     case "step_retry": {
       // A discarded attempt's partial output was never stored: drop it from
       // the step so the retried attempt does not repeat it on screen. A
@@ -389,6 +499,7 @@ export function applyStreamEventAt(
             reasoningTokens: 0,
             reasoningMs: 0,
             reasoningSince: null,
+            toolDrafts: NO_DRAFTS,
           }))
         : state.segments;
       return {
@@ -414,7 +525,7 @@ export function applyStreamEventAt(
       return withSegments(
         ended,
         updateLastSegment(ended.segments, (segment) => ({
-          ...segment,
+          ...withoutDrafts(segment),
           failure,
         })),
       );
@@ -448,11 +559,23 @@ export function applyStreamEventAt(
         parentId: event.data.parent_tool_call_id ?? null,
       } as const;
       const ended = endThinking(state, now);
+      const placed = updateSegmentTool(
+        ended.segments,
+        event.data.tool_call_id,
+        patch,
+      );
+      // A program's own call never had a draft; a model call replaces its own
+      // in the same transition, so the card takes the draft's place.
+      const segments =
+        patch.parentId === null
+          ? settleDraft(
+              placed,
+              event.data.tool_call_id,
+              event.data.parallel_index ?? null,
+            )
+          : placed;
       return {
-        ...withSegments(
-          ended,
-          updateSegmentTool(ended.segments, event.data.tool_call_id, patch),
-        ),
+        ...withSegments(ended, segments),
         toolCalls: upsertTool(ended.toolCalls, event.data.tool_call_id, patch),
       };
     }
@@ -567,14 +690,14 @@ export function applyStreamEventAt(
         now,
       );
       return {
-        ...endThinking(clearRetry(state), now),
+        ...dropAllDrafts(endThinking(clearRetry(state), now)),
         status: mapped,
         compactions,
       };
     }
     case "error":
       return {
-        ...endThinking(clearRetry(state), now),
+        ...dropAllDrafts(endThinking(clearRetry(state), now)),
         error: event.data,
         status: "failed",
         compactions: settleCompactions(state, "ended", now),
@@ -655,7 +778,11 @@ export function seedResolvedApproval(
 
 /** Token-sized events that may be buffered until the next animation frame. */
 export function isDeltaEvent(event: AgentStreamEvent): boolean {
-  return event.type === "message_delta" || event.type === "reasoning_delta";
+  return (
+    event.type === "message_delta" ||
+    event.type === "reasoning_delta" ||
+    event.type === "tool_call_delta"
+  );
 }
 
 /**
@@ -682,6 +809,22 @@ export function coalesceDeltas(
       merged[merged.length - 1] = {
         ...previous,
         data: { ...previous.data, delta: previous.data.delta + event.data.delta },
+      };
+      continue;
+    }
+    if (
+      previous?.type === "tool_call_delta" &&
+      event.type === "tool_call_delta" &&
+      previous.data.call_index === event.data.call_index
+    ) {
+      merged[merged.length - 1] = {
+        ...previous,
+        data: {
+          ...previous.data,
+          name: previous.data.name ?? event.data.name,
+          arguments_delta:
+            previous.data.arguments_delta + event.data.arguments_delta,
+        },
       };
       continue;
     }
@@ -714,7 +857,7 @@ export function settleInterruptedStream(
   status: "done" | "failed",
   now: number = Date.now(),
 ): ChatStreamView {
-  const ended = endThinking(state, now);
+  const ended = dropAllDrafts(endThinking(state, now));
   const compactions = settleCompactions(
     ended,
     status === "done" ? "stopped" : "ended",

@@ -75,7 +75,7 @@ stateDiagram-v2
 
 ### 流式（SSE）或 JSON
 
-`messages` 与 `retry` 端点默认返回 `text/event-stream`；如果请求带有 `Accept: application/json`，客户端则在运行完成后一次性得到结果。事件：`run_start`、`message_start`、`message_delta`、`reasoning_delta`、`message_end`、`tool_start`、`tool_end`、`approval_required`、`step_retry`、`run_end`、`error`（压缩轮另有 `compaction_start`、`compaction_progress` 与 `compaction_end`；见[记忆与对话上下文](memory-and-context.md#46-看着压缩进行)）。助手的 delta 仅用于传输：助手条目在 `message_end` 才存入。`reasoning_delta` 在供应商返回思考文本时承载这些文本；它只供显示，以有上限的长度存在 `data`，绝不会发回给供应商。响应会禁用代理服务器（proxy）的缓冲。
+`messages` 与 `retry` 端点默认返回 `text/event-stream`；如果请求带有 `Accept: application/json`，客户端则在运行完成后一次性得到结果。事件：`run_start`、`message_start`、`message_delta`、`reasoning_delta`、`tool_call_delta`、`message_end`、`tool_start`、`tool_end`、`approval_required`、`step_retry`、`run_end`、`error`（压缩轮另有 `compaction_start`、`compaction_progress` 与 `compaction_end`；见[记忆与对话上下文](memory-and-context.md#46-看着压缩进行)）。助手的 delta 仅用于传输：助手条目在 `message_end` 才存入。`reasoning_delta` 在供应商返回思考文本时承载这些文本；它只供显示，以有上限的长度存在 `data`，绝不会发回给供应商。`tool_call_delta`（`call_index`、`name`、`arguments_delta`）在模型编写工具调用时流式传输其参数的一段原始 JSON 片段，所有供应商皆如此（OpenAI 格式的 `tool_calls` delta、Anthropic 的 `input_json_delta`、Gemini Interactions 的 `arguments_delta`）；聊天用它在 `run_code` 程序编写时即显示出来。`call_index` 与该调用之后的 `parallel_index` 相同，`name` 在调用的第一个片段上到达，同一索引的片段拼接起来就是参数。它只用于显示且永不存储；调用只以完整且经过验证的参数执行，`discarded: true` 的 `step_retry` 会丢弃它。每个供应商客户端都把文本、推理和参数片段报告给同一个流监听者（观察者模式）；片段算作已流式输出，因此出现片段后，槽位的备用端点就不再接管。响应会禁用代理服务器（proxy）的缓冲。
 
 ### 中断运行的恢复
 

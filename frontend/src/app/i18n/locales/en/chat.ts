@@ -522,6 +522,7 @@ export const chat = {
     showAllOutput: "Show all output",
     showAllResult: "Show the whole result",
     showLess: "Show less",
+    writing: "Writing tool call script…",
   },
   toolSearch: {
     searchLabel: "Searched tools",
@@ -790,6 +791,7 @@ export const chat = {
     inspect: "Inspect this tool step",
     resultEyebrow: "Field note · tool result",
     resultFallback: "Tool result",
+    writingCall: "Writing a tool call…",
     resultNote: "The full tool result remains recorded in the transcript.",
     argumentsUsed: "Arguments used",
     diagnostics: "Tool diagnostics ({count})",

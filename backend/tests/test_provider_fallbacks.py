@@ -1,7 +1,6 @@
 """Offline failover behavior for ordered provider chains."""
 
 import asyncio
-from collections.abc import Callable
 from typing import Any
 
 import pytest
@@ -11,7 +10,11 @@ from app.infrastructure.ai.fallbacks import (
     FallbackTextGenerator,
     FallbackWebClient,
 )
-from app.module.agent.protocol.chat_generator_protocol import ChatResult
+from app.module.agent.protocol.chat_generator_protocol import (
+    CallbackStreamListener,
+    ChatResult,
+    ChatStreamListener,
+)
 from app.module.knowledge.exception.domain_error import (
     AiContextWindowError,
     AiProviderError,
@@ -76,14 +79,13 @@ class _FakeChatClient:
         *,
         model: str | None = None,
         stream: bool = False,
-        on_text_delta: Callable[[str], Any] | None = None,
-        on_reasoning_delta: Callable[[str], Any] | None = None,
+        listener: ChatStreamListener | None = None,
     ) -> ChatResult:
         del messages, tools, stream
         self.chat_calls += 1
         self.last_model = model
-        if self.delta_before_error and on_text_delta is not None:
-            await on_text_delta(self.delta_before_error)
+        if self.delta_before_error and listener is not None:
+            await listener.on_text(self.delta_before_error)
         if self.error is not None:
             raise self.error
         return self.chat_result
@@ -164,7 +166,7 @@ def test_chat_primary_fails_before_delta_and_backup_succeeds() -> None:
             [{"role": "user", "content": "hi"}],
             [],
             model="caller-model",
-            on_text_delta=on_delta,
+            listener=CallbackStreamListener(on_text=on_delta),
         )
     )
 
@@ -219,7 +221,7 @@ def test_chat_primary_fails_after_delta_never_calls_backup() -> None:
             generator.complete_chat(
                 [{"role": "user", "content": "hi"}],
                 [],
-                on_text_delta=on_delta,
+                listener=CallbackStreamListener(on_text=on_delta),
             )
         )
 

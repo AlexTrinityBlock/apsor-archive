@@ -23,6 +23,9 @@ from app.infrastructure.ai.fallbacks import FallbackTextGenerator
 from app.infrastructure.ai.vision_client import DeepSeekVisionClient, VisionProviderError
 from app.infrastructure.embedding.http_embedder import OpenAICompatibleEmbedder
 from app.module.agent.domain.provider_failure_domain import is_transient
+from app.module.agent.protocol.chat_generator_protocol import (
+    CallbackStreamListener,
+)
 from app.module.knowledge.exception.domain_error import (
     AiContextWindowError,
     AiOutputLimitError,
@@ -770,7 +773,10 @@ def test_a_raising_callback_is_not_wrapped_and_does_not_switch(
     with pytest.raises(CallbackFailed):
         asyncio.run(
             chain.complete_chat(
-                [{"role": "user", "content": "Hi"}], [], stream=True, on_text_delta=on_text
+                [{"role": "user", "content": "Hi"}],
+                [],
+                stream=True,
+                listener=CallbackStreamListener(on_text=on_text),
             )
         )
     assert hosts == ["llm.example.com"]

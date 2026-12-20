@@ -218,10 +218,12 @@ from app.module.agent.model.agent_model import (
 from app.module.agent.protocol.agent_repository_protocol import AgentRepositoryProtocol
 from app.module.agent.protocol.chat_file_protocol import ChatFilesProtocol
 from app.module.agent.protocol.chat_generator_protocol import (
+    CallbackStreamListener,
     ChatGeneratorProtocol,
     ChatResult,
     ChatToolCall,
     ContextTokenCounterProtocol,
+    ToolCallDelta,
 )
 from app.module.agent.protocol.code_sandbox_protocol import CodeSandboxProtocol
 from app.module.agent.protocol.companion_protocol import (
@@ -4155,7 +4157,14 @@ class AgentService:
         agent_status: str,
         tools: list[dict[str, Any]] | None = None,
     ) -> AsyncIterator[AgentStreamEvent]:
-        """Run one provider call and yield transport-only text deltas.
+        """Run one provider call and yield its transport-only stream events.
+
+        The provider's streamed output arrives through a ``ChatStreamListener``
+        and becomes ``message_delta``, ``reasoning_delta``, and
+        ``tool_call_delta`` events (``call_index``, ``name``,
+        ``arguments_delta``: a raw JSON fragment of a tool call's arguments,
+        display only). None of them is stored; a tool call still runs only
+        from the result's complete, validated arguments.
 
         ``agent_status`` is the provider-only status feedback block. It is
         always the single last message, after the frozen system prefix and every
@@ -4195,19 +4204,40 @@ class AgentService:
                     outcome.text += text
                     await queue.put(("delta", text))
 
-                async def on_delta(
-                    delta: str,
-                    attribution: SpeakerAttributionFilter = attribution,
-                ) -> None:
-                    await emit_text(attribution.feed(delta))
-
-                async def on_reasoning(delta: str) -> None:
+                async def emit_reasoning(delta: str) -> None:
                     nonlocal emitted
                     emitted = True
                     outcome.open_reasoning()
                     outcome.reasoning += delta
                     await queue.put(("reasoning", delta))
 
+                async def emit_tool_call(delta: ToolCallDelta) -> None:
+                    # Display only: never stored, and the call still runs
+                    # from the result's complete, validated arguments.
+                    nonlocal emitted
+                    emitted = True
+                    await queue.put(
+                        (
+                            "tool_call_delta",
+                            {
+                                "call_index": delta.index,
+                                "name": delta.name,
+                                "arguments_delta": delta.arguments,
+                            },
+                        )
+                    )
+
+                async def on_text(
+                    delta: str,
+                    attribution: SpeakerAttributionFilter = attribution,
+                ) -> None:
+                    await emit_text(attribution.feed(delta))
+
+                listener = CallbackStreamListener(
+                    on_text=on_text,
+                    on_reasoning=emit_reasoning,
+                    on_tool_call_delta=emit_tool_call,
+                )
                 attempt_started = time.monotonic()
                 try:
                     result = await self.chat_generator.complete_chat(
@@ -4215,8 +4245,7 @@ class AgentService:
                         provider_tools,
                         model=model,
                         stream=True,
-                        on_text_delta=on_delta,
-                        on_reasoning_delta=on_reasoning,
+                        listener=listener,
                     )
                 except AiProviderError as exc:
                     duration_ms = int((time.monotonic() - attempt_started) * 1000)
@@ -4358,6 +4387,12 @@ class AgentService:
                     yield AgentStreamEvent(
                         "reasoning_delta",
                         {"entry_id": None, "delta": payload},
+                    )
+                    continue
+                if kind == "tool_call_delta":
+                    yield AgentStreamEvent(
+                        "tool_call_delta",
+                        dict(payload) if isinstance(payload, dict) else {},
                     )
                     continue
                 if kind == "retry":

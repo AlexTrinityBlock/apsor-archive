@@ -15,8 +15,9 @@ from typing import Any
 from app.module.agent.protocol.chat_generator_protocol import (
     ChatGeneratorProtocol,
     ChatResult,
+    ChatStreamListener,
     ChatToolCall,
-    TextDeltaCallback,
+    ToolCallDelta,
 )
 
 
@@ -41,6 +42,9 @@ class FakeChatGenerator:
     # test that grows a long history needs a provider whose usage grows too.
     report_request_tokens = False
     REQUEST_CHARS_PER_TOKEN = 3.0
+    # When set, each tool call's raw arguments also stream to the listener in
+    # ``chunk_size`` fragments (the name on the first), after the text.
+    stream_tool_arguments = False
 
     def __init__(
         self,
@@ -70,8 +74,7 @@ class FakeChatGenerator:
         *,
         model: str | None = None,
         stream: bool = False,
-        on_text_delta: TextDeltaCallback | None = None,
-        on_reasoning_delta: TextDeltaCallback | None = None,
+        listener: ChatStreamListener | None = None,
     ) -> ChatResult:
         del stream
         self.requests.append(
@@ -102,17 +105,26 @@ class FakeChatGenerator:
                     "total_tokens": prompt + completion,
                 },
             )
-        if on_reasoning_delta is not None and result.reasoning:
-            for start in range(0, len(result.reasoning), self.chunk_size):
-                chunk = result.reasoning[start : start + self.chunk_size]
-                self.streamed_reasoning.append(chunk)
-                await on_reasoning_delta(chunk)
-        if on_text_delta is not None and result.text:
-            for start in range(0, len(result.text), self.chunk_size):
-                chunk = result.text[start : start + self.chunk_size]
-                self.streamed_text.append(chunk)
-                await on_text_delta(chunk)
+        if listener is None:
+            return result
+        for chunk in self._chunks(result.reasoning):
+            self.streamed_reasoning.append(chunk)
+            await listener.on_reasoning(chunk)
+        for chunk in self._chunks(result.text):
+            self.streamed_text.append(chunk)
+            await listener.on_text(chunk)
+        if self.stream_tool_arguments:
+            for index, call in enumerate(result.tool_calls):
+                name: str | None = call.name
+                for chunk in self._chunks(call.raw_arguments) or [""]:
+                    await listener.on_tool_call_delta(ToolCallDelta(index, name, chunk))
+                    name = None
         return result
+
+    def _chunks(self, text: str) -> list[str]:
+        return [
+            text[start : start + self.chunk_size] for start in range(0, len(text), self.chunk_size)
+        ]
 
     @classmethod
     def from_texts(
@@ -233,7 +245,6 @@ __all__ = [
     "ChatGeneratorProtocol",
     "FakeChatGenerator",
     "FakeChatRequest",
-    "TextDeltaCallback",
     "text_result",
     "tool_call_result",
     "tool_calls_result",

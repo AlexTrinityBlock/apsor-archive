@@ -19,7 +19,7 @@ from app.infrastructure.ai.deepseek_client import (
 )
 from app.module.agent.protocol.chat_generator_protocol import (
     ChatResult,
-    TextDeltaCallback,
+    ChatStreamListener,
 )
 from app.module.agent.service import agent_service as agent_service_module
 from app.module.agent.test.fake_chat_generator import (
@@ -47,8 +47,7 @@ class TransientChatGenerator(FakeChatGenerator):
         *,
         model: str | None = None,
         stream: bool = False,
-        on_text_delta: TextDeltaCallback | None = None,
-        on_reasoning_delta: TextDeltaCallback | None = None,
+        listener: ChatStreamListener | None = None,
     ) -> ChatResult:
         self.calls += 1
         if self.calls == 1:
@@ -64,8 +63,7 @@ class TransientChatGenerator(FakeChatGenerator):
             tools,
             model=model,
             stream=stream,
-            on_text_delta=on_text_delta,
-            on_reasoning_delta=on_reasoning_delta,
+            listener=listener,
         )
 
 
@@ -83,12 +81,11 @@ class PartialThenFailChatGenerator(FakeChatGenerator):
         *,
         model: str | None = None,
         stream: bool = False,
-        on_text_delta: TextDeltaCallback | None = None,
-        on_reasoning_delta: TextDeltaCallback | None = None,
+        listener: ChatStreamListener | None = None,
     ) -> ChatResult:
         self.calls += 1
-        if on_text_delta is not None:
-            await on_text_delta("partial ")
+        if listener is not None:
+            await listener.on_text("partial ")
         raise AiProviderError(
             "HTTP 503: service temporarily unavailable",
             status_code=503,

@@ -35,8 +35,9 @@ from app.infrastructure.ai.http_deadline import non_stream_deadline, retry_after
 from app.infrastructure.ai.token_counting import plain_messages_text
 from app.module.agent.protocol.chat_generator_protocol import (
     ChatResult,
+    ChatStreamListener,
     ChatToolCall,
-    TextDeltaCallback,
+    ToolCallDelta,
 )
 from app.module.knowledge.exception.domain_error import (
     AiContextWindowError,
@@ -408,12 +409,11 @@ class AnthropicClient:
         *,
         model: str | None = None,
         stream: bool = False,
-        on_text_delta: TextDeltaCallback | None = None,
-        on_reasoning_delta: TextDeltaCallback | None = None,
+        listener: ChatStreamListener | None = None,
     ) -> ChatResult:
-        """Run one chat completion, optionally streaming text deltas."""
+        """Run one chat completion, optionally streaming to ``listener``."""
         system_blocks, translated_messages, translated_tools = _translate_request(messages, tools)
-        should_stream = stream or on_text_delta is not None or on_reasoning_delta is not None
+        should_stream = stream or listener is not None
         request_model = model or self.model_name
         payload: dict[str, Any] = {
             "model": request_model,
@@ -434,9 +434,7 @@ class AnthropicClient:
         cap_retried = False
         while True:
             try:
-                return await self._send_chat(
-                    payload, should_stream, on_text_delta, on_reasoning_delta
-                )
+                return await self._send_chat(payload, should_stream, listener)
             except AiProviderError as exc:
                 rejection = None if cap_retried else _cap_from_rejection(payload, exc)
                 if rejection is not None:
@@ -586,15 +584,10 @@ class AnthropicClient:
         self,
         payload: dict[str, Any],
         should_stream: bool,
-        on_text_delta: TextDeltaCallback | None,
-        on_reasoning_delta: TextDeltaCallback | None,
+        listener: ChatStreamListener | None,
     ) -> ChatResult:
         if should_stream:
-            return await self._stream_chat(
-                payload,
-                on_text_delta,
-                on_reasoning_delta,
-            )
+            return await self._stream_chat(payload, listener or ChatStreamListener())
         return await self._chat_once(payload)
 
     def _effective_effort(self, override: str | None) -> str | None:
@@ -871,8 +864,7 @@ class AnthropicClient:
     async def _stream_chat(
         self,
         payload: dict[str, Any],
-        on_text_delta: TextDeltaCallback | None,
-        on_reasoning_delta: TextDeltaCallback | None,
+        listener: ChatStreamListener,
     ) -> ChatResult:
         """Stream one chat turn through ``messages.create(stream=True)``.
 
@@ -884,10 +876,12 @@ class AnthropicClient:
         and keeps each tool input's exact bytes for replay.
 
         Only the SDK's own work (opening the stream and reading the next
-        event) is translated into provider errors. An exception raised by an
-        ``on_text_delta`` / ``on_reasoning_delta`` callback propagates
-        unchanged. The SDK drops ``ping`` events, so the idle deadline around
-        each read is not reset by keep-alives and a stalled stream fails over.
+        event) is translated into provider errors. An exception raised by the
+        listener propagates unchanged. A client ``tool_use`` block's name (at
+        its start) and each ``input_json_delta`` also reach
+        ``listener.on_tool_call_delta``. The SDK drops ``ping`` events, so the
+        idle deadline around each read is not reset by keep-alives and a
+        stalled stream fails over.
         """
         operation = "chat"
         call_id = _call_id()
@@ -938,13 +932,15 @@ class AnthropicClient:
                         break
                     except _SDK_STREAM_ERRORS as exc:
                         raise failure(exc) from None
-                    text, thinking = state.consume(event, started)
-                    # Callbacks run outside the translation above: their own
+                    text, thinking, call_delta = state.consume(event, started)
+                    # The listener runs outside the translation above: its own
                     # exceptions reach the agent unchanged.
-                    if text and on_text_delta is not None:
-                        await on_text_delta(text)
-                    if thinking and on_reasoning_delta is not None:
-                        await on_reasoning_delta(thinking)
+                    if text:
+                        await listener.on_text(text)
+                    if thinking:
+                        await listener.on_reasoning(thinking)
+                    if call_delta is not None:
+                        await listener.on_tool_call_delta(call_delta)
 
         state.finalize_open_blocks()
         if not state.saw_stop:
@@ -1085,6 +1081,7 @@ class _StreamState:
         self.reasoning_parts: list[str] = []
         self.tool_slots: dict[int, dict[str, Any]] = {}
         self.tool_calls: list[ChatToolCall] = []
+        self.tool_count = 0
         self.usage: dict[str, int] = {}
         self.stop_reason: str | None = None
         self.saw_stop = False
@@ -1096,8 +1093,12 @@ class _StreamState:
 
     def consume(
         self, event: anthropic.types.RawMessageStreamEvent, started: float
-    ) -> tuple[str, str]:
-        """Apply one event; return the text and thinking it adds."""
+    ) -> tuple[str, str, ToolCallDelta | None]:
+        """Apply one event; return the text, thinking, and tool-call fragment it adds.
+
+        A tool call's position is the order its ``tool_use`` block started in,
+        the order the finished calls take in the result.
+        """
         self.event_count += 1
         if self.first_chunk_ms is None:
             self.first_chunk_ms = _elapsed_ms(started)
@@ -1108,29 +1109,37 @@ class _StreamState:
             block = event.content_block
             if block.type == "text" and block.text:
                 self.text_parts.append(block.text)
-                return block.text, ""
+                return block.text, "", None
             if block.type == "thinking" and block.thinking:
                 self.reasoning_parts.append(block.thinking)
-                return "", block.thinking
+                return "", block.thinking, None
             if block.type == "tool_use":
+                position = self.tool_count
+                self.tool_count += 1
                 self.tool_slots[event.index] = {
                     "id": block.id,
                     "name": block.name,
                     "json": "",
                     "initial": block.input if isinstance(block.input, dict) else None,
+                    "position": position,
                 }
+                # The call's name, announced as soon as the block starts.
+                return "", "", ToolCallDelta(position, block.name or None, "")
         elif event.type == "content_block_delta":
             delta = event.delta
             if delta.type == "text_delta" and delta.text:
                 self.text_parts.append(delta.text)
-                return delta.text, ""
+                return delta.text, "", None
             if delta.type == "thinking_delta" and delta.thinking:
                 self.reasoning_parts.append(delta.thinking)
-                return "", delta.thinking
+                return "", delta.thinking, None
             if delta.type == "input_json_delta" and event.index in self.tool_slots:
                 # Only client ``tool_use`` blocks become calls; the input of a
                 # server tool (``server_tool_use``) runs on the provider.
-                self.tool_slots[event.index]["json"] += delta.partial_json
+                slot = self.tool_slots[event.index]
+                slot["json"] += delta.partial_json
+                if delta.partial_json:
+                    return "", "", ToolCallDelta(slot["position"], None, delta.partial_json)
             # signature_delta and citations_delta carry no display text.
         elif event.type == "content_block_stop":
             if event.index in self.tool_slots:
@@ -1142,7 +1151,7 @@ class _StreamState:
             self._take_usage(event.usage)
         elif event.type == "message_stop":
             self.saw_stop = True
-        return "", ""
+        return "", "", None
 
     def _take_usage(self, usage: object) -> None:
         # ``message_delta`` counts are cumulative and optional ones are left

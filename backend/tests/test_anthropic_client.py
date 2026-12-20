@@ -27,6 +27,9 @@ from app.infrastructure.ai.anthropic_vision import (
     VISION_IMAGE_USER_PROMPT,
     AnthropicVisionExtractor,
 )
+from app.module.agent.protocol.chat_generator_protocol import (
+    CallbackStreamListener,
+)
 from app.module.knowledge.exception.domain_error import (
     AiContextWindowError,
     AiOutputLimitError,
@@ -344,7 +347,7 @@ def test_complete_chat_streaming_named_events(monkeypatch: pytest.MonkeyPatch) -
             ],
             [],
             stream=True,
-            on_text_delta=collect,
+            listener=CallbackStreamListener(on_text=collect),
         )
     )
 
@@ -430,7 +433,7 @@ def test_text_callback_forces_streaming(monkeypatch: pytest.MonkeyPatch) -> None
             [{"role": "user", "content": "Question"}],
             [],
             stream=False,
-            on_text_delta=collect,
+            listener=CallbackStreamListener(on_text=collect),
         )
     )
 
@@ -1742,7 +1745,10 @@ def test_invalid_streamed_tool_json_is_a_correctable_parse_error(
 
     result = asyncio.run(
         _make_client().complete_chat(
-            [{"role": "user", "content": "Hi"}], [], stream=True, on_text_delta=collect
+            [{"role": "user", "content": "Hi"}],
+            [],
+            stream=True,
+            listener=CallbackStreamListener(on_text=collect),
         )
     )
 
@@ -1811,11 +1817,15 @@ def test_callback_exceptions_propagate_unchanged(
     async def fail(_piece: str) -> None:
         raise error
 
-    callbacks = {"on_text_delta": fail} if kind == "text" else {"on_reasoning_delta": fail}
+    listener = (
+        CallbackStreamListener(on_text=fail)
+        if kind == "text"
+        else CallbackStreamListener(on_reasoning=fail)
+    )
     with pytest.raises(type(error)) as info:
         asyncio.run(
             _make_client().complete_chat(
-                [{"role": "user", "content": "Hi"}], [], stream=True, **callbacks
+                [{"role": "user", "content": "Hi"}], [], stream=True, listener=listener
             )
         )
 
@@ -1849,7 +1859,10 @@ def test_connection_dropped_mid_stream_is_a_retryable_network_error(
     with pytest.raises(AiProviderError) as info:
         asyncio.run(
             _make_client().complete_chat(
-                [{"role": "user", "content": "Hi"}], [], stream=True, on_text_delta=collect
+                [{"role": "user", "content": "Hi"}],
+                [],
+                stream=True,
+                listener=CallbackStreamListener(on_text=collect),
             )
         )
 

@@ -39,6 +39,7 @@ import {
 } from "../compaction-live";
 import { AWAITING_APPROVAL, isProgramLookup } from "../run-code-step";
 import { thinkingPinKey } from "../thinking-panel";
+import { ToolDraftStep } from "./ToolDraftStep";
 import { ToolStepCard } from "./ToolStepCard";
 import { UserMarginalia } from "./UserMarginalia";
 import { finishReasonLabel, finishReasonTone } from "./status";
@@ -505,6 +506,7 @@ function AnswerTurn({
     (segment) =>
       segment.text.trim().length > 0 ||
       segment.toolCalls.length > 0 ||
+      (segment.toolDrafts?.length ?? 0) > 0 ||
       segment.reasoning.trim().length > 0 ||
       (segment.failure ?? null) !== null,
   );
@@ -529,6 +531,7 @@ function AnswerTurn({
     (latest.index !== lastIndex ||
       // …or the newest visible step ended in tool calls that have all settled.
       (latest.toolCalls.length > 0 &&
+        (latest.toolDrafts?.length ?? 0) === 0 &&
         latest.toolCalls.every((tool) => tool.status !== "running")));
 
   return (
@@ -592,10 +595,12 @@ function AnswerTurn({
                   />
                 );
               }
+              const drafts = segment.toolDrafts ?? [];
               const writing =
                 running &&
                 segment.index === lastIndex &&
-                segment.toolCalls.length === 0;
+                segment.toolCalls.length === 0 &&
+                drafts.length === 0;
               const thinking = running && segment.reasoningSince !== null;
               return (
               <div className="chat-timeline__segment" key={segment.index}>
@@ -630,7 +635,7 @@ function AnswerTurn({
                     ) : null}
                   </div>
                 ) : null}
-                {segment.toolCalls.length > 0 ? (
+                {segment.toolCalls.length > 0 || drafts.length > 0 ? (
                   <div className="chat-tool-flow">
                     {toolRows(segment.toolCalls).map((tool) => (
                       <StreamingToolStep
@@ -642,6 +647,10 @@ function AnswerTurn({
                         onSelect={onSelectTrace}
                         onOpenResource={onOpenResource}
                       />
+                    ))}
+                    {/* Calls still being written follow the started ones. */}
+                    {drafts.map((draft) => (
+                      <ToolDraftStep key={`draft-${draft.callIndex}`} draft={draft} />
                     ))}
                   </div>
                 ) : null}

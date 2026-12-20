@@ -173,3 +173,54 @@ describe("attach snapshot", () => {
     expect(parseAgentAttachSnapshot("nope")).toBeNull();
   });
 });
+
+describe("tool_call_delta frames", () => {
+  test("parse the call index, name, and raw fragment", () => {
+    expect(
+      parseAgentStreamFrame(
+        frame("tool_call_delta", {
+          call_index: 1,
+          name: "run_code",
+          arguments_delta: '{"code": "',
+        }),
+      ),
+    ).toEqual({
+      type: "tool_call_delta",
+      data: { call_index: 1, name: "run_code", arguments_delta: '{"code": "' },
+    });
+  });
+
+  test("a missing name is null and an empty fragment is kept", () => {
+    expect(
+      parseAgentStreamFrame(
+        frame("tool_call_delta", { call_index: 0, name: null, arguments_delta: "" }),
+      ),
+    ).toEqual({
+      type: "tool_call_delta",
+      data: { call_index: 0, name: null, arguments_delta: "" },
+    });
+  });
+
+  test("a frame without a valid index or fragment is ignored", () => {
+    for (const data of [
+      { name: "run_code", arguments_delta: "{" },
+      { call_index: -1, arguments_delta: "{" },
+      { call_index: 0.5, arguments_delta: "{" },
+      { call_index: 0, arguments_delta: 3 },
+    ]) {
+      expect(parseAgentStreamFrame(frame("tool_call_delta", data))).toBeNull();
+    }
+  });
+
+  test("tool_start carries the call's position when the server sends it", () => {
+    const event = parseAgentStreamFrame(
+      frame("tool_start", {
+        tool_call_id: "c",
+        name: "run_code",
+        arguments: { code: "x" },
+        parallel_index: 2,
+      }),
+    );
+    expect(event?.type === "tool_start" ? event.data.parallel_index : null).toBe(2);
+  });
+});
