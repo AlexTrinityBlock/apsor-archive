@@ -12,7 +12,7 @@ from types import ModuleType
 
 from sqlalchemy import Engine, text
 
-from app.module.agent.domain.system_entry_domain import default_sections
+from tests.prompt_seed_history import v35_sections
 
 BACKEND = Path(__file__).resolve().parents[1]
 MIGRATION = "alembic/versions/e7c2a9d4f1b6_agent_diary_instruction.py"
@@ -27,9 +27,8 @@ def migration() -> ModuleType:
 
 
 def _instructions() -> str:
-    return next(
-        section["body"] for section in default_sections() if section["title"] == "Instructions"
-    )
+    """The seeded Instructions before archive-agent-v36 condensed them."""
+    return next(section["body"] for section in v35_sections() if section["title"] == "Instructions")
 
 
 def test_seed_offers_the_diary_after_the_memory_rule() -> None:

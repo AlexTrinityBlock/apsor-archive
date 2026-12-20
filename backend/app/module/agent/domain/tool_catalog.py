@@ -134,7 +134,10 @@ from app.shared.text_edit_limits import TEXT_EDIT_EXTENSIONS, TEXT_EDIT_MAX_BYTE
 # get one guidance refresh with the new rules.
 # v35: the frozen <agent_status> guide says that at the compaction threshold
 # the agent is asked to write its own handoff note (no separate summariser).
-PROMPT_VERSION = "archive-agent-v35"
+# v36 condenses the seeded sections, the <agent_status> guide, and the persona
+# rules with every rule kept, and tells the agent to call search_tools first for
+# every new task (migration c4d7e2a9f1b3).
+PROMPT_VERSION = "archive-agent-v36"
 # The first prompt version whose frozen guide explains <tool_status>.
 TOOL_STATUS_PROMPT_VERSION = 32
 _PROMPT_VERSION_PREFIX = "archive-agent-v"

@@ -249,9 +249,11 @@ stateDiagram-v2
 
 ### 提示詞版本與指引更新
 
-`PROMPT_VERSION` 是 `archive-agent-v35`。新對話會凍結一個 `pi.system` 項目，依序包含：root 可編輯的段落（`system_prompt_section`：Identity、Instructions、Examples、Context protocol）、由程式碼定義的 `<agent_status>` 指南、有內容時的帳號個人資料卡，以及最後的伙伴角色段落。編輯段落只影響新對話。若對話已有館員發言，且記錄的指引版本比 `PROMPT_VERSION` 舊，它會在下一則訊息後以 `guidance_refresh` 區塊附上一次目前的角色與規則；凍結的系統項目本身絕不會被改寫。
+`PROMPT_VERSION` 是 `archive-agent-v36`。新對話會凍結一個 `pi.system` 項目，依序包含：root 可編輯的段落（`system_prompt_section`：Identity、Instructions、Examples、Context protocol）、由程式碼定義的 `<agent_status>` 指南、有內容時的帳號個人資料卡，以及最後的伙伴角色段落。編輯段落只影響新對話。若對話已有館員發言，且記錄的指引版本比 `PROMPT_VERSION` 舊，它會在下一則訊息後以 `guidance_refresh` 區塊附上一次目前的角色與規則；凍結的系統項目本身絕不會被改寫。
 
 預設的 Instructions 包含一行可選的**日記**：代理可以在自己的筆記資料夾（`diary/YYYY-MM-DD.md`）寫日記，當天寫、保持原始與未結論：記憶存放結論，日記存放它當時還不知道的事。
+
+從 `archive-agent-v36` 起，預設的 Instructions 以一條規則開頭：每個新任務，代理都先在 `run_code` 中呼叫 `search_tools`，因為對方很可能期待用某個工具完成目標。同一版本在不刪除任何規則的前提下精簡了四個預設段落、`<agent_status>` 指南與館員角色規則：重複的敘述合併（每個上下文標記，例如 `<compaction>` 或 `<current_time>`，只在 Instructions 說明一次；Context protocol 保留格式說明），用字也更精簡。預設系統訊息從約 11,900 字元縮短到約 9,400 字元（約 2,600 降到 2,100 個 DeepSeek token）。遷移 `c4d7e2a9f1b3` 只在已儲存段落的內容仍等於較早的預設文字（v35 的預設，或從零開始遷移的資料庫所持有的 Instructions 與 Context protocol 文字）時才替換，因此 root 編輯過或改名的段落保持不變；降級會把持有新文字的列還原為 v35 的預設。角色規則是伙伴範本，因此伙伴種子程式會在下次啟動時更新未編輯的副本，並將已編輯的副本標記為待檢視。既有對話保留其凍結的提示詞；有館員的對話會透過指引更新收到一次新的角色規則。
 
 ## `read_image` 的 SVG 渲染
 

@@ -55,15 +55,16 @@ def _user(turn: dict[str, Any]) -> dict[str, Any]:
 
 
 def test_versions_and_web_first_guidance() -> None:
-    assert PROMPT_VERSION == "archive-agent-v35"
+    assert PROMPT_VERSION == "archive-agent-v36"
     assert TOOLS_VERSION == "archive-tools-v45"
     sections = {section["title"]: section["body"] for section in default_sections()}
-    assert "Most questions are about the world" in sections["Identity"]
+    # archive-agent-v36 condensed the wording; the web-first guidance stays.
+    assert "Most questions concern the world" in sections["Identity"]
     instructions = sections["Instructions"]
-    assert "Search both sides first" in instructions
-    assert "in the same step" in instructions
-    assert "web_search with one to three" in instructions and "search_knowledge" in instructions
-    assert "say so briefly and name where you looked" in instructions
+    assert "run together in your first step, without asking" in instructions
+    assert "web_search (one to three" in instructions and "search_knowledge" in instructions
+    assert "Search the web by default" in instructions
+    assert "Say so briefly and name where you looked" in instructions
     tools = {
         tool["function"]["name"]: tool["function"]["description"] for tool in tool_definitions()
     }
