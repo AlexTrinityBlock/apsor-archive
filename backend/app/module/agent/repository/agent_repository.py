@@ -14,6 +14,7 @@ cross-user operation and uses a privileged maintenance session.
 
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
+from contextvars import ContextVar
 from copy import deepcopy
 from datetime import datetime
 from typing import Any
@@ -111,6 +112,14 @@ async def cancel_waiting_run(
     return sorted(int(row.id) for row in expired)
 
 
+# The read transaction ``AgentRepository.read_scope`` shares with every read
+# of that repository in the same task, keyed by the repository it belongs to.
+_READ_SCOPE: ContextVar[tuple[object, AsyncSession] | None] = ContextVar(
+    "agent_repository_read_scope",
+    default=None,
+)
+
+
 class AgentRepository:
     """Repository bound to one account, with one transaction per mutation."""
 
@@ -122,14 +131,45 @@ class AgentRepository:
     @asynccontextmanager
     async def _transaction(self) -> AsyncIterator[AsyncSession]:
         """Open one owner-scoped transaction; the helper owns commit/rollback."""
+        if self._scoped_read() is not None:
+            # A write would open a second session while the read scope holds one.
+            raise RuntimeError("AgentRepository read scope does not allow writes")
         async with self.database.user_session(self.user_id, self.role) as session:
             yield session
 
     @asynccontextmanager
     async def _read(self) -> AsyncIterator[AsyncSession]:
-        """Open one owner-scoped read transaction."""
+        """Open one owner-scoped read transaction, or join the open read scope."""
+        scoped = self._scoped_read()
+        if scoped is not None:
+            yield scoped
+            return
         async with self.database.user_session(self.user_id, self.role) as session:
             yield session
+
+    def _scoped_read(self) -> AsyncSession | None:
+        current = _READ_SCOPE.get()
+        if current is None or current[0] is not self:
+            return None
+        return current[1]
+
+    @asynccontextmanager
+    async def read_scope(self) -> AsyncIterator[None]:
+        """Run every read of this repository inside one owner-scoped transaction.
+
+        Composed views (several reads the page needs together) use it so they
+        pay for one connection checkout and one RLS setup instead of one per
+        read. Writes are refused inside it.
+        """
+        if self._scoped_read() is not None:
+            yield
+            return
+        async with self.database.user_session(self.user_id, self.role) as session:
+            token = _READ_SCOPE.set((self, session))
+            try:
+                yield
+            finally:
+                _READ_SCOPE.reset(token)
 
     @staticmethod
     async def _next_commit_seq(session: AsyncSession) -> int:

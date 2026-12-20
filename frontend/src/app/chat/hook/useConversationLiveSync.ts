@@ -16,6 +16,8 @@ import { invalidateConversationDetail } from "../query";
 
 interface LiveSyncInput {
   readonly conversationId: number | null;
+  /** False until the page's opening read has filled the caches. */
+  readonly opened: boolean;
   /** A turn is streaming or a run is already attached. */
   readonly streaming: boolean;
   readonly conversation:
@@ -40,6 +42,7 @@ interface LiveSyncInput {
  */
 export function useConversationLiveSync({
   conversationId,
+  opened,
   streaming,
   conversation,
   conversationUpdatedAt,
@@ -48,11 +51,13 @@ export function useConversationLiveSync({
   const queryClient = useQueryClient();
   const activeRunQuery = useGetAgentActiveRun(conversationId ?? 0, {
     query: {
-      enabled: activeRunPollEnabled({
-        conversationId,
-        streaming,
-        archived: conversation?.status === "archived",
-      }),
+      enabled:
+        opened &&
+        activeRunPollEnabled({
+          conversationId,
+          streaming,
+          archived: conversation?.status === "archived",
+        }),
       refetchInterval: ACTIVE_RUN_POLL_MS,
       retry: false,
     },

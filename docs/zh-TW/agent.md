@@ -73,6 +73,10 @@ stateDiagram-v2
 - **重試與復原。** 暫時性的提供者錯誤（限流、過載、5xx、逾時、網路）最多重試 3 次，每次間隔一秒，並遵守最多 5 秒的 `Retry-After`。上下文長度被拒絕，或輸出上限且沒有答案，會對該步驟觸發一次壓縮復原。被截斷的工具呼叫重試一次；被截斷的答案會續寫一次並標示為 `continued`。餘額、認證、權限、找不到模型與無效請求的錯誤不重試。每個提供者字串在儲存或送到瀏覽器之前都會先遮蔽敏感內容。
 - **升級（escalation）。** 啟用 `model_escalation_enabled`（預設開啟）時，一次執行最多可以**一次**升級到同一端點上同一模型系列的下一個目錄層級，但僅限迴圈卡住時：連續三次工具引數無效、無法使用的補全，或拒絕回答。上下文視窗被拒絕、輸出上限、5xx、逾時、認證或餘額失敗都不會升級。目錄中不認識的模型永遠不升級。
 
+### 開啟對話
+
+聊天頁面以一個請求開啟對話：`GET /api/v1/agent/conversations/{id}/view`（`getAgentConversationView`，可選的 `limit` 指定項目頁大小，預設 50）。各欄位與單一資源端點的回應完全相同：`conversation`（`GET /conversations/{id}`，含最新一頁項目的詳細資料）、`active_run`（`GET .../active-run`）、`pending_approvals` 與 `expired_approvals`（`GET .../approvals?status=pending` 與 `?status=expired`，後者是被排程較新的執行設為過期的核准），以及 `web_sources`（`GET .../web-sources`）。服務在同一個帳號範圍的讀取交易中組合這些端點所用的同一批讀取；其他帳號的對話回應 `404 agent_conversation_not_found`。頁面用回應填入各個資源的快取，單一資源端點則保留給針對性的重新整理：一個輪次之後、一次核准之後，以及閒置時對執行中工作的輪詢。瀏覽器剛建立的對話已知是空的，所以它的頁面在送出第一則訊息前不讀取任何東西：對話一建立，訊息請求就立刻送出，而在建立對話的期間，使用者的訊息已經顯示出來。
+
 ### 串流（SSE）或 JSON
 
 `messages` 與 `retry` 端點預設回傳 `text/event-stream`；若請求帶有 `Accept: application/json`，用戶端則取得完成後的結果。事件：`run_start`、`message_start`、`message_delta`、`reasoning_delta`、`tool_call_delta`、`message_end`、`tool_start`、`tool_end`、`approval_required`、`step_retry`、`run_end`、`error`（壓縮回合另有 `compaction_start`、`compaction_progress` 與 `compaction_end`；見[記憶與對話上下文](memory-and-context.md#46-看著壓縮進行)）。助理的 delta 只用於傳輸：助理項目在 `message_end` 才存入。`reasoning_delta` 在提供者回傳思考文字時承載該文字；它只供顯示，以有上限的長度存在 `data`，絕不會送回給提供者。`tool_call_delta`（`call_index`、`name`、`arguments_delta`）在模型撰寫工具呼叫時串流其參數的一段原始 JSON 片段，所有提供者皆然（OpenAI 格式的 `tool_calls` delta、Anthropic 的 `input_json_delta`、Gemini Interactions 的 `arguments_delta`）；聊天用它在 `run_code` 程式撰寫時即顯示出來。`call_index` 與該呼叫其後的 `parallel_index` 相同，`name` 在呼叫的第一段片段上抵達，同一索引的片段串接起來就是參數。它只供顯示且永不儲存；呼叫只以完整且經過驗證的參數執行，`discarded: true` 的 `step_retry` 會捨棄它。每個提供者用戶端都把文字、推理與參數片段回報給同一個串流監聽者（觀察者模式）；片段算是已串流的輸出，因此出現片段後，插槽的備援端點就不再接手。回應會停用代理伺服器的緩衝。
