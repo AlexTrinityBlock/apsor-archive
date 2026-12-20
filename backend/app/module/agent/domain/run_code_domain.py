@@ -101,8 +101,9 @@ def run_code_description(limits: CodeLimits, search_limit: int = 10) -> str:
         'text = await call_tool("read_file", {"file_id": 12})\n'
         "print(text[:3000])\n"
         "\n"
-        "Independent calls run together with asyncio.gather(...). print() what you "
-        "need to see; the value of a final expression is returned too. Each run "
+        "Independent calls run together with asyncio.gather(...). print() only what "
+        "you need: filter large results in code (re, fields) rather than printing "
+        "them whole. The value of a final expression is returned too. Each run "
         "starts fresh, so variables do not carry over to the next run_code. There "
         "is no file system, network, or environment; json, re, math, datetime, "
         "collections, and asyncio are available. One run may use "
