@@ -956,6 +956,13 @@
   overflow-wrap: anywhere;
 }
 
+/* An agent reply is always as wide as the thread, however short it is: the
+   turn aligns its children to the start, which would otherwise shrink the
+   bubble to its text. The person's own bubble keeps hugging its text. */
+.chat-turn--agent .chat-turn__bubble {
+  align-self: stretch;
+}
+
 .chat-turn--user .chat-turn__bubble {
   color: var(--mono-paper);
   background: var(--mono-ink);
