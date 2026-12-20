@@ -53,7 +53,7 @@ Backend validation remains authoritative. The UI mirrors limits for fast feedbac
 - `component/library-utils.ts` — path rules, upload limits, sorting, filtering, the SSE-aware job watcher, polling fallback, and invalidation helpers.
 - `component/ingest-progress.ts` — pure progress resolution shared by the meter and its tests.
 - `../../apis/ingest-stream.ts` — fetch-based SSE transport and compact-event merge for durable ingestion progress.
-- `component/LibraryToolbar.tsx`, `LibraryBreadcrumbs.tsx` — search, sort, tabs, view controls, and path navigation.
+- `component/LibraryToolbar.tsx`, `LibraryBreadcrumbs.tsx` — search, sort, tabs, view controls, and path navigation. The header shell and breadcrumb trail are the shared `src/app/component/WorkspaceBar.tsx` and `Breadcrumbs.tsx` (styles in `workspace-bar.css`), which Schedules also uses; Library-only states (selection row, crumb drop targets) stay in `library.css`.
 - `component/LibraryFilesContent.tsx`, `LibraryBoard.tsx`, `LibraryResults.tsx` — board/list rendering, drop targets, card menus, and empty states.
 - `component/LibraryDialog.tsx` — shared modal with focus trap, scroll lock, Escape, and focus return.
 - `component/UploadDialog.tsx`, `IngestProgress.tsx`, `LibraryUploadTray.tsx` — intake tabs, durable-job progress, retry, and tray.

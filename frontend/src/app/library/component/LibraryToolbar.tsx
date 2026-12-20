@@ -2,6 +2,7 @@ import { useId, type FormEvent, type ReactNode } from "react";
 
 import { Button } from "../../component/Button";
 import { Icon } from "../../component/Icon";
+import { WorkspaceBar } from "../../component/WorkspaceBar";
 import { isSystemRootPath } from "../../component/system-folder";
 import { useI18n, type TranslationKey } from "../../i18n";
 import { LibraryBreadcrumbs } from "./LibraryBreadcrumbs";
@@ -137,7 +138,7 @@ function HeaderTools({
   };
 
   return (
-    <div className="library-topbar__tools">
+    <div className="workspace-bar__tools">
       <form className="library-search-mini" role="search" onSubmit={handleSearchSubmit}>
         <span className="library-search-mini__icon" aria-hidden="true">
           <Icon name="search" size={14} />
@@ -297,16 +298,13 @@ function LibraryHeader({
   onSelectTab,
 }: LibraryHeaderProps) {
   return (
-    <header className="library-topbar" data-library-tab={active}>
-      {selectionBar ? (
-        <div className="library-topbar__row library-topbar__row--selection">{selectionBar}</div>
-      ) : (
-        <div className="library-topbar__row">
-          <div className="library-topbar__lead">{lead}</div>
-          {tools}
-        </div>
-      )}
-
+    <WorkspaceBar
+      data-library-tab={active}
+      lead={lead}
+      tools={tools}
+      row={selectionBar}
+      rowClassName="library-selection-row"
+    >
       <div className="library-viewstrip">
         <LibraryTabStrip active={active} onSelect={onSelectTab} />
 
@@ -315,7 +313,7 @@ function LibraryHeader({
           {controls}
         </div>
       </div>
-    </header>
+    </WorkspaceBar>
   );
 }
 

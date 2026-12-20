@@ -1,5 +1,5 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 
 import { Button, ButtonLink } from "../component/Button";
@@ -13,6 +13,7 @@ import { useToast } from "../component/Toast";
 import {
   getGetAgentScheduleQueryKey,
   getListAgentApprovalsQueryKey,
+  getAgentSchedule,
   getListAgentSchedulesQueryKey,
   useDeleteAgentSchedule,
   useGetAgentSchedule,
@@ -26,6 +27,7 @@ import type {
 import { translateApiError, useI18n } from "../i18n";
 import { GrantList } from "./component/GrantList";
 import { RunStatus } from "./component/RunStatus";
+import { SchedulesHeader } from "./component/SchedulesHeader";
 import { ScheduleDialog } from "./component/ScheduleDialog";
 import { useScheduleCopy } from "./hook/useScheduleCopy";
 import { useScheduleToggle } from "./hook/useScheduleToggle";
@@ -37,7 +39,9 @@ import {
   runState,
   scheduleTiming,
 } from "./schedule-rules";
+import { SCHEDULES_HOME_URL } from "./schedule-crumbs";
 import { failureReason, formatRunTime, recurrenceText } from "./schedule-text";
+import { waitForConversation } from "./wait-for-conversation";
 import "./schedules.css";
 
 const EDIT_PARAM = "edit";
@@ -64,29 +68,39 @@ export function SchedulePage() {
 
   if (!valid || (query.isError && !query.data)) {
     return (
-      <div className="content-container schedules-page">
-        <EmptyState
-          icon="clock"
-          eyebrow={t("schedules.page.eyebrow")}
-          title={t("schedules.detail.notFound")}
-          description=""
-          action={
-            <ButtonLink to="/schedules" variant="secondary" size="sm">
-              {t("schedules.detail.backToList")}
-            </ButtonLink>
-          }
-        />
+      <div className="schedules-page">
+        <SchedulesHeader view={{ kind: "detail", name: null }} />
+        <div className="content-container schedules-canvas">
+          <EmptyState
+            icon="clock"
+            eyebrow={t("schedules.page.eyebrow")}
+            title={t("schedules.detail.notFound")}
+            description=""
+            action={
+              <ButtonLink to={SCHEDULES_HOME_URL} variant="secondary" size="sm">
+                {t("schedules.detail.backToList")}
+              </ButtonLink>
+            }
+          />
+        </div>
       </div>
     );
   }
 
-  return (
-    <div className="content-container schedules-page">
-      <QueryState loading={query.isPending} error={null} loadingLabel={t("schedules.detail.loading")}>
-        {query.data ? <ScheduleDetail schedule={query.data} /> : null}
-      </QueryState>
-    </div>
-  );
+  if (!query.data) {
+    return (
+      <div className="schedules-page">
+        <SchedulesHeader view={{ kind: "detail", name: null }} />
+        <div className="content-container schedules-canvas">
+          <QueryState loading error={null} loadingLabel={t("schedules.detail.loading")}>
+            {null}
+          </QueryState>
+        </div>
+      </div>
+    );
+  }
+
+  return <ScheduleDetail schedule={query.data} />;
 }
 
 function ScheduleDetail({ schedule }: { readonly schedule: AgentScheduleDetailSchema }) {
@@ -101,6 +115,9 @@ function ScheduleDetail({ schedule }: { readonly schedule: AgentScheduleDetailSc
   const [deleting, setDeleting] = useState(false);
   const [instructionOpen, setInstructionOpen] = useState(false);
   const { toggle, pending: toggling } = useScheduleToggle();
+  // Stops waiting for a first run's conversation once the page is left.
+  const leaving = useRef<AbortController | null>(null);
+  useEffect(() => () => leaving.current?.abort(), []);
   const runNow = useRunAgentScheduleNow();
   const remove = useDeleteAgentSchedule();
   // The Chat rail's list, shared and cached, says whether the conversation has news.
@@ -135,16 +152,32 @@ function ScheduleDetail({ schedule }: { readonly schedule: AgentScheduleDetailSc
       ? undefined
       : { action: { label: t("schedules.detail.openConversation"), onAction: () => navigate(path) } };
 
+  // Run now takes the person to the conversation to watch the run live. A
+  // first run creates that conversation, so its id may need a few looks.
   const startRun = async () => {
+    let updated: AgentScheduleDetailSchema;
     try {
-      const updated = await runNow.mutateAsync({ scheduleId: schedule.id });
+      updated = await runNow.mutateAsync({ scheduleId: schedule.id });
       await store(updated);
-      toast.success(
-        t("schedules.detail.runStarted", { name: schedule.name }),
-        openConversationAction(conversationPath),
-      );
     } catch (error) {
       toast.error(translateApiError(error, t));
+      return;
+    }
+    const known = updated.conversation_id;
+    toast.success(
+      t("schedules.detail.runStarted", { name: schedule.name }),
+      openConversationAction(known === null ? null : `/chat/${known}`),
+    );
+    leaving.current?.abort();
+    const controller = new AbortController();
+    leaving.current = controller;
+    const id = await waitForConversation(
+      known,
+      () => getAgentSchedule(schedule.id, { signal: controller.signal }),
+      { signal: controller.signal },
+    );
+    if (id !== null && !controller.signal.aborted) {
+      navigate(`/chat/${id}`);
     }
   };
 
@@ -161,7 +194,7 @@ function ScheduleDetail({ schedule }: { readonly schedule: AgentScheduleDetailSc
         t("schedules.delete.done", { name: schedule.name }),
         openConversationAction(conversationPath),
       );
-      navigate("/schedules");
+      navigate(SCHEDULES_HOME_URL);
     } catch (error) {
       setDeleting(false);
       toast.error(translateApiError(error, t));
@@ -172,156 +205,153 @@ function ScheduleDetail({ schedule }: { readonly schedule: AgentScheduleDetailSc
     schedule.instruction.length > INSTRUCTION_CLAMP_CHARS ||
     schedule.instruction.split("\n").length > INSTRUCTION_CLAMP_LINES;
 
-  return (
+  const actions = (
     <>
-      <PageHeader
-        eyebrow={t("schedules.page.eyebrow")}
-        title={schedule.name}
-        actions={
-          <ButtonLink to="/schedules" variant="ghost" size="sm">
-            <Icon name="clock" size={14} />
-            {t("schedules.detail.back")}
-          </ButtonLink>
-        }
-      />
-
-      <div className="schedule-detail">
-        <div className="schedule-detail__bar">
-          <label className="schedule-detail__switch">
-            <input
-              className="switch-field__input"
-              type="checkbox"
-              role="switch"
-              checked={schedule.enabled}
-              disabled={toggling}
-              aria-label={t("schedules.row.toggle", { name: schedule.name })}
-              onChange={(event) => void toggle(schedule, event.currentTarget.checked)}
+      <Button
+        variant="primary"
+        size="sm"
+        disabled={running || runNow.isPending}
+        onClick={() => void startRun()}
+      >
+        {running || runNow.isPending ? t("schedules.detail.running") : t("schedules.detail.runNow")}
+      </Button>
+      {conversationPath ? (
+        <ButtonLink to={conversationPath} variant="secondary" size="sm">
+          {t("schedules.detail.openConversation")}
+          {unread ? (
+            <span
+              className="schedule-unread"
+              role="img"
+              aria-label={t("schedules.detail.unread")}
+              title={t("schedules.detail.unread")}
             />
-            <span className="switch-field__track" aria-hidden="true">
-              <span className="switch-field__thumb" />
-            </span>
-            <span className="schedule-detail__switch-label" aria-hidden="true">
-              {schedule.enabled ? t("schedules.row.on") : t("schedules.row.paused")}
-            </span>
-          </label>
-          <div className="schedule-detail__actions">
-            <Button
-              variant="primary"
-              size="sm"
-              disabled={running || runNow.isPending}
-              onClick={() => void startRun()}
+          ) : null}
+        </ButtonLink>
+      ) : null}
+      <Button variant="secondary" size="sm" onClick={() => setEditing(true)}>
+        <Icon name="pencil" size={14} />
+        {t("schedules.detail.edit")}
+      </Button>
+    </>
+  );
+
+  return (
+    <div className="schedules-page">
+      <SchedulesHeader view={{ kind: "detail", name: schedule.name }} tools={actions} />
+      <div className="content-container schedules-canvas">
+        <PageHeader eyebrow={t("schedules.page.eyebrow")} title={schedule.name} />
+
+        <div className="schedule-detail">
+          <div className="schedule-detail__bar">
+            <label className="schedule-detail__switch">
+              <input
+                className="switch-field__input"
+                type="checkbox"
+                role="switch"
+                checked={schedule.enabled}
+                disabled={toggling}
+                aria-label={t("schedules.row.toggle", { name: schedule.name })}
+                onChange={(event) => void toggle(schedule, event.currentTarget.checked)}
+              />
+              <span className="switch-field__track" aria-hidden="true">
+                <span className="switch-field__thumb" />
+              </span>
+              <span className="schedule-detail__switch-label" aria-hidden="true">
+                {schedule.enabled ? t("schedules.row.on") : t("schedules.row.paused")}
+              </span>
+            </label>
+          </div>
+
+          <StatusPanel schedule={schedule} />
+
+          <Panel eyebrow={t("schedules.detail.scheduleHeading")} className="schedule-panel">
+            <dl className="schedule-facts">
+              <div>
+                <dt>{t("schedules.detail.repeats")}</dt>
+                <dd>{recurrenceText(scheduleTiming(schedule), copy)}</dd>
+              </div>
+              {schedule.recurrence === "interval" ? null : (
+                <div>
+                  <dt>{t("schedules.detail.zone")}</dt>
+                  <dd>{schedule.time_zone}</dd>
+                </div>
+              )}
+              <div>
+                <dt>{t("schedules.detail.created")}</dt>
+                <dd>
+                  <time dateTime={schedule.created_at}>{formatDate(schedule.created_at)}</time>
+                </dd>
+              </div>
+            </dl>
+          </Panel>
+
+          <Panel eyebrow={t("schedules.detail.instructionHeading")} className="schedule-panel">
+            <p
+              className={`schedule-instruction-text${longInstruction && !instructionOpen ? " is-clamped" : ""}`}
             >
-              {running || runNow.isPending ? t("schedules.detail.running") : t("schedules.detail.runNow")}
-            </Button>
-            {conversationPath ? (
-              <ButtonLink to={conversationPath} variant="secondary" size="sm">
-                {t("schedules.detail.openConversation")}
-                {unread ? (
-                  <span
-                    className="schedule-unread"
-                    role="img"
-                    aria-label={t("schedules.detail.unread")}
-                    title={t("schedules.detail.unread")}
-                  />
-                ) : null}
-              </ButtonLink>
+              {schedule.instruction}
+            </p>
+            {longInstruction ? (
+              <button
+                type="button"
+                className="schedule-link"
+                aria-expanded={instructionOpen}
+                onClick={() => setInstructionOpen((open) => !open)}
+              >
+                {instructionOpen ? t("schedules.detail.showLess") : t("schedules.detail.showAll")}
+              </button>
             ) : null}
-            <Button variant="secondary" size="sm" onClick={() => setEditing(true)}>
-              <Icon name="pencil" size={14} />
-              {t("schedules.detail.edit")}
+          </Panel>
+
+          <Panel eyebrow={t("schedules.detail.googleHeading")} className="schedule-panel">
+            {schedule.auto_approve.length === 0 ? (
+              <p className="schedule-google-state">
+                <Icon name="lock" size={14} />
+                {t("schedules.detail.googleAsks")}
+              </p>
+            ) : (
+              <>
+                <p className="schedule-google-state">
+                  <Icon name="info" size={14} />
+                  {t("schedules.detail.googleAuto")}
+                </p>
+                <GrantList value={normalizeGrants(schedule.auto_approve)} />
+              </>
+            )}
+          </Panel>
+
+          <Panel eyebrow={t("schedules.detail.recentHeading")} className="schedule-panel">
+            {schedule.recent_runs.length === 0 ? (
+              <p className="schedule-muted">{t("schedules.detail.recentEmpty")}</p>
+            ) : (
+              <ol className="schedule-runs">
+                {schedule.recent_runs.map((run) => (
+                  <RecentRun key={`${run.entry_id}-${run.at}`} run={run} />
+                ))}
+              </ol>
+            )}
+          </Panel>
+
+          <div className="schedule-danger">
+            <Button variant="danger" size="sm" onClick={() => setDeleting(true)}>
+              <Icon name="trash" size={14} />
+              {t("schedules.delete.open")}
             </Button>
           </div>
         </div>
 
-        <StatusPanel schedule={schedule} />
-
-        <Panel eyebrow={t("schedules.detail.scheduleHeading")} className="schedule-panel">
-          <dl className="schedule-facts">
-            <div>
-              <dt>{t("schedules.detail.repeats")}</dt>
-              <dd>{recurrenceText(scheduleTiming(schedule), copy)}</dd>
-            </div>
-            {schedule.recurrence === "interval" ? null : (
-              <div>
-                <dt>{t("schedules.detail.zone")}</dt>
-                <dd>{schedule.time_zone}</dd>
-              </div>
-            )}
-            <div>
-              <dt>{t("schedules.detail.created")}</dt>
-              <dd>
-                <time dateTime={schedule.created_at}>{formatDate(schedule.created_at)}</time>
-              </dd>
-            </div>
-          </dl>
-        </Panel>
-
-        <Panel eyebrow={t("schedules.detail.instructionHeading")} className="schedule-panel">
-          <p
-            className={`schedule-instruction-text${longInstruction && !instructionOpen ? " is-clamped" : ""}`}
-          >
-            {schedule.instruction}
-          </p>
-          {longInstruction ? (
-            <button
-              type="button"
-              className="schedule-link"
-              aria-expanded={instructionOpen}
-              onClick={() => setInstructionOpen((open) => !open)}
-            >
-              {instructionOpen ? t("schedules.detail.showLess") : t("schedules.detail.showAll")}
-            </button>
-          ) : null}
-        </Panel>
-
-        <Panel eyebrow={t("schedules.detail.googleHeading")} className="schedule-panel">
-          {schedule.auto_approve.length === 0 ? (
-            <p className="schedule-google-state">
-              <Icon name="lock" size={14} />
-              {t("schedules.detail.googleAsks")}
-            </p>
-          ) : (
-            <>
-              <p className="schedule-google-state">
-                <Icon name="info" size={14} />
-                {t("schedules.detail.googleAuto")}
-              </p>
-              <GrantList value={normalizeGrants(schedule.auto_approve)} />
-            </>
-          )}
-        </Panel>
-
-        <Panel eyebrow={t("schedules.detail.recentHeading")} className="schedule-panel">
-          {schedule.recent_runs.length === 0 ? (
-            <p className="schedule-muted">{t("schedules.detail.recentEmpty")}</p>
-          ) : (
-            <ol className="schedule-runs">
-              {schedule.recent_runs.map((run) => (
-                <RecentRun key={`${run.entry_id}-${run.at}`} run={run} />
-              ))}
-            </ol>
-          )}
-        </Panel>
-
-        <div className="schedule-danger">
-          <Button variant="danger" size="sm" onClick={() => setDeleting(true)}>
-            <Icon name="trash" size={14} />
-            {t("schedules.delete.open")}
-          </Button>
-        </div>
+        {editing ? <ScheduleDialog schedule={schedule} onClose={() => setEditing(false)} /> : null}
+        {deleting ? (
+          <DeleteDialog
+            name={schedule.name}
+            pendingApproval={lastState === "waiting"}
+            busy={remove.isPending}
+            onKeep={() => setDeleting(false)}
+            onDelete={() => void confirmDelete()}
+          />
+        ) : null}
       </div>
-
-      {editing ? <ScheduleDialog schedule={schedule} onClose={() => setEditing(false)} /> : null}
-      {deleting ? (
-        <DeleteDialog
-          name={schedule.name}
-          pendingApproval={lastState === "waiting"}
-          busy={remove.isPending}
-          onKeep={() => setDeleting(false)}
-          onDelete={() => void confirmDelete()}
-        />
-      ) : null}
-    </>
+    </div>
   );
 }
 

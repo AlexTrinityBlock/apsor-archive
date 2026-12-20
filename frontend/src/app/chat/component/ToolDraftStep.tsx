@@ -1,11 +1,23 @@
-import { memo, useMemo } from "react";
+import { memo, useMemo, useRef } from "react";
 
 import { Icon } from "../../component/Icon";
 import { useI18n } from "../../i18n";
 import type { ChatStreamToolDraft } from "../hook/stream-reducer";
+import { useFollowTail } from "../hook/useFollowTail";
 import { readToolDraft } from "../tool-draft";
 import { toolStepLabel } from "../tool-label";
 import { CodeBlock } from "./CodeBlock";
+
+/**
+ * The program as it is written. Once it outgrows the block's height the
+ * block keeps its own scroll at the newest line, unless the reader scrolled
+ * up inside it.
+ */
+function DraftCode({ code, label }: { readonly code: string; readonly label: string }) {
+  const codeRef = useRef<HTMLPreElement>(null);
+  useFollowTail(codeRef, code);
+  return <CodeBlock ref={codeRef} code={code} language="python" label={label} />;
+}
 
 /**
  * A tool call the model is still writing, in the place its step card will
@@ -54,11 +66,7 @@ export const ToolDraftStep = memo(function ToolDraftStep({
             <div className="chat-run-code__label-row">
               <p className="chat-run-code__label">{t("chat.runCode.code")}</p>
             </div>
-            <CodeBlock
-              code={view.code}
-              language="python"
-              label={t("chat.runCode.code")}
-            />
+            <DraftCode code={view.code} label={t("chat.runCode.code")} />
           </section>
         </div>
       ) : null}

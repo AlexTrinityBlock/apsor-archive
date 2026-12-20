@@ -51,3 +51,21 @@ export function anchoredScrollTop(
   const fromBottom = before.scrollHeight - before.scrollTop;
   return Math.max(0, afterScrollHeight - fromBottom);
 }
+
+/**
+ * Whether an inner scroll box (a streaming code block) still follows its own
+ * tail after a scroll event: back within the threshold re-attaches, any
+ * upward movement away from the end detaches, and anything else keeps the
+ * previous choice. A programmatic pin to the end never detaches.
+ */
+export function followAfterScroll(
+  following: boolean,
+  metrics: ScrollMetrics,
+  previousTop: number,
+  threshold: number = STICK_THRESHOLD_PX,
+): boolean {
+  if (isNearBottom(metrics, threshold)) {
+    return true;
+  }
+  return metrics.scrollTop < previousTop ? false : following;
+}

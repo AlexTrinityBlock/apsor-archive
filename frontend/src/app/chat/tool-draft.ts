@@ -27,3 +27,20 @@ export function readToolDraft(draft: ChatStreamToolDraft): ToolDraftView {
   }
   return code === null ? { kind: "label", name: null } : { kind: "code", code };
 }
+
+/**
+ * Characters of tool-call arguments still being written across the live
+ * turn. The transcript's follow version includes it, so a growing program
+ * keeps the reader at the bottom exactly like growing prose does.
+ */
+export function draftArgumentsLength(
+  segments: readonly { readonly toolDrafts?: readonly ChatStreamToolDraft[] }[],
+): number {
+  let total = 0;
+  for (const segment of segments) {
+    for (const draft of segment.toolDrafts ?? []) {
+      total += draft.argumentsText.length;
+    }
+  }
+  return total;
+}
