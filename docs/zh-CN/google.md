@@ -146,7 +146,7 @@ Google 会把未经验证的正式版应用限制在一生约 100 位用户关�
 root 设置好客户端后，登录页就会提供**用 Google 登录**。
 
 - 它只适用于**已经**在连接器页面关联过该 Google 账号的账号。**没有自动注册**：没有关联的 Google 账号会被拒绝，新成员必须先由 root 为他创建账号。
-- **root 无法用 Google 登录。**root 一律使用密码。
+- **root 也能用 Google 登录**，前提是先在连接器页面关联自己的 Google 账号；密码照样可用，所以 Google 配置出故障时 root 也不会被锁在外面。
 - 已停用的账号无法登录。
 - 尝试次数会和密码登录一样被**限流**，重复尝试会被减慢几分钟。
 - 这种登录只向 Google 询问你是谁（`openid` 与 `email`），绝不读取邮件。
@@ -217,7 +217,6 @@ root 可以从向导移除整个客户端。这不会在 Google 端撤销大家�
 | `google_account_in_use` | 该 Google 账号已关联到另一个档案馆账号 | 改用另一个 Google 账号，或先从另一个账号断开连接 |
 | `google_no_refresh_token` | Google 没有给长效令牌，所以档案馆无法保留连接 | 到 [myaccount.google.com/permissions](https://myaccount.google.com/permissions) 移除该应用，然后重新连接 |
 | `google_not_linked` | 用没有任何档案馆账号关联的 Google 账号登录 | 用密码登录，然后在连接器页面关联 Google。没有自动注册 |
-| `google_root_password_only` | root 尝试用 Google 登录 | root 用密码登录 |
 | `google_account_disabled` | 关联的账号已停用 | 请 root 启用该账号 |
 | `google_sign_in_throttled` | 登录尝试次数过多 | 等几分钟再试 |
 | `google_state_invalid` | 登录请求已过期（十分钟）、已被使用，或在不同浏览器中完成 | 从档案馆重新开始，并在同一个浏览器完成。不要刷新 Google 标签页，也不要在另一个浏览器或配置文件中打开链接。阻止档案馆的 cookie 也会造成这个错误 |

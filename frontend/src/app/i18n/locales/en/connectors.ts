@@ -193,8 +193,6 @@ export const connectors = {
     google_account_in_use: "This Google account is already linked to another archive account.",
     google_account_disabled:
       "The archive account linked to this Google account is disabled. Ask the administrator.",
-    google_root_password_only:
-      "The administrator account signs in with its password only.",
     google_session_mismatch:
       "You were signed in as someone else when Google answered. Sign in again and retry.",
     google_no_refresh_token:
