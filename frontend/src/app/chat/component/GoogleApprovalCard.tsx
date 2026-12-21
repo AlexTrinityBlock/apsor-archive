@@ -13,6 +13,7 @@ import {
   type ContactPreview,
   type EventField,
   type EventPreview,
+  type InlineImage,
   type MailSummary,
   type SendPreview,
   type TrashPreview,
@@ -283,8 +284,73 @@ function SendBody({ preview }: { readonly preview: SendPreview }) {
               {tp("chat.approval.google.bodyTruncated", preview.bodyChars)}
             </p>
           ) : null}
+          {draft === null && preview.inlineImages.length > 0 ? (
+            <InlineImages images={preview.inlineImages} totalBytes={preview.inlineBytes} />
+          ) : null}
         </>
       )}
+    </div>
+  );
+}
+
+/**
+ * The pictures the HTML embeds, exactly the ones that will be sent: each
+ * library image through its owner thumbnail, the avatar as its portrait,
+ * with the size each has after compression.
+ */
+function InlineImages({
+  images,
+  totalBytes,
+}: {
+  readonly images: readonly InlineImage[];
+  readonly totalBytes: number;
+}) {
+  const { t, tp, formatBytes } = useI18n();
+  return (
+    <div className="chat-google__images">
+      <p className="chat-approval__label">
+        {tp("chat.approval.google.inlineImages", images.length, { size: formatBytes(totalBytes) })}
+      </p>
+      <ul className="chat-google__image-list">
+        {images.map((image, index) => {
+          let name = image.name;
+          if (image.kind === "avatar") {
+            name = image.name
+              ? t("chat.approval.google.inlineAvatarOf", { name: image.name })
+              : t("chat.approval.google.inlineAvatarDefault");
+          }
+          return (
+            <li key={`${image.kind}-${index}`} className="chat-google__image">
+              {image.previewUrl ? (
+                <img
+                  src={image.previewUrl}
+                  alt={t("chat.approval.google.inlineImageAlt", { name })}
+                  width={56}
+                  height={56}
+                  loading="lazy"
+                  decoding="async"
+                />
+              ) : (
+                <span className="chat-google__image-blank" aria-hidden="true">
+                  <Icon name="info" size={14} />
+                </span>
+              )}
+              <span className="chat-google__image-text">
+                <span className="chat-google__image-name">{name}</span>
+                <span className="chat-google__image-size">
+                  {image.width !== null && image.height !== null
+                    ? t("chat.approval.google.inlineImageSize", {
+                        width: image.width,
+                        height: image.height,
+                        size: formatBytes(image.sizeBytes),
+                      })
+                    : formatBytes(image.sizeBytes)}
+                </span>
+              </span>
+            </li>
+          );
+        })}
+      </ul>
     </div>
   );
 }

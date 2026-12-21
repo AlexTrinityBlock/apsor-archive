@@ -5914,6 +5914,56 @@ a.chat-file:hover {
   font-size: 11.5px;
 }
 
+/* The pictures a mail embeds: a small preview, the name, and the sent size. */
+.chat-google__image-list {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.chat-google__image {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.chat-google__image img,
+.chat-google__image-blank {
+  flex: none;
+  width: 56px;
+  height: 56px;
+  border: 0.7px solid var(--mono-grid);
+  border-radius: 6px;
+  object-fit: cover;
+  background: #fff;
+}
+
+.chat-google__image-blank {
+  display: grid;
+  place-items: center;
+  color: var(--mono-l2);
+}
+
+.chat-google__image-text {
+  display: grid;
+  min-width: 0;
+}
+
+.chat-google__image-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+}
+
+.chat-google__image-size {
+  color: var(--mono-l2);
+  font-size: 11.5px;
+}
+
 /* A calendar change: one field per row, its current value above the new one. */
 .chat-google__diff dd {
   display: grid;

@@ -19,6 +19,7 @@ from app.module.connector.schema.google_agent_schema import (
     ContactView,
     GmailDraftPreview,
     GmailDraftView,
+    GmailInlineImage,
     GmailLabelsView,
     GmailMessageSummary,
     GmailMessageView,
@@ -51,6 +52,7 @@ class GoogleAgentToolsProtocol(Protocol):
         cc: Sequence[str] | None,
         reply_to_message_id: str | None,
         draft_id: str | None,
+        inline_images: Sequence[GmailInlineImage] = (),
     ) -> GmailDraftView: ...
 
     async def gmail_send(
@@ -64,6 +66,7 @@ class GoogleAgentToolsProtocol(Protocol):
         reply_to_message_id: str | None,
         forward_message_id: str | None,
         draft_id: str | None,
+        inline_images: Sequence[GmailInlineImage] = (),
     ) -> GmailSendView: ...
 
     async def gmail_modify(

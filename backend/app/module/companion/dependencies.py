@@ -104,6 +104,7 @@ from app.module.knowledge.service.story_memory_service import (
     StoryMemoryService,
     story_memory_title,
 )
+from app.shared.companion_action import COMPANION_ACTIONS
 from app.shared.time import utcnow
 
 logger = logging.getLogger(__name__)
@@ -144,6 +145,43 @@ def get_companion_story_service(
 
 def _state_database(state: State | None) -> Database | None:
     return cast(Database | None, getattr(state, "db", None)) if state is not None else None
+
+
+async def read_companion_portrait(
+    state: State,
+    session: AsyncSession,
+    *,
+    user_id: int,
+    companion_id: int,
+) -> tuple[bytes, str, int, str] | None:
+    """One of the account's own companions' portrait: ``(bytes, name, frame id, version)``.
+
+    The portrait is the first idle frame, as the companion picker shows it,
+    else the first frame of the first action that has one; ``None`` when the
+    companion is gone or has no frame. Owner-scoped like every companion read.
+    """
+    service = CompanionService(
+        repository=CompanionRepository(session),
+        storage=cast(CompanionStorageProtocol, state.storage),
+        user_id=user_id,
+        stories=CompanionStoryRepository(session, user_id),
+    )
+    companion = next(
+        (item for item in await service.list_companions() if item.id == companion_id), None
+    )
+    if companion is None or not companion.frames:
+        return None
+    order = {action: index for index, action in enumerate(COMPANION_ACTIONS)}
+    frame = min(
+        companion.frames,
+        key=lambda item: (item.action != "idle", order.get(item.action, 99), item.position),
+    )
+    image = await service.frame_image(companion_id, frame.id)
+    try:
+        data = b"".join([chunk async for chunk in image.stream])
+    finally:
+        await image.stream.aclose()
+    return data, companion.name, frame.id, frame.version
 
 
 def build_story_config_provider(state: State | None) -> CompanionStoryConfigProviderProtocol:

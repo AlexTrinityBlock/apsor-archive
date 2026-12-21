@@ -28,6 +28,39 @@ describe("isGoogleApproval", () => {
 });
 
 describe("readGooglePreview", () => {
+  test("lists the embedded images with where their previews load from", () => {
+    const preview = readGooglePreview(
+      approval("gmail_send", {
+        mode: "google_action",
+        action: "gmail_send",
+        send_mode: "new",
+        to: ["a@example.com"],
+        subject: "Photos",
+        body: '<img src="archive:file/12">',
+        html: true,
+        inline_bytes: 1500,
+        inline_images: [
+          { kind: "file", file_id: 12, file_name: "harbour.png", mime_type: "image/jpeg", width: 1600, height: 1067, size_bytes: 1000 },
+          { kind: "avatar", source: "preset", preset_id: "quill", name: "Quill", mime_type: "image/png", width: 192, height: 192, size_bytes: 400 },
+          { kind: "avatar", source: "custom", companion_id: 3, frame_id: 9, version: "abc", name: "Mo", mime_type: "image/png", width: 96, height: 144, size_bytes: 80 },
+          { kind: "avatar", source: "default", name: "", mime_type: "image/png", width: 512, height: 512, size_bytes: 20 },
+          { kind: "unknown" },
+        ],
+      }),
+    );
+    expect(preview.detail?.kind).toBe("send");
+    if (preview.detail?.kind !== "send") return;
+    expect(preview.detail.inlineBytes).toBe(1500);
+    expect(preview.detail.inlineImages.map((image) => image.previewUrl)).toEqual([
+      "/api/v1/files/12/thumbnail",
+      "/companions/quill/portrait.avif",
+      "/api/v1/companions/3/frames/9/image?v=abc",
+      "/icon-512.png",
+    ]);
+    expect(preview.detail.inlineImages[0]).toMatchObject({ name: "harbour.png", sizeBytes: 1000 });
+    expect(preview.detail.inlineImages[1]).toMatchObject({ kind: "avatar", name: "Quill" });
+  });
+
   test("reads a reply with its original message", () => {
     const preview = readGooglePreview(
       approval("gmail_send", {

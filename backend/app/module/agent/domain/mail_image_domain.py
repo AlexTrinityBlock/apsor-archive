@@ -1,0 +1,290 @@
+"""Inline images in the agent's HTML mail (archive-tools-v48): placeholders and compression.
+
+The model never writes image bytes or Content-IDs. In an HTML body of
+``gmail_send`` or ``gmail_draft`` it writes one of two placeholders as an
+``<img>`` source:
+
+- ``archive:file/<file_id>``: an image file of the person's own File Library;
+- ``archive:avatar``: the portrait of whoever speaks in the run (the speaking
+  librarian's own portrait, or the archive's default avatar for the plain
+  assistant).
+
+``find_placeholders`` checks the body and lists the distinct images in order
+of first use; ``rewrite_sources`` replaces each placeholder with its
+``cid:`` reference. ``compress_image`` is the always-on, blocking re-encode
+(callers run it in a worker thread): EXIF orientation applied, every piece of
+metadata dropped, the long edge at most ``MAX_EDGE`` pixels (never
+upscaled), JPEG unless the picture has real transparency, then PNG.
+"""
+
+import re
+import uuid
+from dataclasses import dataclass
+from html.parser import HTMLParser
+from io import BytesIO
+
+from PIL import Image, ImageCms, ImageOps, UnidentifiedImageError
+
+from app.shared.spooled_file import BinarySource, seekable_input
+
+PLACEHOLDER_PREFIX = "archive:"
+AVATAR_PLACEHOLDER = "archive:avatar"
+FILE_PLACEHOLDER_PREFIX = "archive:file/"
+MAX_INLINE_IMAGES = 10
+MAX_IMAGE_BYTES = 1_500_000
+MAX_TOTAL_BYTES = 5_000_000
+# The largest original read for one inline image.
+MAX_SOURCE_BYTES = 40 * 1024 * 1024
+MAX_SOURCE_PIXELS = 40_000_000
+MAX_EDGE = 1600
+JPEG_QUALITY = 82
+# The one smaller try when the first encode is over MAX_IMAGE_BYTES.
+RETRY_EDGE = 1200
+RETRY_JPEG_QUALITY = 70
+# Content-IDs are random and carry a fixed suffix that is not a host name.
+CID_SUFFIX = "@apsor"
+
+_FILE_PLACEHOLDER = re.compile(r"^archive:file/([1-9][0-9]{0,17})$")
+_ACCEPTED_FORMATS = frozenset({"JPEG", "MPO", "PNG", "WEBP", "GIF", "AVIF", "BMP"})
+_SRGB = ImageCms.createProfile("sRGB")
+
+
+class MailImageError(ValueError):
+    """A placeholder or an image the message cannot carry; the text says why."""
+
+
+@dataclass(frozen=True)
+class ImageRef:
+    """One distinct placeholder: ``kind`` ``file`` (with ``file_id``) or ``avatar``."""
+
+    kind: str
+    file_id: int | None = None
+
+    @property
+    def placeholder(self) -> str:
+        if self.kind == "avatar":
+            return AVATAR_PLACEHOLDER
+        return f"{FILE_PLACEHOLDER_PREFIX}{self.file_id}"
+
+
+@dataclass(frozen=True)
+class CompressedImage:
+    data: bytes
+    mime_type: str
+    width: int
+    height: int
+
+    @property
+    def extension(self) -> str:
+        return ".png" if self.mime_type == "image/png" else ".jpg"
+
+
+class _ImageSources(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.sources: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        if tag == "img":
+            for name, value in attrs:
+                if name == "src":
+                    self.sources.append((value or "").strip())
+
+    handle_startendtag = handle_starttag
+
+
+def _image_sources(html: str) -> list[str]:
+    parser = _ImageSources()
+    parser.feed(html)
+    parser.close()
+    return parser.sources
+
+
+def find_placeholders(body: str, *, html: bool) -> list[ImageRef]:
+    """The distinct images a body embeds, in order of first use.
+
+    Refuses a placeholder in a plain-text body or outside an ``<img>``
+    source, an unknown ``archive:`` source, a ``cid:`` or ``data:`` source
+    the model wrote itself, and more than ``MAX_INLINE_IMAGES`` images.
+    """
+    mentions = body.lower().count(PLACEHOLDER_PREFIX)
+    if not html:
+        if FILE_PLACEHOLDER_PREFIX in body or AVATAR_PLACEHOLDER in body:
+            raise MailImageError(
+                "Images can only be embedded in an HTML body: set html to true and put "
+                "each placeholder in an img element's src."
+            )
+        return []
+    refs: dict[ImageRef, None] = {}
+    placed = 0
+    for source in _image_sources(body):
+        lowered = source.lower()
+        if lowered.startswith(("cid:", "data:")):
+            raise MailImageError(
+                f"An image source of {source[:5]!r} cannot be used here. Write "
+                "archive:file/<file_id> for an image from the File Library or "
+                "archive:avatar for your portrait; the images are attached for you."
+            )
+        if not lowered.startswith(PLACEHOLDER_PREFIX):
+            continue
+        placed += lowered.count(PLACEHOLDER_PREFIX)
+        if source == AVATAR_PLACEHOLDER:
+            refs[ImageRef("avatar")] = None
+            continue
+        match = _FILE_PLACEHOLDER.fullmatch(source)
+        if match is None:
+            raise MailImageError(
+                f"{source[:80]!r} is not an image placeholder. Use archive:file/<file_id> "
+                "with a file id from the File Library, or archive:avatar."
+            )
+        refs[ImageRef("file", int(match.group(1)))] = None
+    if mentions > placed:
+        raise MailImageError(
+            "An archive: placeholder appears outside an img element's src. Placeholders "
+            "work only as the src of an img element; remove the others."
+        )
+    if len(refs) > MAX_INLINE_IMAGES:
+        raise MailImageError(
+            f"The message embeds {len(refs)} different images; at most "
+            f"{MAX_INLINE_IMAGES} can be embedded in one message."
+        )
+    return list(refs)
+
+
+def new_content_id() -> str:
+    """A random Content-ID (without the angle brackets)."""
+    return f"{uuid.uuid4().hex}{CID_SUFFIX}"
+
+
+def rewrite_sources(body: str, content_ids: dict[str, str]) -> str:
+    """Replace every placeholder source with ``cid:`` and its Content-ID.
+
+    Only an attribute value that is exactly a placeholder (quoted with ``"``
+    or ``'``, or unquoted) is replaced; ``find_placeholders`` already refused
+    any other mention, so none may be left afterwards.
+    """
+    for placeholder, content_id in content_ids.items():
+        escaped = re.escape(placeholder)
+        quoted = re.compile(r"""(["'])\s*""" + escaped + r"""\s*\1""")
+        body = quoted.sub(r"\g<1>cid:" + content_id + r"\g<1>", body)
+        unquoted = re.compile(r"(=\s*)" + escaped + r"(?=[\s/>])")
+        body = unquoted.sub(r'\g<1>"cid:' + content_id + '"', body)
+    if PLACEHOLDER_PREFIX in body.lower():
+        raise MailImageError(
+            "A placeholder could not be replaced; write each img src as "
+            'src="archive:file/<file_id>" or src="archive:avatar".'
+        )
+    return body
+
+
+def _has_transparency(image: Image.Image) -> bool:
+    if image.mode == "P" and "transparency" in image.info:
+        image = image.convert("RGBA")
+    if image.mode in {"RGBA", "LA", "PA"}:
+        low = image.getchannel("A").getextrema()[0]
+        return isinstance(low, int | float) and low < 255
+    return False
+
+
+def _to_srgb(image: Image.Image) -> Image.Image:
+    """Convert pixels with an embedded colour profile to sRGB (the profile is then dropped)."""
+    profile = image.info.get("icc_profile")
+    if not profile or image.mode not in {"RGB", "RGBA", "CMYK"}:
+        return image
+    try:
+        source = ImageCms.ImageCmsProfile(BytesIO(profile))
+        output_mode = "RGBA" if image.mode == "RGBA" else "RGB"
+        converted = ImageCms.profileToProfile(image, source, _SRGB, outputMode=output_mode)
+    except (ImageCms.PyCMSError, OSError, ValueError):
+        return image
+    return converted if converted is not None else image
+
+
+def _decode(source: BinarySource) -> tuple[Image.Image, bool]:
+    """The oriented picture in RGB or RGBA and whether it keeps transparency."""
+    try:
+        with Image.open(seekable_input(source)) as opened:
+            if (opened.format or "").upper() not in _ACCEPTED_FORMATS:
+                raise MailImageError(
+                    "This picture's format cannot be embedded; use a JPEG, PNG, WebP, "
+                    "GIF, AVIF, or BMP image."
+                )
+            width, height = opened.size
+            if width * height > MAX_SOURCE_PIXELS:
+                raise MailImageError("This picture has too many pixels to embed.")
+            opened.seek(0)
+            opened.load()
+            oriented = ImageOps.exif_transpose(opened)
+            oriented = _to_srgb(oriented)
+            transparent = _has_transparency(oriented)
+            picture = oriented.convert("RGBA" if transparent else "RGB")
+    except MailImageError:
+        raise
+    except (Image.DecompressionBombError, UnidentifiedImageError, OSError, ValueError) as exc:
+        raise MailImageError("This file could not be read as a picture.") from exc
+    return picture, transparent
+
+
+def _encode(picture: Image.Image, transparent: bool, edge: int, quality: int) -> CompressedImage:
+    candidate = picture.copy()
+    candidate.thumbnail((edge, edge), Image.Resampling.LANCZOS)
+    output = BytesIO()
+    if transparent:
+        candidate.save(output, format="PNG", optimize=True)
+        mime_type = "image/png"
+    else:
+        candidate.save(output, format="JPEG", quality=quality, optimize=True, progressive=True)
+        mime_type = "image/jpeg"
+    return CompressedImage(
+        data=output.getvalue(),
+        mime_type=mime_type,
+        width=candidate.width,
+        height=candidate.height,
+    )
+
+
+def compress_image(source: BinarySource) -> CompressedImage:
+    """Re-encode one picture for a mail; blocking (run it in a worker thread).
+
+    Saving a new image carries no EXIF, GPS, ICC, XMP, or comment: only the
+    pixels, converted to sRGB first when a profile came with them. One
+    smaller, lower-quality encode is tried when the first is over
+    ``MAX_IMAGE_BYTES``; a picture still too large is refused.
+    """
+    picture, transparent = _decode(source)
+    compressed = _encode(picture, transparent, MAX_EDGE, JPEG_QUALITY)
+    if len(compressed.data) > MAX_IMAGE_BYTES:
+        compressed = _encode(picture, transparent, RETRY_EDGE, RETRY_JPEG_QUALITY)
+    if len(compressed.data) > MAX_IMAGE_BYTES:
+        raise MailImageError(
+            f"This picture is still {len(compressed.data):,} bytes after compression; "
+            f"one embedded image may be at most {MAX_IMAGE_BYTES:,} bytes."
+        )
+    return compressed
+
+
+def attachment_name(file_name: str, extension: str) -> str:
+    """The inline part's file name: the original's stem with the sent extension."""
+    stem = file_name.rsplit("/", 1)[-1].rsplit(".", 1)[0].strip() or "image"
+    stem = "".join(char for char in stem if char.isprintable() and char not in '\r\n"\\')
+    return f"{stem[:80] or 'image'}{extension}"
+
+
+__all__ = [
+    "AVATAR_PLACEHOLDER",
+    "FILE_PLACEHOLDER_PREFIX",
+    "JPEG_QUALITY",
+    "MAX_EDGE",
+    "MAX_IMAGE_BYTES",
+    "MAX_INLINE_IMAGES",
+    "MAX_SOURCE_BYTES",
+    "MAX_TOTAL_BYTES",
+    "CompressedImage",
+    "ImageRef",
+    "MailImageError",
+    "attachment_name",
+    "compress_image",
+    "find_placeholders",
+    "new_content_id",
+    "rewrite_sources",
+]

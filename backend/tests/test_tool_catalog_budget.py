@@ -88,7 +88,7 @@ def _descriptions(value: Any) -> list[str]:
 
 @pytest.mark.parametrize("companion", [False, True])
 def test_the_tool_definitions_stay_within_the_budget(companion: bool) -> None:
-    assert TOOLS_VERSION == "archive-tools-v47"
+    assert TOOLS_VERSION == "archive-tools-v48"
     size = len(tools_text(tool_definitions(companion=companion)))
     assert size < TOOL_DEFINITIONS_MAX_CHARS, size
 

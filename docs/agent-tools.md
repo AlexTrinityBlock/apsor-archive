@@ -27,7 +27,7 @@ Tools that change the File Library (`text_edit`, `download_url`, `move_file_dire
 
 ### Tools are always the latest
 
-Every conversation searches the current tool definitions, whatever tools version it started with (the current label is `archive-tools-v47`, `TOOLS_VERSION` in `backend/app/module/agent/domain/tool_catalog.py`). There is no per-conversation tool gating: old transcripts replay exactly as stored, but new calls use today's tools. A tool the model cannot use right now (for example web tools with no provider configured, MCP tools with no usable server, or Google tools with no connected Google account) is withheld for that run, is never searchable, and is reported to the model in a `<tool_status>` element.
+Every conversation searches the current tool definitions, whatever tools version it started with (the current label is `archive-tools-v48`, `TOOLS_VERSION` in `backend/app/module/agent/domain/tool_catalog.py`). There is no per-conversation tool gating: old transcripts replay exactly as stored, but new calls use today's tools. A tool the model cannot use right now (for example web tools with no provider configured, MCP tools with no usable server, or Google tools with no connected Google account) is withheld for that run, is never searchable, and is reported to the model in a `<tool_status>` element.
 
 ### What a tool description says, and what a result says
 
@@ -779,6 +779,33 @@ The other eight never ask.
 **Saving mail in your library.** There is no Google tool for it. The agent
 reads a message with `gmail_read` and writes its text with `text_edit`, under
 your normal Librarian access settings.
+
+**Pictures in HTML mail.** In an HTML `body` of `gmail_send` or `gmail_draft`
+the agent embeds a picture by writing a placeholder as an `<img>` source:
+`<img src="archive:file/<file_id>" alt="...">` for an image file of your own
+File Library, or `<img src="archive:avatar" alt="...">` for its own portrait:
+the speaking librarian's portrait (a preset librarian's own picture, or a
+custom companion's first idle frame), or the archive's default avatar for the
+plain assistant. The agent decides whether to add one; nothing is added on its
+own. Only your own current, non-deleted files can be embedded: another
+account's file, a file shared with you, a file in the paper basket, and a file
+that is not an image are refused, and so is a placeholder outside an `<img>`
+source, a plain-text body, and any `cid:` or `data:` source the model writes
+itself. The same picture used twice is attached once. Every picture is
+re-encoded before it is sent: EXIF orientation is applied, all metadata (EXIF,
+GPS, colour profile, comments) is dropped after converting to sRGB, the long
+edge is cut to at most 1,600 px (never enlarged), and it is saved as a
+progressive JPEG at quality 82, or as an optimized PNG when it has real
+transparency. A picture over 1.5 MB is tried once more at 1,200 px and quality
+70 and refused if still too large; at most 10 pictures and 5 MB in total fit
+in one message. An SVG drawing is rasterized by the same sandboxed renderer
+`read_file` uses. The message goes out as `multipart/alternative` (a plain-text
+copy, then `multipart/related` with the HTML and each picture as an inline
+part with its own random Content-ID); the placeholders become `cid:`
+references, and replies keep their thread. The `gmail_send` card lists every
+picture with a preview (the file's thumbnail or the portrait), its pixel size,
+and its size after compression, and stores only ids and those numbers, never
+the bytes.
 
 | Tool | Arguments | What it does |
 |---|---|---|
