@@ -14,9 +14,9 @@ export const connectors = {
     listLabel: "Available connectors",
   },
   google: {
-    name: "Google (Gmail and Google Calendar)",
+    name: "Google (Gmail, Google Calendar, and Google Contacts)",
     summary:
-      "Let your assistant search and read your mail, write drafts, and look after your calendar.",
+      "Let your assistant search and read your mail, write drafts, and look after your calendar and contacts.",
     logoLabel: "Google",
     notConfiguredUser:
       "Google is not set up on this archive yet. Ask the administrator to set it up.",
@@ -28,9 +28,9 @@ export const connectors = {
       "The administrator has switched Google off, so your assistant cannot use it for now.",
     setUp: "Set up Google",
     permissionsTitle: "What your assistant may do",
-    permissionRead: "Search and read your mail, sort it with labels, and write drafts.",
+    permissionRead: "Search and read your mail and contacts, sort mail with labels, and write drafts.",
     permissionAsk:
-      "Sending mail, moving mail to Trash, and adding, changing, or deleting calendar events always ask you first.",
+      "Sending mail, moving mail to Trash, adding, changing, or deleting calendar events, and adding, changing, or deleting contacts always ask you first.",
     permissionSignIn: "Once linked, you can also sign in to this archive with Google.",
     connect: "Connect Google account",
     opening: "Opening Google…",
@@ -41,6 +41,9 @@ export const connectors = {
     servicesLabel: "Access granted",
     gmail: "Gmail",
     calendar: "Google Calendar",
+    contacts: "Google Contacts",
+    contactsMissing:
+      "This connection was made before Google Contacts was available. Reconnect Google and allow Contacts so your assistant can work with your contacts; Gmail and Google Calendar keep working meanwhile.",
     granted: "{service}: granted",
     notGranted: "{service}: not granted",
     reasonLabel: "Why",
@@ -57,7 +60,7 @@ export const connectors = {
     disconnectDialog: {
       eyebrow: "Google",
       title: "Disconnect Google?",
-      body: "Your assistant will stop using the Gmail and Google Calendar of {account}, and you will no longer be able to sign in with Google. Nothing in your mailbox or calendar is deleted, and you can connect again at any time.",
+      body: "Your assistant will stop using the Gmail, Google Calendar, and Google Contacts of {account}, and you will no longer be able to sign in with Google. Nothing in your mailbox, calendar, or contacts is deleted, and you can connect again at any time.",
       confirm: "Disconnect",
       working: "Disconnecting…",
       cancel: "Cancel",
@@ -80,7 +83,7 @@ export const connectors = {
     removeDialog: {
       eyebrow: "Google OAuth client",
       title: "Remove the Google OAuth client?",
-      body: "Google sign-in and the Gmail and Calendar tools stop for every account until Google is set up again. Linked accounts stay linked and work again once a client is saved.",
+      body: "Google sign-in and the Gmail, Calendar, and Contacts tools stop for every account until Google is set up again. Linked accounts stay linked and work again once a client is saved.",
       confirm: "Remove",
       working: "Removing…",
       cancel: "Cancel",
@@ -113,9 +116,10 @@ export const connectors = {
         "The project holds this archive's access to Google. Sign in to Google Cloud Console with an account you control; the project is free.",
       create: "Create a project",
       createHint: "Any name works, for example “Apsor Archive”.",
-      apis: "Then enable both APIs in that project:",
+      apis: "Then enable these three APIs in that project:",
       gmailApi: "Enable the Gmail API",
       calendarApi: "Enable the Google Calendar API",
+      peopleApi: "Enable the Google People API (for contacts)",
       apisHint: "Before pressing Enable, check that the project picker at the top shows your new project.",
     },
     consent: {
@@ -125,7 +129,7 @@ export const connectors = {
       open: "Open Branding",
       audience: "Under Audience, choose External.",
       openAudience: "Open Audience",
-      scopes: "Under Data access, press Add or remove scopes and add these four:",
+      scopes: "Under Data access, press Add or remove scopes and add these five:",
       openScopes: "Open Data access",
       copyScope: "Copy {scope}",
       publishTitle: "Publish the app",

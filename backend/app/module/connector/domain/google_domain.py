@@ -21,8 +21,19 @@ SCOPE_EMAIL = "email"
 SCOPE_EMAIL_URI = "https://www.googleapis.com/auth/userinfo.email"
 SCOPE_GMAIL = "https://www.googleapis.com/auth/gmail.modify"
 SCOPE_CALENDAR = "https://www.googleapis.com/auth/calendar.events"
-# Linking asks for everything the agent tools need, once.
-LINK_SCOPES: tuple[str, ...] = (SCOPE_OPENID, SCOPE_EMAIL, SCOPE_GMAIL, SCOPE_CALENDAR)
+# Google Contacts through the People API, read and write (archive-tools-v47).
+# A connection made before it was asked for lacks it: Gmail and Calendar keep
+# working, and the contacts tools are withheld until the person reconnects.
+SCOPE_CONTACTS = "https://www.googleapis.com/auth/contacts"
+# Linking asks for everything the agent tools need, once; a reconnect asks
+# again with include_granted_scopes, so earlier grants are kept.
+LINK_SCOPES: tuple[str, ...] = (
+    SCOPE_OPENID,
+    SCOPE_EMAIL,
+    SCOPE_GMAIL,
+    SCOPE_CALENDAR,
+    SCOPE_CONTACTS,
+)
 # Signing in asks only who the person is (incremental authorization).
 LOGIN_SCOPES: tuple[str, ...] = (SCOPE_OPENID, SCOPE_EMAIL)
 
@@ -182,6 +193,7 @@ __all__ = [
     "PURPOSE_LOGIN",
     "REDIRECT_ERROR_CODES",
     "SCOPE_CALENDAR",
+    "SCOPE_CONTACTS",
     "SCOPE_EMAIL",
     "SCOPE_GMAIL",
     "SCOPE_OPENID",

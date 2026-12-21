@@ -224,6 +224,7 @@ stateDiagram-v2
 | `trash` 的 `delete` / `restore` | `ask_before_trash` 開啟（`list` 與 `search` 從不詢問） |
 | `mcp` 呼叫 | MCP 資料庫未把該工具設為 Allow |
 | `gmail_send`、`gmail_trash`、`calendar_create_event`、`calendar_update_event`、`calendar_delete_event` | 一律詢問，除非是由 `auto_approve` 列出該動作的排程所啟動的執行（[每日排程](#排程執行中的核准)） |
+| `contacts_create`、`contacts_update`、`contacts_delete` | 一律詢問，在每一次執行中都是（排程永遠無法授予它們） |
 | `manage_schedule` | 只在 `request_mail_calendar_writes: true` 時（整個請求一張卡片；使用者勾選要授予的動作） |
 
 **在 `run_code` 之內。** 程式中需要核准的呼叫會暫停整個程式。它的直譯器傾印儲存在核准列上（`sandbox_snapshot`，僅擁有者，核准被處理或過期時清除），卡片會以平常的預覽顯示該巢狀呼叫。核准時會執行該呼叫，並帶著結果在新的沙箱中還原程式；拒絕時會在程式內以平常的拒絕文字引發 `PermissionError`。接著程式繼續執行，直到結束（這會儲存它的 `run_code` 結果），或在另一個呼叫上暫停（該呼叫會在同一處成為下一個核准）。暫停能撐過重新啟動。

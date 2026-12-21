@@ -183,7 +183,8 @@ class GoogleScopeMissingError(ConnectorError):
     def default_detail(cls) -> str:
         return (
             "The person did not grant this permission when connecting Google. They can "
-            "reconnect Google on the Connectors page and allow Gmail and Calendar access."
+            "reconnect Google on the Connectors page and allow Gmail, Calendar, and Contacts "
+            "access."
         )
 
 

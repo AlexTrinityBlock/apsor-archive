@@ -41,11 +41,12 @@ WEB_OFF = (
     'tools="web_fetch,web_search" /></tool_status>'
 )
 # A real run also withholds the MCP tools while the account has no server,
-# and the Gmail and Calendar tools while root has not set up Google.
+# and the Gmail, Calendar, and Contacts tools while root has not set up Google.
 GOOGLE_TOOLS = (
     "calendar_create_event,calendar_delete_event,calendar_list_events,"
-    "calendar_update_event,gmail_draft,gmail_modify,gmail_read,gmail_search,"
-    "gmail_send,gmail_trash"
+    "calendar_update_event,contacts_create,contacts_delete,contacts_list,"
+    "contacts_read,contacts_search,contacts_update,gmail_draft,gmail_modify,"
+    "gmail_read,gmail_search,gmail_send,gmail_trash"
 )
 RUN_OFF = (
     '<tool_status><google_workspace reason="google_not_configured" state="off" '

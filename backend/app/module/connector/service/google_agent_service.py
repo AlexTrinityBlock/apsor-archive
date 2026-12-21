@@ -1,4 +1,4 @@
-"""The agent's view of one account's own Google account (Gmail and Calendar).
+"""The agent's view of one account's own Google account (Gmail, Calendar, Contacts).
 
 Built per account by ``connector/dependencies.build_google_agent_service`` and
 reached by the agent only through ``agent/protocol/google_protocol.py``. Each
@@ -21,6 +21,11 @@ from app.module.connector.domain.calendar_domain import (
     event_view,
     query_time,
 )
+from app.module.connector.domain.contacts_domain import (
+    ContactFields,
+    person_body,
+    person_view,
+)
 from app.module.connector.domain.gmail_domain import (
     SNIPPET_MAX_CHARS,
     MessageInputError,
@@ -39,6 +44,7 @@ from app.module.connector.domain.google_domain import (
     CONNECTION_ACTIVE,
     PROVIDER_GOOGLE,
     SCOPE_CALENDAR,
+    SCOPE_CONTACTS,
     SCOPE_GMAIL,
     GoogleCredentials,
     has_scope,
@@ -61,6 +67,11 @@ from app.module.connector.schema.google_agent_schema import (
     CalendarDeleteView,
     CalendarEventView,
     CalendarListView,
+    ContactDeleteView,
+    ContactListView,
+    ContactSearchView,
+    ContactValueView,
+    ContactView,
     GmailAttachmentView,
     GmailDraftPreview,
     GmailDraftView,
@@ -114,6 +125,22 @@ def _event(event: Mapping[str, Any]) -> CalendarEventView:
     )
 
 
+def _contact(person: Mapping[str, Any]) -> ContactView:
+    view = person_view(person)
+    return ContactView(
+        resource_name=view["resource_name"],
+        display_name=view["display_name"],
+        given_name=view["given_name"],
+        family_name=view["family_name"],
+        emails=tuple(ContactValueView(**item) for item in view["emails"]),
+        phones=tuple(ContactValueView(**item) for item in view["phones"]),
+        organization=view["organization"],
+        job_title=view["job_title"],
+        notes=view["notes"],
+        notes_truncated=view["notes_truncated"],
+    )
+
+
 class GoogleAgentService:
     def __init__(
         self,
@@ -145,6 +172,7 @@ class GoogleAgentService:
             scopes=connection.scopes,
             gmail=has_scope(connection.scopes, SCOPE_GMAIL),
             calendar=has_scope(connection.scopes, SCOPE_CALENDAR),
+            contacts=has_scope(connection.scopes, SCOPE_CONTACTS),
         )
 
     async def _credentials(self, scope: str) -> GoogleCredentials:
@@ -531,6 +559,119 @@ class GoogleAgentService:
             ),
         )
         return CalendarDeleteView(calendar_id=calendar_id, event_id=event_id)
+
+    # -- Contacts --------------------------------------------------------------
+
+    async def contacts_search(self, *, query: str, max_results: int) -> ContactSearchView:
+        response = await self._call(
+            SCOPE_CONTACTS,
+            lambda credentials: self.workspace.contacts_search(
+                credentials, query=query, max_results=max_results
+            ),
+        )
+        people = [
+            item.get("person")
+            for item in response.get("results") or []
+            if isinstance(item, Mapping) and isinstance(item.get("person"), Mapping)
+        ]
+        return ContactSearchView(
+            query=query, contacts=tuple(_contact(person) for person in people if person)
+        )
+
+    async def contacts_list(self, *, max_results: int, page_token: str | None) -> ContactListView:
+        response = await self._call(
+            SCOPE_CONTACTS,
+            lambda credentials: self.workspace.contacts_list(
+                credentials, max_results=max_results, page_token=page_token
+            ),
+        )
+        total = response.get("totalPeople", response.get("totalItems"))
+        return ContactListView(
+            contacts=tuple(
+                _contact(person)
+                for person in response.get("connections") or []
+                if isinstance(person, Mapping)
+            ),
+            next_page_token=response.get("nextPageToken") or None,
+            total=int(total) if isinstance(total, int) else None,
+        )
+
+    async def contacts_read(self, resource_name: str) -> ContactView:
+        person = await self._call(
+            SCOPE_CONTACTS,
+            lambda credentials: self.workspace.contacts_get(credentials, resource_name),
+        )
+        return _contact(person)
+
+    async def contacts_create(
+        self,
+        *,
+        given_name: str | None,
+        family_name: str | None,
+        emails: Sequence[str] | None,
+        phones: Sequence[str] | None,
+        organization: str | None,
+        notes: str | None,
+    ) -> ContactView:
+        fields = ContactFields(
+            given_name=given_name,
+            family_name=family_name,
+            emails=emails,
+            phones=phones,
+            organization=organization,
+            notes=notes,
+        )
+        if fields.empty():
+            raise GoogleInvalidRequestError("Give at least a name, an email, or a phone number.")
+        body, _ = person_body(fields)
+        person = await self._call(
+            SCOPE_CONTACTS,
+            lambda credentials: self.workspace.contacts_create(credentials, body=body),
+        )
+        return _contact(person)
+
+    async def contacts_update(
+        self,
+        resource_name: str,
+        *,
+        given_name: str | None,
+        family_name: str | None,
+        emails: Sequence[str] | None,
+        phones: Sequence[str] | None,
+        organization: str | None,
+        notes: str | None,
+    ) -> ContactView:
+        """Change only the given fields, against the contact's current etag."""
+        fields = ContactFields(
+            given_name=given_name,
+            family_name=family_name,
+            emails=emails,
+            phones=phones,
+            organization=organization,
+            notes=notes,
+        )
+        if fields.empty():
+            raise GoogleInvalidRequestError("Give at least one field to change.")
+
+        async def call(credentials: GoogleCredentials) -> ContactView:
+            current = await self.workspace.contacts_get(credentials, resource_name)
+            body, mask = person_body(fields, current)
+            # The etag read just now: Google refuses the update if the contact
+            # changed in between, so nothing newer is overwritten unseen.
+            body["etag"] = str(current.get("etag") or "")
+            updated = await self.workspace.contacts_update(
+                credentials, resource_name, body=body, update_fields=mask
+            )
+            return _contact(updated)
+
+        return await self._call(SCOPE_CONTACTS, call)
+
+    async def contacts_delete(self, resource_name: str) -> ContactDeleteView:
+        await self._call(
+            SCOPE_CONTACTS,
+            lambda credentials: self.workspace.contacts_delete(credentials, resource_name),
+        )
+        return ContactDeleteView(resource_name=resource_name)
 
     @staticmethod
     def _event_body(

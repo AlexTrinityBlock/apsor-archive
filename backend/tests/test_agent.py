@@ -90,7 +90,7 @@ READ_USAGE = {
     "prompt_cache_miss_tokens": 7,
 }
 PROMPT_VERSION = "archive-agent-v36"
-TOOLS_VERSION = "archive-tools-v46"
+TOOLS_VERSION = "archive-tools-v47"
 PAGE_KEY = "/library"
 PAGE_PATH = "/library"
 PAGE_TITLE = "File Library"
@@ -127,6 +127,12 @@ TOOL_NAMES = [
     "calendar_create_event",
     "calendar_update_event",
     "calendar_delete_event",
+    "contacts_search",
+    "contacts_list",
+    "contacts_read",
+    "contacts_create",
+    "contacts_update",
+    "contacts_delete",
 ]
 
 
@@ -3163,12 +3169,15 @@ def test_agent_status_system_message_exposes_runtime_limits(
     assert set(first) == expected_keys
     opening = first_content.split(">", 1)[0]
     assert re.findall(r' ([a-z_]+)="', opening) == sorted(expected_keys)
-    # Google is not set up, so the Gmail and Calendar tools are withheld too.
+    # Google is not set up, so the Gmail, Calendar, and Contacts tools are
+    # withheld too.
     assert (
         '<tool_status><google_workspace reason="google_not_configured" state="off" '
         'tools="calendar_create_event,calendar_delete_event,calendar_list_events,'
-        "calendar_update_event,gmail_draft,gmail_modify,gmail_read,gmail_search,"
-        'gmail_send,gmail_trash" /><other_tools reason="no_mcp_server" state="off" '
+        "calendar_update_event,contacts_create,contacts_delete,contacts_list,"
+        "contacts_read,contacts_search,contacts_update,gmail_draft,gmail_modify,"
+        'gmail_read,gmail_search,gmail_send,gmail_trash" />'
+        '<other_tools reason="no_mcp_server" state="off" '
         'tools="mcp" /><web_access reason="no_provider" state="off" '
         'tools="web_fetch,web_search" /></tool_status>'
     ) in first_content

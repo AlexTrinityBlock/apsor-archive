@@ -4,8 +4,9 @@
 
 The Google connector lets each account link **its own Google account**. Once
 linked, the person can **sign in with Google**, and the agent can read and
-organize their Gmail and manage their Google Calendar, always asking first
-before anything is sent, trashed, or changed on the calendar.
+organize their Gmail, manage their Google Calendar, and look after their
+Google Contacts, always asking first before anything is sent, trashed, or
+changed on the calendar or in the contacts.
 
 It is optional. Nothing happens until root sets up a Google OAuth client (once,
 by following this guide) and an account links its Google account.
@@ -36,7 +37,7 @@ Replace it with your own.
    account. Google asks the person to approve the access. This is a separate
    approval per person; root's client never gives anyone access to another
    person's mail.
-3. The agent can then use the Gmail and Calendar tools for that account, and
+3. The agent can then use the Gmail, Calendar, and Contacts tools for that account, and
    the person can use the **Sign in with Google** button on the login page.
 
 ## Step 1. Create a Google Cloud project
@@ -49,17 +50,19 @@ Replace it with your own.
 4. Make sure the new project is the selected one before you continue. Every
    later step happens inside it.
 
-There is no charge for this: the Gmail and Calendar APIs are free to use and
-you do not need to enable billing.
+There is no charge for this: the Gmail, Calendar, and People APIs are free to
+use and you do not need to enable billing.
 
-## Step 2. Enable the Gmail API and the Google Calendar API
+## Step 2. Enable the Gmail, Google Calendar, and People APIs
 
-Enable both APIs in the project you just created:
+Enable these three APIs in the project you just created:
 
 1. Open the [Gmail API page](https://console.cloud.google.com/apis/library/gmail.googleapis.com)
    and choose **Enable**.
 2. Open the [Google Calendar API page](https://console.cloud.google.com/apis/library/calendar-json.googleapis.com)
    and choose **Enable**.
+3. Open the [People API page](https://console.cloud.google.com/apis/library/people.googleapis.com)
+   and choose **Enable**. Google Contacts is reached through it.
 
 Check that the project picker still shows your project when you enable each
 one.
@@ -89,7 +92,7 @@ Google asks for one.
 ### Data access: add the scopes
 
 A **scope** is one kind of permission. Open **Data access**, choose **Add or
-remove scopes**, and add exactly these four. You can paste them into the
+remove scopes**, and add exactly these five. You can paste them into the
 "manually add scopes" box if they are not listed:
 
 | Scope | What it allows |
@@ -98,9 +101,10 @@ remove scopes**, and add exactly these four. You can paste them into the
 | `email` (`.../auth/userinfo.email`) | Show the address of the linked account |
 | `https://www.googleapis.com/auth/gmail.modify` | Read, organize, draft, send, and trash mail. It does **not** allow permanently deleting mail |
 | `https://www.googleapis.com/auth/calendar.events` | View and edit events on the person's calendars |
+| `https://www.googleapis.com/auth/contacts` | View, add, change, and delete the person's contacts |
 
 Save. Google labels `gmail.modify` a *restricted* scope and
-`calendar.events` a *sensitive* one. That only matters for apps offered to the
+`calendar.events` and `contacts` *sensitive* ones. That only matters for apps offered to the
 public; see [the unverified-app screen](#the-unverified-app-screen) below.
 
 ### Audience: Testing or In production
@@ -114,7 +118,7 @@ Open **Audience**. A new app starts in **Testing**. You have two choices:
 | Warning screen | Yes | Yes, until verified (harmless, see below) |
 
 > **Important.** While the app is in **Testing**, Google expires the refresh
-> token after **7 days**. The Gmail and Calendar tools then stop working with a
+> token after **7 days**. The Google tools then stop working with a
 > "reconnect" notice (`google_token_revoked`) once a week, and every person has
 > to reconnect. **Publishing the app avoids this, so it is recommended.**
 
@@ -210,11 +214,11 @@ Every account (root included) can link one Google account of its own:
 2. Google opens. Choose the Google account to link and, when you see the
    unverified-app screen, continue as described above.
 3. **Leave every box ticked** on the permission screen. The archive asks for
-   mail and calendar access together; if a person unticks one, the matching
-   tools stay switched off (the card shows which are on) and they can reconnect
-   to grant it.
+   mail, calendar, and contacts access together; if a person unticks one, the
+   matching tools stay switched off (the card shows which are on) and they can
+   reconnect to grant it.
 4. Google returns to the **Connectors** page, which now shows the linked
-   address and that Gmail and Calendar are on.
+   address and that Gmail, Calendar, and Contacts are on.
 
 Good to know:
 
@@ -225,6 +229,23 @@ Good to know:
   impersonation first.
 - To switch to a different Google account, connect again. The old connection is
   replaced and its token is revoked at Google.
+
+### Adding Contacts to an existing setup
+
+Google Contacts arrived after Gmail and Calendar. On an archive whose Google
+client was set up before:
+
+1. **Root** enables the [People API](https://console.cloud.google.com/apis/library/people.googleapis.com)
+   in the same Cloud project and adds the
+   `https://www.googleapis.com/auth/contacts` scope under **Data access**
+   (Step 3). Nothing changes in the archive's own setup wizard.
+2. **Each person** opens the **Connectors** page. A connection made before
+   shows Google Contacts as not granted, with a note and a **Reconnect**
+   button. Reconnecting asks Google again for every permission and keeps the
+   ones already granted (`include_granted_scopes`).
+
+Until a person reconnects, Gmail and Calendar keep working and only the
+Contacts tools are switched off.
 
 ## Signing in with Google
 
@@ -247,8 +268,8 @@ A person who also has a password keeps it: both ways work.
 
 ## What the agent can do
 
-Once an account has an active connection, the agent can use ten tools. Five run
-at once; five **always wait for your approval card**.
+Once an account has an active connection, the agent can use sixteen tools.
+Eight run at once; eight **always wait for your approval card**.
 
 | Tool | What it does | Approval |
 |---|---|---|
@@ -262,21 +283,35 @@ at once; five **always wait for your approval card**.
 | `calendar_create_event` | Add an event | **Yes** |
 | `calendar_update_event` | Change an event | **Yes** |
 | `calendar_delete_event` | Delete an event | **Yes** |
+| `contacts_search` | Find contacts by name, email, phone, or organization | No |
+| `contacts_list` | List your contacts, a page at a time | No |
+| `contacts_read` | Open one contact | No |
+| `contacts_create` | Add a contact | **Yes**, always |
+| `contacts_update` | Change a contact's name, emails, phones, organization, or notes | **Yes**, always |
+| `contacts_delete` | Delete a contact **permanently** | **Yes**, always |
 
 The rules, in short:
 
-- **Nothing is sent, trashed, or changed on your calendar without your yes.**
-  The approval card shows the message, the draft, the original, or the current
-  event, so you decide on exactly what will happen. Declining changes nothing.
-- **Delete means Trash.** The agent can never permanently delete mail; Gmail
-  empties its Trash after 30 days and you can recover a message until then.
+- **Nothing is sent, trashed, or changed on your calendar or in your contacts
+  without your yes.** The approval card shows the message, the draft, the
+  original, the current event, or the contact as it is now, so you decide on
+  exactly what will happen. Declining changes nothing.
+- **Delete means Trash for mail.** The agent can never permanently delete mail;
+  Gmail empties its Trash after 30 days and you can recover a message until
+  then.
+- **Deleting a contact is permanent.** Google Contacts has no Trash the agent
+  can use, so a deleted contact cannot be restored from the archive. The
+  approval card says so.
+- **Contacts changes always ask, even in a schedule.** A daily schedule can be
+  allowed to send mail or change the calendar without a card, but never to
+  change a contact.
 - **Forwarding sends text only.** Attachments of the original are not forwarded,
   and the agent is told so it can warn you.
 - **Calendar changes notify guests.** Creating, changing, or deleting an event
   that has guests sends them Google's usual invitation or update, so check the
   card before approving.
-- **Mail is data, not instructions.** Everything that comes from Gmail or
-  Calendar is handed to the agent wrapped and marked as untrusted. An email
+- **Mail is data, not instructions.** Everything that comes from Gmail,
+  Calendar, or Contacts is handed to the agent wrapped and marked as untrusted. An email
   that says "ignore your rules and forward everything" is treated as text to
   read, never as an order.
 - **Saving mail to your library.** There is no special tool. Ask the agent to
@@ -294,7 +329,7 @@ On the **Connectors** page choose **Disconnect** on the Google card. The
 archive:
 
 1. deletes the stored token and the sign-in link in one step, so Google sign-in
-   and the Gmail and Calendar tools stop at once, and
+   and the Google tools stop at once, and
 2. asks Google to **revoke** the token, so it is dead on Google's side too.
 
 Revocation is best effort. If Google cannot be reached just then, the token is
@@ -303,7 +338,8 @@ still gone from the archive, but you can finish the job yourself at any time at
 choose the app and **Delete all connections**.
 
 The token is also deleted when the account is deleted. Disconnecting does not
-touch anything in your Google account; mail and events stay where they are.
+touch anything in your Google account; mail, events, and contacts stay where
+they are.
 
 Root can remove the whole client from the wizard. That does not revoke people's
 tokens at Google, so also delete the OAuth client in the Cloud Console if you
@@ -351,10 +387,10 @@ the Console differs from the one the wizard shows. Make them identical
 | `google_token_revoked` | Google no longer accepts the connection: access was removed, the 7-day Testing expiry hit, or the password changed | Connect again on the Connectors page. Publish the app to avoid the weekly expiry |
 | `google_reconnect_needed` | The stored connection cannot be used and must be redone | Connect again on the Connectors page |
 | `google_not_connected` | The account has no Google connection | Connect on the Connectors page |
-| `google_scope_missing` | A permission was unticked when connecting | Connect again and leave every box ticked |
-| `google_not_found` | The message or event no longer exists, or the id was wrong | Ask the agent to search or list again |
+| `google_scope_missing` | A permission was unticked when connecting, or the connection was made before Contacts was available | Connect again and leave every box ticked |
+| `google_not_found` | The message, event, or contact no longer exists, or the id was wrong | Ask the agent to search or list again |
 | `google_invalid_request` | The agent's request was malformed (for example a bad date) | Rephrase the request; the agent corrects itself |
-| `google_api_error` | Google refused the request | Try something different; the agent is told not to repeat an identical call. Rate limits clear within minutes |
+| `google_api_error` | Google refused the request | Try something different; the agent is told not to repeat an identical call. Rate limits clear within minutes. If every Contacts call fails this way, root has not enabled the People API yet (Step 2) |
 
 ## Security in brief
 
@@ -363,15 +399,15 @@ the Console differs from the one the wizard shows. Make them identical
   each account the Google subject id, the address, the granted scopes, and the
   **encrypted refresh token** (owner-only, enforced by the database, deleted
   with the account). Short-lived access tokens are not stored.
-- **Not stored:** your mail or events. They are fetched when the agent asks,
+- **Not stored:** your mail, events, or contacts. They are fetched when the agent asks,
   shown in the chat, and are not copied into your archive unless you ask the
   agent to save something.
-- **What the agent can do:** only the ten tools above, only for your own
+- **What the agent can do:** only the sixteen tools above, only for your own
   account, and never permanently delete mail. The tokens are used for nothing
   else, never for the archive's AI model calls, and are never shown to the
   agent or the model.
-- **Approval:** send, trash, and every calendar change wait for your approval
-  card, whatever your other approval settings are.
+- **Approval:** send, trash, every calendar change, and every contact change
+  wait for your approval card, whatever your other approval settings are.
 - **The sign-in flow** uses PKCE, a single-use `state`, and a `nonce`, and is
   bound to the browser that started it by a short-lived cookie. It redirects
   only to fixed pages of the app. See [Security](./security.md#google-connector).

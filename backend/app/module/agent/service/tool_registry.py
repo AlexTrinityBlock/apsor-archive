@@ -545,7 +545,10 @@ class AgentToolRegistry:
             logger.warning("google availability lookup failed; withholding the Google tools")
             return dict.fromkeys(sorted(GOOGLE_TOOL_NAMES), REASON_NO_GOOGLE_CONNECTION)
         return google_tool_reasons(
-            availability.state, gmail=availability.gmail, calendar=availability.calendar
+            availability.state,
+            gmail=availability.gmail,
+            calendar=availability.calendar,
+            contacts=availability.contacts,
         )
 
     async def google_preview(self, name: str, arguments: Mapping[str, Any]) -> dict[str, Any]:
@@ -863,11 +866,12 @@ class AgentToolRegistry:
         approved: bool,
         started: float,
     ) -> ToolOutcome:
-        """Run a Gmail or Calendar tool outside the service scope.
+        """Run a Gmail, Calendar, or Contacts tool outside the service scope.
 
-        A send, a trash, or a calendar change runs only after the person
-        approved it; one that arrives here unapproved (a compaction turn, a
-        direct call) is refused before Google is asked anything.
+        A send, a trash, a calendar change, or a contact change runs only
+        after the person approved it; one that arrives here unapproved (a
+        compaction turn, a direct call) is refused before Google is asked
+        anything.
         """
         if self.google is None:
             return _google_unavailable(name, _elapsed_ms(started))

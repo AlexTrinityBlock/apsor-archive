@@ -876,8 +876,8 @@ sets it up in the app, on the **Connectors** page, with a setup wizard:
 
 The endpoints are `GET`, `PUT`, and `DELETE /api/v1/connectors/google/client`
 (root only). Each account then links its own Google account on the Connectors
-page. The scopes requested are `openid`, `email`, `gmail.modify`, and
-`calendar.events`. The full step-by-step guide, including the Google Cloud
+page. The scopes requested are `openid`, `email`, `gmail.modify`,
+`calendar.events`, and `contacts`. The full step-by-step guide, including the Google Cloud
 Console side, is [Google connector](./google.md).
 
 ### Frequently used prompts

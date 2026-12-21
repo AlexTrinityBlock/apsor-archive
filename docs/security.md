@@ -513,7 +513,7 @@ protected.
   the granted scopes, the **refresh token encrypted** with the same cipher, and
   a status. At most one per account. The token is never returned, logged, or
   shared, is deleted with the account (`ON DELETE CASCADE`), and is used only for
-  that account's own Gmail and Calendar tools, never for the archive's AI model
+  that account's own Gmail, Calendar, and Contacts tools, never for the archive's AI model
   calls. Access tokens are short-lived and are not stored. The model never sees
   a token. Root cannot read another account's connection through normal API
   queries, and the connection endpoints carry no secret.
@@ -535,15 +535,19 @@ protected.
   a redirect to a fixed internal page, with an error code from an allowlist, so
   it can never be an open redirect or reflect text from Google. A refresh token
   that a failed flow received is revoked at once. Sign-in asks only for `openid`
-  and `email`; linking asks for the Gmail and Calendar scopes as well.
+  and `email`; linking asks for the Gmail, Calendar, and Contacts scopes as
+  well, with `include_granted_scopes`, so a reconnect keeps earlier grants.
 - **Redirect URI** must be `https` (plain `http` only for `localhost`), end in
   exactly `/api/v1/connectors/google/callback`, and carry no query, fragment, or
   credentials.
 - **Agent tools.** The scopes are `gmail.modify` (read, organize, draft, send,
-  trash; **mail is never permanently deleted**, "delete" is Gmail's Trash) and
-  `calendar.events`. `gmail_send`, `gmail_trash`, and the three calendar writes
-  wait for the person's approval card, independent of any other approval
-  setting, and the card shows the message or event. The one exception is a
+  trash; **mail is never permanently deleted**, "delete" is Gmail's Trash),
+  `calendar.events`, and `contacts` (the People API; **a deleted contact is
+  gone for good**, Google keeps no copy). `gmail_send`, `gmail_trash`, the
+  three calendar writes, and the three contacts writes wait for the person's
+  approval card, independent of any other approval setting, and the card shows
+  the message, the event, or the contact as it is now. The contacts writes
+  always ask: no schedule can grant them. The one exception for the others is a
   daily schedule's per-action opt-ins (`agent_schedule.auto_approve`, empty by
   default): in runs that schedule started, each action it names runs without a
   card. The backend decides from the run's `origin = schedule` and
@@ -556,7 +560,7 @@ protected.
   untrusted mail with nobody watching, each opt-in is a deliberate owner choice
   with a visible warning
   ([agent](./agent.md#approvals-in-scheduled-runs)). Forwarding sends text only
-  and calendar writes notify guests. Calendar and mail content is wrapped as
+  and calendar writes notify guests. Calendar, mail, and contact content is wrapped as
   untrusted third-party data (`<google_result ... trust="untrusted">`), so a
   hostile email cannot give the agent orders; the approval gate is what limits
   the damage if the model is misled anyway. Attachments are listed, never opened.
@@ -567,7 +571,7 @@ protected.
   archive either way). A token Google reports as revoked or expired marks the
   connection for reconnecting and stops the tools. Root removing the client
   stops sign-in and the tools but does not revoke tokens at Google.
-- **Not stored:** mail and events. They are fetched on demand and appear only in
+- **Not stored:** mail, events, and contacts. They are fetched on demand and appear only in
   the conversation, unless the person asks the agent to save something.
 
 Residual risk, as with MCP: a person who approves a message or event the model

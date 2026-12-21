@@ -712,7 +712,7 @@ Google 连接器**没有环境变量，也不在 `.env` 里配置**。root 在�
 2. root 把客户端 ID 与客户端密钥粘贴进向导。保存时会先**对 Google 的令牌端点做凭据测试**；除非 Google 接受这组凭据，否则什么都不会保存（`422 google_client_test_failed`）。
 3. 客户端存在数据库（`connector_oauth_client`），密钥以提供商密钥的加密方式加密。密钥绝不返回、也不会再显示：密钥框留空即保留已存储的。向导另有**启用**开关与移除客户端的方式。
 
-端点为 `GET`、`PUT` 与 `DELETE /api/v1/connectors/google/client`（仅限 root）。之后每个账号在连接器页面关联自己的 Google 账号。请求的范围是 `openid`、`email`、`gmail.modify` 与 `calendar.events`。包含 Google Cloud Console 一侧在内的完整分步指南，请见 [Google 连接器](./google.md)。
+端点为 `GET`、`PUT` 与 `DELETE /api/v1/connectors/google/client`（仅限 root）。之后每个账号在连接器页面关联自己的 Google 账号。请求的范围是 `openid`、`email`、`gmail.modify`、`calendar.events` 与 `contacts`。包含 Google Cloud Console 一侧在内的完整分步指南，请见 [Google 连接器](./google.md)。
 
 ### 常用提示词
 

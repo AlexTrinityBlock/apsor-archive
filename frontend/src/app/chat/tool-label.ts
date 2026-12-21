@@ -1,7 +1,10 @@
 import type { Translate, TranslationKey } from "../i18n";
 import type { ResourceMeta } from "./types";
 
-/** Gmail and Google Calendar tools (archive-tools-v44) read as plain actions. */
+/**
+ * Gmail and Google Calendar tools (archive-tools-v44) and Google Contacts
+ * tools (archive-tools-v47) read as plain actions.
+ */
 const GOOGLE_TOOL_LABELS: Readonly<Record<string, TranslationKey>> = {
   gmail_search: "chat.googleStep.gmail_search",
   gmail_read: "chat.googleStep.gmail_read",
@@ -13,6 +16,12 @@ const GOOGLE_TOOL_LABELS: Readonly<Record<string, TranslationKey>> = {
   calendar_create_event: "chat.googleStep.calendar_create_event",
   calendar_update_event: "chat.googleStep.calendar_update_event",
   calendar_delete_event: "chat.googleStep.calendar_delete_event",
+  contacts_search: "chat.googleStep.contacts_search",
+  contacts_list: "chat.googleStep.contacts_list",
+  contacts_read: "chat.googleStep.contacts_read",
+  contacts_create: "chat.googleStep.contacts_create",
+  contacts_update: "chat.googleStep.contacts_update",
+  contacts_delete: "chat.googleStep.contacts_delete",
 };
 
 /** `manage_schedule` (archive-tools-v45) reads as its action. */
