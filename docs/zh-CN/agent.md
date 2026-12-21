@@ -224,6 +224,7 @@ stateDiagram-v2
 | `trash` 的 `delete` / `restore` | `ask_before_trash` 开启时（`list` 与 `search` 从不询问） |
 | `mcp` 调用 | MCP Library 未把该工具设为 Allow |
 | `gmail_send`、`gmail_trash`、`calendar_create_event`、`calendar_update_event`、`calendar_delete_event` | 一律询问，除非是由 `auto_approve` 列出该操作的定时任务所启动的运行（[每日定时任务](#定时任务运行中的批准)） |
+| `contacts_create`、`contacts_update`、`contacts_delete` | 一律询问，在每次运行中（定时任务永远无法授予它们） |
 | `manage_schedule` | 仅在 `request_mail_calendar_writes: true` 时（整个请求一张卡片；用户勾选要授予的操作） |
 
 **在 `run_code` 之内。** 程序中需要批准的调用会暂停整个程序。它的解释器转储存储在批准行上（`sandbox_snapshot`，仅所有者，批准被处理或过期时清除），卡片会以平常的预览显示该嵌套调用。批准时会执行该调用，并带着结果在新的沙箱中恢复程序；拒绝时会在程序内以平常的拒绝文本引发 `PermissionError`。接着程序继续运行，直到结束（这会存储它的 `run_code` 结果），或在另一个调用上暂停（该调用会在同一处成为下一个批准）。暂停能在重启后保留。

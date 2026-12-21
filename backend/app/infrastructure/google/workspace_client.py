@@ -1,4 +1,4 @@
-"""Gmail and Google Calendar through the official ``google-api-python-client``.
+"""Gmail, Calendar, and Contacts through the official ``google-api-python-client``.
 
 Each call builds ``google.oauth2.credentials.Credentials`` from the account's
 refresh token and the deployment's client; ``google_auth_httplib2`` refreshes
@@ -24,6 +24,7 @@ from googleapiclient.errors import Error as GoogleApiClientError
 from googleapiclient.errors import HttpError
 
 from app.infrastructure.google.oauth_client import GOOGLE_TOKEN_URI
+from app.module.connector.domain.contacts_domain import PERSON_FIELDS
 from app.module.connector.domain.gmail_domain import SUMMARY_HEADERS, THREAD_HEADERS
 from app.module.connector.domain.google_domain import GoogleCredentials
 from app.module.connector.exception.domain_error import (
@@ -370,6 +371,96 @@ class GoogleWorkspaceClient:
             events.delete(calendarId=calendar_id, eventId=event_id, sendUpdates="all").execute()
 
         await self._run("calendar delete", call)
+
+    # -- Contacts (People API) ---------------------------------------------------
+
+    async def contacts_search(
+        self, credentials: GoogleCredentials, *, query: str, max_results: int
+    ) -> dict[str, Any]:
+        def call() -> dict[str, Any]:
+            people = self._service("people", "v1", credentials).people()
+
+            def search(text: str, size: int) -> dict[str, Any]:
+                return dict(
+                    people.searchContacts(
+                        query=text, pageSize=size, readMask=PERSON_FIELDS
+                    ).execute()
+                )
+
+            found = search(query, max_results)
+            if not found.get("results"):
+                # Google fills its search cache lazily: it documents one
+                # empty-query warmup request before a search can find anything.
+                search("", 1)
+                found = search(query, max_results)
+            return found
+
+        return await self._run("contacts search", call)
+
+    async def contacts_list(
+        self, credentials: GoogleCredentials, *, max_results: int, page_token: str | None
+    ) -> dict[str, Any]:
+        def call() -> dict[str, Any]:
+            connections = self._service("people", "v1", credentials).people().connections()
+            return dict(
+                connections.list(
+                    resourceName="people/me",
+                    pageSize=max_results,
+                    pageToken=page_token or None,
+                    personFields=PERSON_FIELDS,
+                    sortOrder="FIRST_NAME_ASCENDING",
+                ).execute()
+            )
+
+        return await self._run("contacts list", call)
+
+    async def contacts_get(
+        self, credentials: GoogleCredentials, resource_name: str
+    ) -> dict[str, Any]:
+        def call() -> dict[str, Any]:
+            people = self._service("people", "v1", credentials).people()
+            return dict(
+                people.get(resourceName=resource_name, personFields=PERSON_FIELDS).execute()
+            )
+
+        return await self._run("contacts get", call)
+
+    async def contacts_create(
+        self, credentials: GoogleCredentials, *, body: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        def call() -> dict[str, Any]:
+            people = self._service("people", "v1", credentials).people()
+            return dict(people.createContact(body=dict(body), personFields=PERSON_FIELDS).execute())
+
+        return await self._run("contacts create", call)
+
+    async def contacts_update(
+        self,
+        credentials: GoogleCredentials,
+        resource_name: str,
+        *,
+        body: Mapping[str, Any],
+        update_fields: Sequence[str],
+    ) -> dict[str, Any]:
+        def call() -> dict[str, Any]:
+            people = self._service("people", "v1", credentials).people()
+            return dict(
+                people.updateContact(
+                    resourceName=resource_name,
+                    body=dict(body),
+                    updatePersonFields=",".join(update_fields),
+                    personFields=PERSON_FIELDS,
+                ).execute()
+            )
+
+        return await self._run("contacts update", call)
+
+    async def contacts_delete(self, credentials: GoogleCredentials, resource_name: str) -> None:
+        def call() -> None:
+            people = self._service("people", "v1", credentials).people()
+            people.deleteContact(resourceName=resource_name).execute()
+
+        await self._run("contacts delete", call)
 
 
 __all__ = ["GoogleWorkspaceClient"]

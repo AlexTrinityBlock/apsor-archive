@@ -1703,7 +1703,7 @@ class AgentService:
         return reasons
 
     async def _unavailable_google_reasons(self, run_id: int) -> dict[str, str]:
-        """The Gmail and Calendar tools this account cannot use, once per run.
+        """The Google tools this account cannot use, once per run.
 
         Read in a short owner-scoped session through the tool registry; a
         registry without the Google port (a bare test service) withholds none
@@ -1719,12 +1719,23 @@ class AgentService:
         cache[run_id] = reasons
         return reasons
 
-    async def _google_preview(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
-        """The approval card of a Google action (what Google holds now, when readable)."""
+    async def _google_preview(
+        self, name: str, arguments: dict[str, Any]
+    ) -> tuple[dict[str, Any] | None, ToolOutcome | None]:
+        """The approval card of a Google action, or the error it would end with.
+
+        The card shows what Google holds now, when readable, and the inline
+        images a send embeds (resolved for the conversation's speaker).
+        """
         preview = getattr(self.tool_registry, "google_preview", None)
         if preview is None:
-            return google_static_preview(name, arguments)
-        result: dict[str, Any] = await preview(name, arguments)
+            return google_static_preview(name, arguments), None
+        turn = getattr(self, "_companion_turn", None)
+        result: tuple[dict[str, Any] | None, ToolOutcome | None] = await preview(
+            name,
+            arguments,
+            conversation_id=turn.conversation_id if turn is not None else None,
+        )
         return result
 
     async def _file_change_preview(
@@ -1806,7 +1817,9 @@ class AgentService:
             if doomed is not None:
                 return CallPlan(outcome=self._with_parameters_hint(call, doomed))
         elif call.name in GOOGLE_APPROVAL_TOOL_NAMES:
-            preview = await self._google_preview(call.name, arguments)
+            preview, doomed = await self._google_preview(call.name, arguments)
+            if doomed is not None:
+                return CallPlan(outcome=self._with_parameters_hint(call, doomed))
         elif call.name == SCHEDULE_TOOL_NAME:
             preview, doomed = await self._schedule_preview(arguments)
             if doomed is not None:

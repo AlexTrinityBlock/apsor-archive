@@ -70,6 +70,12 @@ GOOGLE_CALLS: list[tuple[str, dict[str, Any], str]] = [
     ("calendar_update_event", {"event_id": "e1", "location": "Clinic"}, "calendar_patch"),
     ("calendar_delete_event", {"event_id": "e1"}, "calendar_delete"),
 ]
+# Contacts writes are never a schedule grant (archive-tools-v47): they always ask.
+CONTACTS_CALLS: list[tuple[str, dict[str, Any], str]] = [
+    ("contacts_create", {"given_name": "Bo"}, "contacts_create"),
+    ("contacts_update", {"resource_name": "people/c1", "notes": "x"}, "contacts_update"),
+    ("contacts_delete", {"resource_name": "people/c1"}, "contacts_delete"),
+]
 
 
 # --- helpers ---------------------------------------------------------------------------------
@@ -686,6 +692,31 @@ def test_each_google_action_is_granted_on_its_own(
     assert _execute(client)
     assert _row(owner_engine, "agent_run", outcome.run_id)["status"] == "waiting"
     assert port not in workspace.names()
+
+
+@pytest.mark.parametrize(("name", "arguments", "port"), CONTACTS_CALLS)
+def test_a_schedule_run_always_asks_before_changing_a_contact(
+    client: TestClient,
+    owner_engine: Engine,
+    bus: InMemoryRunEventBus,
+    name: str,
+    arguments: dict[str, Any],
+    port: str,
+) -> None:
+    workspace = connect(client)
+    _, outcome, _ = _fired(
+        client,
+        owner_engine,
+        [tool_call_result(name, arguments, call_id="g1"), text_result("Done.")],
+        auto_approve=ALL_GRANTS,
+    )
+    assert _execute(client)
+    assert _row(owner_engine, "agent_run", outcome.run_id)["status"] == "waiting"
+    assert port not in workspace.names()
+    pending = client.get(f"{CONVERSATIONS}/{outcome.conversation_id}/approvals").json()
+    assert [item["tool_name"] for item in pending["resources"]] == [name]
+    refused = client.post(SCHEDULES, json={**DAILY, "auto_approve": [name]})
+    assert refused.status_code == 400 and refused.json()["error"] == "invalid_request"
 
 
 def test_grants_are_validated_normalized_and_cleared(client: TestClient) -> None:

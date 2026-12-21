@@ -358,7 +358,7 @@ def test_argument_contract() -> None:
 
 
 def test_v32_offers_text_edit_without_confirmation() -> None:
-    assert TOOLS_VERSION == "archive-tools-v46"
+    assert TOOLS_VERSION == "archive-tools-v48"
     for companion in (False, True):
         names = [item["function"]["name"] for item in tool_definitions(companion=companion)]
         assert "text_edit" in names

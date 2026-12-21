@@ -175,6 +175,7 @@ def test_link_asks_for_offline_access_and_stores_an_encrypted_token(
     assert connection["account_label"] == "person@example.com"
     assert connection["status"] == "active"
     assert connection["gmail_enabled"] and connection["calendar_enabled"]
+    assert connection["contacts_enabled"]
     assert REFRESH_TOKEN not in member.client.get(CONNECTORS).text
     with owner_engine.connect() as db:
         token = db.execute(

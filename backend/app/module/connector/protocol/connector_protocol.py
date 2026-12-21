@@ -161,7 +161,7 @@ class GoogleOAuthProtocol(Protocol):
 
 
 class GoogleWorkspaceProtocol(Protocol):
-    """Gmail and Calendar through ``google-api-python-client``; returns API JSON."""
+    """Gmail, Calendar, and Contacts through ``google-api-python-client``; returns API JSON."""
 
     async def gmail_search(
         self,
@@ -244,6 +244,33 @@ class GoogleWorkspaceProtocol(Protocol):
     async def calendar_delete(
         self, credentials: GoogleCredentials, *, calendar_id: str, event_id: str
     ) -> None: ...
+
+    async def contacts_search(
+        self, credentials: GoogleCredentials, *, query: str, max_results: int
+    ) -> dict[str, Any]: ...
+
+    async def contacts_list(
+        self, credentials: GoogleCredentials, *, max_results: int, page_token: str | None
+    ) -> dict[str, Any]: ...
+
+    async def contacts_get(
+        self, credentials: GoogleCredentials, resource_name: str
+    ) -> dict[str, Any]: ...
+
+    async def contacts_create(
+        self, credentials: GoogleCredentials, *, body: Mapping[str, Any]
+    ) -> dict[str, Any]: ...
+
+    async def contacts_update(
+        self,
+        credentials: GoogleCredentials,
+        resource_name: str,
+        *,
+        body: Mapping[str, Any],
+        update_fields: Sequence[str],
+    ) -> dict[str, Any]: ...
+
+    async def contacts_delete(self, credentials: GoogleCredentials, resource_name: str) -> None: ...
 
 
 @dataclass(frozen=True)

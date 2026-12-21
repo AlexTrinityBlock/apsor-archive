@@ -1,4 +1,4 @@
-"""Consumer-owned port for the agent's Gmail and Google Calendar tools.
+"""Consumer-owned port for the agent's Gmail, Google Calendar, and Contacts tools.
 
 The connector slice implements it (wired in ``dependencies.py``). Every method
 opens its own short owner-scoped transaction and talks to Google only after it
@@ -13,8 +13,13 @@ from app.module.connector.schema.google_agent_schema import (
     CalendarDeleteView,
     CalendarEventView,
     CalendarListView,
+    ContactDeleteView,
+    ContactListView,
+    ContactSearchView,
+    ContactView,
     GmailDraftPreview,
     GmailDraftView,
+    GmailInlineImage,
     GmailLabelsView,
     GmailMessageSummary,
     GmailMessageView,
@@ -47,6 +52,7 @@ class GoogleAgentToolsProtocol(Protocol):
         cc: Sequence[str] | None,
         reply_to_message_id: str | None,
         draft_id: str | None,
+        inline_images: Sequence[GmailInlineImage] = (),
     ) -> GmailDraftView: ...
 
     async def gmail_send(
@@ -60,6 +66,7 @@ class GoogleAgentToolsProtocol(Protocol):
         reply_to_message_id: str | None,
         forward_message_id: str | None,
         draft_id: str | None,
+        inline_images: Sequence[GmailInlineImage] = (),
     ) -> GmailSendView: ...
 
     async def gmail_modify(
@@ -113,6 +120,39 @@ class GoogleAgentToolsProtocol(Protocol):
     ) -> CalendarEventView: ...
 
     async def calendar_delete(self, *, calendar_id: str, event_id: str) -> CalendarDeleteView: ...
+
+    async def contacts_search(self, *, query: str, max_results: int) -> ContactSearchView: ...
+
+    async def contacts_list(
+        self, *, max_results: int, page_token: str | None
+    ) -> ContactListView: ...
+
+    async def contacts_read(self, resource_name: str) -> ContactView: ...
+
+    async def contacts_create(
+        self,
+        *,
+        given_name: str | None,
+        family_name: str | None,
+        emails: Sequence[str] | None,
+        phones: Sequence[str] | None,
+        organization: str | None,
+        notes: str | None,
+    ) -> ContactView: ...
+
+    async def contacts_update(
+        self,
+        resource_name: str,
+        *,
+        given_name: str | None,
+        family_name: str | None,
+        emails: Sequence[str] | None,
+        phones: Sequence[str] | None,
+        organization: str | None,
+        notes: str | None,
+    ) -> ContactView: ...
+
+    async def contacts_delete(self, resource_name: str) -> ContactDeleteView: ...
 
 
 __all__ = ["GoogleAgentToolsProtocol"]

@@ -28,6 +28,7 @@ import {
   connectionErrorKey,
   googleCardState,
   googleConnection,
+  needsContactsReconnect,
 } from "../google-setup";
 
 interface GoogleCardProps {
@@ -202,6 +203,7 @@ function Linked({
   const { connect, opening } = useConnect();
   const [confirming, setConfirming] = useState(false);
   const broken = connection.status === "error";
+  const contactsMissing = needsContactsReconnect(connection);
 
   const confirmDisconnect = async () => {
     try {
@@ -235,6 +237,7 @@ function Linked({
           <dd className="connector-card__services">
             <ServiceTick label={t("connectors.google.gmail")} on={connection.gmail_enabled} />
             <ServiceTick label={t("connectors.google.calendar")} on={connection.calendar_enabled} />
+            <ServiceTick label={t("connectors.google.contacts")} on={connection.contacts_enabled} />
           </dd>
         </div>
       </dl>
@@ -247,6 +250,12 @@ function Linked({
           </span>
         </p>
       ) : null}
+      {contactsMissing ? (
+        <p className="connector-card__note" role="status">
+          <Icon name="info" size={15} />
+          {t("connectors.google.contactsMissing")}
+        </p>
+      ) : null}
       {!configured ? (
         <p className="connector-card__note">
           <Icon name="info" size={15} />
@@ -254,7 +263,7 @@ function Linked({
         </p>
       ) : null}
       <div className="connector-card__actions">
-        {broken && configured ? (
+        {(broken || contactsMissing) && configured ? (
           <Button variant="primary" onClick={() => void connect()} disabled={opening}>
             <GoogleMark size={16} />
             {opening ? t("connectors.google.opening") : t("connectors.google.reconnect")}

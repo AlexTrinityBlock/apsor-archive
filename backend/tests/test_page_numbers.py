@@ -545,7 +545,7 @@ def _agent_outcome(arguments: dict[str, Any]) -> Any:
 
 def test_read_file_pages_in_every_conversation() -> None:
     # Tools are always the latest: no frozen version gates the page attributes.
-    assert TOOLS_VERSION == "archive-tools-v46"
+    assert TOOLS_VERSION == "archive-tools-v48"
     current = _agent_outcome({"chunk": 1})
     assert 'spans="1:0-17@p12 2:18-34@p12-13"' in current.content
     assert 'read_pages="12-13"' in current.content

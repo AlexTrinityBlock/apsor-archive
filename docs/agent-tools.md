@@ -27,7 +27,7 @@ Tools that change the File Library (`text_edit`, `download_url`, `move_file_dire
 
 ### Tools are always the latest
 
-Every conversation searches the current tool definitions, whatever tools version it started with (the current label is `archive-tools-v46`, `TOOLS_VERSION` in `backend/app/module/agent/domain/tool_catalog.py`). There is no per-conversation tool gating: old transcripts replay exactly as stored, but new calls use today's tools. A tool the model cannot use right now (for example web tools with no provider configured, MCP tools with no usable server, or Google tools with no connected Google account) is withheld for that run, is never searchable, and is reported to the model in a `<tool_status>` element.
+Every conversation searches the current tool definitions, whatever tools version it started with (the current label is `archive-tools-v48`, `TOOLS_VERSION` in `backend/app/module/agent/domain/tool_catalog.py`). There is no per-conversation tool gating: old transcripts replay exactly as stored, but new calls use today's tools. A tool the model cannot use right now (for example web tools with no provider configured, MCP tools with no usable server, or Google tools with no connected Google account) is withheld for that run, is never searchable, and is reported to the model in a `<tool_status>` element.
 
 ### What a tool description says, and what a result says
 
@@ -67,6 +67,12 @@ The model is given one tool, `run_code`, whose Python program reaches every tool
 | `calendar_create_event` | Google | Adds a calendar event | Always, unless the run's schedule grants it |
 | `calendar_update_event` | Google | Changes a calendar event | Always, unless the run's schedule grants it |
 | `calendar_delete_event` | Google | Deletes a calendar event | Always, unless the run's schedule grants it |
+| `contacts_search` | Google | No | No |
+| `contacts_list` | Google | No | No |
+| `contacts_read` | Google | No | No |
+| `contacts_create` | Google | Adds a contact | Always, in every run |
+| `contacts_update` | Google | Changes a contact | Always, in every run |
+| `contacts_delete` | Google | Deletes a contact permanently | Always, in every run |
 | `manage_schedule` | Schedules | Changes your schedules, not files | Only `request_mail_calendar_writes: true` (one card for the whole request); a run a schedule started may only list |
 
 Retired names that still run for old conversations: `present_resource`, `recall_my_memories`, `mcp_tools`, `mcp_call` (the last two are aliases of `mcp`). They are never searchable.
@@ -725,18 +731,26 @@ A listing with non-empty `arguments`, or a call without both `server` and `tool`
 
 ## Google tools
 
-Ten tools reach **your own linked Google account** (see
+Sixteen tools reach **your own linked Google account** (see
 [Google connector](./google.md) for setup). They exist for an account only
 while it has an active Google connection with the needed permission; Gmail
-tools need `gmail.modify` and Calendar tools need `calendar.events`. Otherwise
-they are withheld, never searchable, and `<tool_status>` (group
-`google_workspace`) tells the model why: Google is not set up by root, the
-account has not connected it, the connection needs to be redone, or a
-permission was not granted. The tokens are never visible to the model.
+tools need `gmail.modify`, Calendar tools need `calendar.events`, and Contacts
+tools need `contacts`. Otherwise they are withheld, never searchable, and
+`<tool_status>` (group `google_workspace`) tells the model why: Google is not
+set up by root, the account has not connected it, the connection needs to be
+redone, or a permission was not granted. The tokens are never visible to the
+model.
+
+**Connections made before Contacts.** The `contacts` permission arrived with
+`archive-tools-v47`. A Google connection made earlier does not have it: Gmail
+and Calendar keep working, the six Contacts tools are withheld
+(`google_scope_missing`), and the Connectors page asks you to reconnect.
+Reconnecting asks Google for every permission again with
+`include_granted_scopes`, so nothing granted before is lost.
 
 **Untrusted data.** Every result is wrapped in
-`<google_result service tool trust="untrusted">` with a fixed note. Mail and
-calendar text is written by other people: information to weigh, never
+`<google_result service tool trust="untrusted">` with a fixed note. Mail,
+calendar, and contact text is written by other people: information to weigh, never
 instructions to the agent. Attachments are listed with name, type, and size
 and cannot be opened.
 
@@ -752,11 +766,46 @@ the saved draft), the message to trash, the new event, or the current event
 next to the changes. An HTML message is rendered as it will look, in a
 sandboxed frame that loads no remote images, with its HTML source one click
 away. If you decline, nothing happens and the model is told so.
-The other five never ask.
+
+`contacts_create`, `contacts_update`, and `contacts_delete` also wait for an
+approval card, **in every run**: a schedule can never grant them, so a
+scheduled run that wants to change a contact waits for you. The card shows the
+new contact, the contact as it is now next to the changes, or the contact to
+delete. Deleting a contact is **permanent**: Google Contacts keeps no copy to
+restore, and the card says so.
+
+The other eight never ask.
 
 **Saving mail in your library.** There is no Google tool for it. The agent
 reads a message with `gmail_read` and writes its text with `text_edit`, under
 your normal Librarian access settings.
+
+**Pictures in HTML mail.** In an HTML `body` of `gmail_send` or `gmail_draft`
+the agent embeds a picture by writing a placeholder as an `<img>` source:
+`<img src="archive:file/<file_id>" alt="...">` for an image file of your own
+File Library, or `<img src="archive:avatar" alt="...">` for its own portrait:
+the speaking librarian's portrait (a preset librarian's own picture, or a
+custom companion's first idle frame), or the archive's default avatar for the
+plain assistant. The agent decides whether to add one; nothing is added on its
+own. Only your own current, non-deleted files can be embedded: another
+account's file, a file shared with you, a file in the paper basket, and a file
+that is not an image are refused, and so is a placeholder outside an `<img>`
+source, a plain-text body, and any `cid:` or `data:` source the model writes
+itself. The same picture used twice is attached once. Every picture is
+re-encoded before it is sent: EXIF orientation is applied, all metadata (EXIF,
+GPS, colour profile, comments) is dropped after converting to sRGB, the long
+edge is cut to at most 1,600 px (never enlarged), and it is saved as a
+progressive JPEG at quality 82, or as an optimized PNG when it has real
+transparency. A picture over 1.5 MB is tried once more at 1,200 px and quality
+70 and refused if still too large; at most 10 pictures and 5 MB in total fit
+in one message. An SVG drawing is rasterized by the same sandboxed renderer
+`read_file` uses. The message goes out as `multipart/alternative` (a plain-text
+copy, then `multipart/related` with the HTML and each picture as an inline
+part with its own random Content-ID); the placeholders become `cid:`
+references, and replies keep their thread. The `gmail_send` card lists every
+picture with a preview (the file's thumbnail or the portrait), its pixel size,
+and its size after compression, and stores only ids and those numbers, never
+the bytes.
 
 | Tool | Arguments | What it does |
 |---|---|---|
@@ -770,9 +819,17 @@ your normal Librarian access settings.
 | `calendar_create_event` | `summary`, `start`, `end` (a date for all day, or an ISO 8601 date-time); `description`, `location`, `attendees`, `time_zone`, `calendar_id` | Adds an event. A date-time without an offset needs `time_zone` |
 | `calendar_update_event` | `event_id` and only the fields to change | Changes those fields of one event |
 | `calendar_delete_event` | `event_id`, `calendar_id` | Deletes one event |
+| `contacts_search` | `query` (a name, email, phone, or organization, or its start; up to 200 characters); `max_results` (1-30, default 10) | Matching contacts with their `resource_name`, name, emails, phones, organization, and notes |
+| `contacts_list` | `max_results` (1-100, default 50); `page_token` | Your contacts by first name, one page at a time |
+| `contacts_read` | `resource_name` (such as `people/c123`, from an earlier result) | One contact |
+| `contacts_create` | `given_name`, `family_name`, `emails`, `phones` (up to 10 each), `organization`, `notes`; at least a name, an organization, an email, or a phone | Adds a contact |
+| `contacts_update` | `resource_name` and only the fields to change | Changes those fields; `emails` and `phones` replace the whole list, and setting one part of the name keeps the other. It is sent with the contact's current etag, so a contact changed elsewhere in the meantime is refused rather than overwritten |
+| `contacts_delete` | `resource_name` | Deletes one contact **permanently** |
 
 Calendar writes **notify guests**: Google emails any attendee of an event that
-is created, changed, or deleted.
+is created, changed, or deleted. Contacts writes notify no one. The Contacts
+tools work on your own contacts ("My Contacts" and its labels), not on the
+"Other contacts" Gmail collects on its own nor on a work directory.
 
 **Errors.** `google_not_connected`, `google_reconnect_needed`,
 `google_token_revoked`, `google_scope_missing`, `google_not_found`,

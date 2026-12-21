@@ -39,6 +39,7 @@ from app.module.agent.domain.librarian_access_domain import (
     LibrarianAccess,
     file_change_capability,
 )
+from app.module.agent.domain.mail_image_domain import MailImageError
 from app.module.agent.domain.memory_read_domain import MemoryItemRead
 from app.module.agent.domain.plot_spec_domain import (
     DEFAULT_PLOT_LIMITS,
@@ -144,6 +145,7 @@ from app.module.agent.service.file_approval import (
 )
 from app.module.agent.service.google_tools import approval_preview as google_approval_preview
 from app.module.agent.service.google_tools import google_run
+from app.module.agent.service.mail_image_service import MailImageService
 from app.module.agent.service.mcp_tools import mcp_run
 from app.module.agent.service.memory_read_tools import (
     memory_items_data,
@@ -234,6 +236,8 @@ from app.shared.text.windows import WINDOW_CHARS, WINDOW_OVERLAP_CHARS
 from app.shared.text_grep import GREP_MAX_MATCHES
 
 logger = logging.getLogger(__name__)
+# An inline image of an HTML mail that cannot be embedded (archive-tools-v48).
+MAIL_IMAGE_ERROR_CODE = "mail_image_invalid"
 
 ERROR_DETAIL_LIMIT = 500
 SOURCE_EXCERPT_LIMIT = 1_200
@@ -353,6 +357,7 @@ class AgentToolRegistry:
         mcp: McpAgentToolsProtocol | None = None,
         librarian_access: LibrarianAccessReaderProtocol | None = None,
         google: GoogleAgentToolsProtocol | None = None,
+        mail_images: MailImageService | None = None,
     ) -> None:
         self.service_scope = service_scope
         # Renders read_file image renditions; without it images stay text only.
@@ -368,6 +373,9 @@ class AgentToolRegistry:
         # MCP it opens its own short sessions, so Gmail and Calendar calls run
         # outside the tool service scope.
         self.google = google
+        # Resolves the inline-image placeholders of HTML mail (archive-tools-v48)
+        # in its own short owner sessions; without it a placeholder is refused.
+        self.mail_images = mail_images
 
     async def current_librarian_access(self) -> LibrarianAccess:
         """The account's switches now; a failed read asks, never skips approval."""
@@ -545,12 +553,36 @@ class AgentToolRegistry:
             logger.warning("google availability lookup failed; withholding the Google tools")
             return dict.fromkeys(sorted(GOOGLE_TOOL_NAMES), REASON_NO_GOOGLE_CONNECTION)
         return google_tool_reasons(
-            availability.state, gmail=availability.gmail, calendar=availability.calendar
+            availability.state,
+            gmail=availability.gmail,
+            calendar=availability.calendar,
+            contacts=availability.contacts,
         )
 
-    async def google_preview(self, name: str, arguments: Mapping[str, Any]) -> dict[str, Any]:
-        """The approval card of a Google action, enriched when Google can be read."""
-        return await google_approval_preview(name, arguments, self.google)
+    async def google_preview(
+        self,
+        name: str,
+        arguments: Mapping[str, Any],
+        *,
+        conversation_id: int | None = None,
+    ) -> tuple[dict[str, Any] | None, ToolOutcome | None]:
+        """The approval card of a Google action, or the error it would end with.
+
+        A send whose inline images cannot be embedded fails at once and never
+        asks; otherwise the card is enriched when Google can be read.
+        """
+        started = time.perf_counter()
+        try:
+            preview = await google_approval_preview(
+                name,
+                arguments,
+                self.google,
+                mail_images=self.mail_images,
+                conversation_id=conversation_id,
+            )
+        except MailImageError as exc:
+            return None, _error(name, MAIL_IMAGE_ERROR_CODE, str(exc), _elapsed_ms(started))
+        return preview, None
 
     async def schedule_preview(
         self,
@@ -730,7 +762,14 @@ class AgentToolRegistry:
                 )
             return await self._execute_mcp(name, parsed, max_chars, approved, started)
         if name in GOOGLE_TOOL_NAMES:
-            return await self._execute_google(name, parsed, max_chars, approved, started)
+            return await self._execute_google(
+                name,
+                parsed,
+                max_chars,
+                approved,
+                started,
+                conversation_id=companion.conversation_id if companion is not None else None,
+            )
         if (
             spec.requires_confirmation
             and not approved
@@ -862,12 +901,15 @@ class AgentToolRegistry:
         max_chars: int,
         approved: bool,
         started: float,
+        *,
+        conversation_id: int | None = None,
     ) -> ToolOutcome:
-        """Run a Gmail or Calendar tool outside the service scope.
+        """Run a Gmail, Calendar, or Contacts tool outside the service scope.
 
-        A send, a trash, or a calendar change runs only after the person
-        approved it; one that arrives here unapproved (a compaction turn, a
-        direct call) is refused before Google is asked anything.
+        A send, a trash, a calendar change, or a contact change runs only
+        after the person approved it; one that arrives here unapproved (a
+        compaction turn, a direct call) is refused before Google is asked
+        anything.
         """
         if self.google is None:
             return _google_unavailable(name, _elapsed_ms(started))
@@ -879,9 +921,17 @@ class AgentToolRegistry:
                 _elapsed_ms(started),
             )
         try:
-            content, data = await google_run(name, parsed, self.google)
+            content, data = await google_run(
+                name,
+                parsed,
+                self.google,
+                mail_images=self.mail_images,
+                conversation_id=conversation_id,
+            )
         except ConnectorError as exc:
             return _error(name, exc.code, str(exc), _elapsed_ms(started))
+        except MailImageError as exc:
+            return _error(name, MAIL_IMAGE_ERROR_CODE, str(exc), _elapsed_ms(started))
         except Exception:
             logger.exception("Agent tool %s failed", name)
             return _error(

@@ -10,12 +10,14 @@ They are read through system-scoped sessions and written only by the root-guarde
 settings routers; they never carry a ``user_id``.
 """
 
+import asyncio
 import logging
+import re
 from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
-from pathlib import PurePosixPath
+from pathlib import Path, PurePosixPath
 from typing import cast
 
 from fastapi import Depends, Request
@@ -41,13 +43,17 @@ from app.infrastructure.ai.user_models import (
     resolve_endpoint,
     slot_values,
 )
-from app.infrastructure.config.settings import Settings
+from app.infrastructure.config.settings import REPOSITORY_ROOT, Settings
 from app.infrastructure.database.session import Database, get_db_session
 from app.infrastructure.sandbox.monty_sandbox import MontyCodeSandbox, build_code_sandbox
 from app.module.agent.domain.agent_config_domain import AgentRuntimeConfig
 from app.module.agent.domain.chat_file_domain import MAX_CHAT_FILES_PER_MESSAGE
 from app.module.agent.domain.companion_persona_domain import CompanionPersona
 from app.module.agent.domain.librarian_access_domain import LibrarianAccess
+from app.module.agent.domain.mail_image_domain import (
+    MAX_SOURCE_BYTES as MAIL_IMAGE_MAX_SOURCE_BYTES,
+)
+from app.module.agent.domain.mail_image_domain import MailImageError
 from app.module.agent.domain.run_code_domain import CodeLimits
 from app.module.agent.domain.self_compaction_domain import SELF_COMPACTION_TIMEOUT_SECONDS
 from app.module.agent.domain.user_profile_domain import UserProfile, UserProfileCard
@@ -67,6 +73,7 @@ from app.module.agent.protocol.companion_protocol import (
     RelationshipFacts,
     SpeakerOverride,
 )
+from app.module.agent.protocol.mail_image_protocol import MailImageSource
 from app.module.agent.protocol.mcp_protocol import McpAgentToolsProtocol
 from app.module.agent.protocol.run_event_bus_protocol import (
     NullRunEventBus,
@@ -123,6 +130,7 @@ from app.module.agent.service.chat_upload_backfill import ChatUploadBackfill
 from app.module.agent.service.headless_run_executor import HeadlessRunExecutor
 from app.module.agent.service.history_message_service import AgentHistoryMessageService
 from app.module.agent.service.librarian_access_service import LibrarianAccessService
+from app.module.agent.service.mail_image_service import MailImageService
 from app.module.agent.service.run_attach_service import AgentRunAttachService
 from app.module.agent.service.saved_question_service import SavedQuestionService
 from app.module.agent.service.schedule_dispatcher import ScheduleDispatcher
@@ -145,6 +153,7 @@ from app.module.companion.dependencies import (
     build_lore_recall,
     build_policy_provider,
     build_story_config_provider,
+    read_companion_portrait,
     record_companion_run,
 )
 from app.module.companion.domain.story_domain import (
@@ -173,6 +182,7 @@ from app.module.knowledge.dependencies import (
 from app.module.knowledge.domain.provider_runtime_domain import ProviderConfig
 from app.module.knowledge.exception.domain_error import (
     FileThumbnailNotFoundError,
+    KnowledgeError,
 )
 from app.module.knowledge.protocol.embedding_quota_protocol import EmbeddingQuotaProtocol
 from app.module.knowledge.protocol.text_generator_protocol import TextGeneratorProtocol
@@ -199,7 +209,7 @@ from app.module.web_research.dependencies import build_web_research_service
 from app.shared.byte_stream import StreamLimitExceeded, iterate_bytes
 from app.shared.cpu_runner import state_cpu_runner
 from app.shared.spooled_file import SpooledFile, spool_stream
-from app.shared.svg_render import SvgRendering
+from app.shared.svg_render import SVG_SOURCE_MAX_BYTES, SvgRendering
 
 logger = logging.getLogger(__name__)
 
@@ -760,6 +770,138 @@ class _FileImageReader:
     async def original_hash(self, file_id: int) -> str:
         original = await self.file_service.get_original(file_id)
         return original.content_hash
+
+
+# The archive's default avatar (the plain assistant's portrait) and each preset
+# librarian's own portrait, as the SPA serves them. The built bundle is tried
+# first (the container image), then the source tree (development and tests).
+DEFAULT_AVATAR_ASSET = "icon-512.png"
+PRESET_PORTRAIT_ASSET = "companions/{preset}/portrait.avif"
+_PRESET_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,47}$")
+_CUSTOM_ID = re.compile(r"^[1-9][0-9]{0,17}$")
+
+
+class _MailImageSource:
+    """Read the pictures an HTML mail embeds, each in a short owner session.
+
+    A library image is resolved through the owner's file service: only the
+    account's own published or reserved, non-deleted files count, so another
+    account's file and a shared-with-me file are simply not found (shared
+    files are never embedded). The avatar is the portrait of whoever speaks in
+    the conversation now: a preset librarian's own portrait, a custom
+    companion's first idle frame, or the archive's default avatar for the
+    plain assistant.
+    """
+
+    def __init__(self, state: State, *, user_id: int, role: str) -> None:
+        self.state = state
+        self.database = cast(Database, state.db)
+        self.user_id = user_id
+        self.role = role
+
+    def _asset_dirs(self) -> list[Path]:
+        settings = getattr(self.state, "settings", None)
+        dirs = [REPOSITORY_ROOT / "frontend" / "public"]
+        if isinstance(settings, Settings):
+            dirs.insert(0, settings.static_dir)
+        override = getattr(self.state, "mail_avatar_asset_dir", None)
+        if isinstance(override, Path):
+            dirs.insert(0, override)
+        return dirs
+
+    async def _asset(self, relative: str) -> bytes | None:
+        for directory in self._asset_dirs():
+            path = directory / relative
+            if await asyncio.to_thread(path.is_file):
+                return await asyncio.to_thread(path.read_bytes)
+        return None
+
+    async def library_image(self, file_id: int) -> MailImageSource:
+        missing = MailImageError(
+            f"File {file_id} is not in the person's File Library (or it is in the paper "
+            "basket). Only the person's own image files can be embedded; find the file "
+            "id with a library search or listing."
+        )
+        try:
+            async with self.database.user_session(self.user_id, self.role) as session:
+                file_service = await build_file_service(self.state, session, user_id=self.user_id)
+                briefs = await file_service.file_briefs([file_id])
+                if not briefs:
+                    raise missing
+                brief = briefs[0]
+                mime_type = (brief.mime_type or "").lower()
+                svg = mime_type == "image/svg+xml" or brief.file_name.lower().endswith(".svg")
+                if not (mime_type.startswith("image/") or svg):
+                    raise MailImageError(
+                        f"File {file_id} ({brief.file_name}) is {mime_type or 'not an image'}; "
+                        "only image files can be embedded in a message."
+                    )
+                limit = SVG_SOURCE_MAX_BYTES if svg else MAIL_IMAGE_MAX_SOURCE_BYTES
+                reader = _FileImageReader(file_service)
+                async with reader.spool_original(file_id, max_bytes=limit) as spooled:
+                    data = await asyncio.to_thread(spooled.path.read_bytes)
+        except ToolImageRenderError:
+            raise MailImageError(f"File {file_id} is too large to embed in a message.") from None
+        except KnowledgeError:
+            raise missing from None
+        return MailImageSource(
+            data=data,
+            file_name=brief.file_name,
+            svg=svg,
+            card={"kind": "file", "file_id": file_id, "file_name": brief.file_name},
+        )
+
+    async def avatar(self, conversation_id: int | None) -> MailImageSource:
+        current: dict[str, str] | None = None
+        portrait: tuple[bytes, str, int, str] | None = None
+        if conversation_id is not None:
+            async with self.database.user_session(self.user_id, self.role) as session:
+                current = await CompanionContextRepository(session, self.user_id).current(
+                    conversation_id
+                )
+                kind, _, reference = (current or {}).get("ref", "").partition(":")
+                if kind == "custom" and _CUSTOM_ID.fullmatch(reference):
+                    portrait = await read_companion_portrait(
+                        self.state, session, user_id=self.user_id, companion_id=int(reference)
+                    )
+        ref = (current or {}).get("ref", "")
+        name = (current or {}).get("name", "") or ref
+        kind, _, reference = ref.partition(":")
+        if kind == "preset" and _PRESET_ID.fullmatch(reference):
+            data = await self._asset(PRESET_PORTRAIT_ASSET.format(preset=reference))
+            if data is not None:
+                return MailImageSource(
+                    data=data,
+                    file_name=name or reference,
+                    card={
+                        "kind": "avatar",
+                        "source": "preset",
+                        "preset_id": reference,
+                        "name": name,
+                    },
+                )
+        if portrait is not None:
+            data, companion_name, frame_id, version = portrait
+            return MailImageSource(
+                data=data,
+                file_name=companion_name,
+                card={
+                    "kind": "avatar",
+                    "source": "custom",
+                    "companion_id": int(reference),
+                    "frame_id": frame_id,
+                    "version": version,
+                    "name": companion_name,
+                },
+            )
+        data = await self._asset(DEFAULT_AVATAR_ASSET)
+        if data is None:
+            raise MailImageError("The archive's avatar picture is not available here.")
+        return MailImageSource(
+            data=data,
+            file_name="avatar",
+            card={"kind": "avatar", "source": "default", "name": ""},
+        )
 
 
 class _ChatFileCatalog:
@@ -1345,9 +1487,15 @@ def build_agent_service(
         # The account's own "ask before" switches, read when a file change is
         # about to run, so a change in Settings applies to the next call.
         librarian_access=_LibrarianAccessReader(database, user_id=user_id, role=role),
-        # The account's own linked Google account (Gmail and Calendar); it
+        # The account's own linked Google account (Gmail, Calendar, Contacts); it
         # opens its own short owner-scoped sessions like the MCP Library.
         google=build_google_agent_service(state, user_id=user_id, role=role),
+        # Inline images of HTML mail: the person's own library images and the
+        # speaker's portrait, read in short owner sessions (archive-tools-v48).
+        mail_images=MailImageService(
+            _MailImageSource(state, user_id=user_id, role=role),
+            svg_renderer=_SvgRenderer(),
+        ),
     )
     companion_observer = _CompanionRunObserver(
         database,

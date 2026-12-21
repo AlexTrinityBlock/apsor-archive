@@ -52,6 +52,9 @@ class ConnectorConnectionSchema(BaseModel):
     connected_at: datetime
     gmail_enabled: bool
     calendar_enabled: bool
+    # False on a connection made before Contacts was asked for: reconnecting
+    # Google grants it (archive-tools-v47).
+    contacts_enabled: bool
 
 
 class ConnectorListSchema(BaseModel):

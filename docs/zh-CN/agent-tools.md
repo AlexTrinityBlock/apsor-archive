@@ -26,7 +26,7 @@
 
 ### 工具永远是最新版
 
-每个对话搜索的都是当前的工具定义，无论它是以哪个工具版本开始的（当前标签为 `archive-tools-v46`，即 `backend/app/module/agent/domain/tool_catalog.py` 中的 `TOOLS_VERSION`）。没有按对话的工具限制：旧的对话记录按原样重放，但新的调用使用今天的工具。模型此刻无法使用的工具（例如没有配置供应商时的网络工具，没有可用服务器时的 MCP 工具，或没有关联 Google 账号时的 Google 工具）会在该次运行中被隐藏、绝不会被搜索到，并以 `<tool_status>` 元素告知模型。
+每个对话搜索的都是当前的工具定义，无论它是以哪个工具版本开始的（当前标签为 `archive-tools-v48`，即 `backend/app/module/agent/domain/tool_catalog.py` 中的 `TOOLS_VERSION`）。没有按对话的工具限制：旧的对话记录按原样重放，但新的调用使用今天的工具。模型此刻无法使用的工具（例如没有配置供应商时的网络工具，没有可用服务器时的 MCP 工具，或没有关联 Google 账号时的 Google 工具）会在该次运行中被隐藏、绝不会被搜索到，并以 `<tool_status>` 元素告知模型。
 
 ### 工具说明写什么，结果写什么
 
@@ -66,6 +66,12 @@
 | `calendar_create_event` | Google | 添加日历活动 | 一律询问，除非该次运行的定时任务授予它 |
 | `calendar_update_event` | Google | 更改日历活动 | 一律询问，除非该次运行的定时任务授予它 |
 | `calendar_delete_event` | Google | 删除日历活动 | 一律询问，除非该次运行的定时任务授予它 |
+| `contacts_search` | Google | 否 | 否 |
+| `contacts_list` | Google | 否 | 否 |
+| `contacts_read` | Google | 否 | 否 |
+| `contacts_create` | Google | 添加联系人 | 一律询问，在每次运行中 |
+| `contacts_update` | Google | 更改联系人 | 一律询问，在每次运行中 |
+| `contacts_delete` | Google | 永久删除联系人 | 一律询问，在每次运行中 |
 | `manage_schedule` | 定时任务 | 更改你的定时任务，不更改文件 | 只有 `request_mail_calendar_writes: true` 会（整个请求一张卡片）；定时任务启动的运行只能列出 |
 
 旧对话仍可执行的已淘汰名称：`present_resource`、`recall_my_memories`、`mcp_tools`、`mcp_call`（后两者是 `mcp` 的别名）。它们绝不会被搜索到。
@@ -723,13 +729,21 @@
 
 ## Google 工具
 
-十个工具可访问**你自己已关联的 Google 账号**（设置请见 [Google 连接器](./google.md)）。只有账号具有有效的 Google 连接且获得所需权限时，这些工具才存在；Gmail 工具需要 `gmail.modify`，日历工具需要 `calendar.events`。否则它们会被隐藏、无法被搜索，并由 `<tool_status>`（分组 `google_workspace`）告知模型原因：root 尚未设置 Google、账号尚未连接、连接需要重做，或某项权限未被授予。模型永远看不到令牌。
+十六个工具可访问**你自己已关联的 Google 账号**（设置请见 [Google 连接器](./google.md)）。只有账号具有有效的 Google 连接且获得所需权限时，这些工具才存在；Gmail 工具需要 `gmail.modify`，日历工具需要 `calendar.events`，通讯录工具需要 `contacts`。否则它们会被隐藏、无法被搜索，并由 `<tool_status>`（分组 `google_workspace`）告知模型原因：root 尚未设置 Google、账号尚未连接、连接需要重做，或某项权限未被授予。模型永远看不到令牌。
 
-**不可信的数据。**每个结果都被包在 `<google_result service tool trust="untrusted">` 中，并附一条固定说明。邮件与日历文本是他人写的：是要权衡的信息，绝不是给代理的指令。附件只会列出名称、类型与大小，无法打开。
+**在通讯录推出之前建立的连接。**`contacts` 权限随 `archive-tools-v47` 推出。较早建立的 Google 连接没有这项权限：Gmail 与日历照常运作，六个通讯录工具会被隐藏（`google_scope_missing`），连接器页面会请你重新连接。重新连接时会以 `include_granted_scopes` 再次向 Google 请求所有权限，因此之前授予的权限都不会丢失。
 
-**批准。**`gmail_send`、`gmail_trash`、`calendar_create_event`、`calendar_update_event` 与 `calendar_delete_event` 会等待批准卡片，不论你其他批准开关如何设置。唯一的例外是由授予该操作的每日定时任务所启动的运行（五个操作各自在定时任务的 `auto_approve` 中单独授予）：在那里它不经卡片直接执行，其结果带有 `auto_approved: "schedule"`（[档案馆代理](./agent.md#定时任务运行中的批准)）。卡片会显示将发生的事：要发送的邮件（回复或转发时附上原信，或显示已存的草稿）、要移入废纸篓的邮件、新活动，或当前的活动与其变更。HTML 邮件会在不加载外部图片的沙箱框架中，按发送后的样子显示，点一下即可查看 HTML 源代码。你拒绝的话什么都不会发生，模型也会被告知。其他五个从不询问。
+**不可信的数据。**每个结果都被包在 `<google_result service tool trust="untrusted">` 中，并附一条固定说明。邮件、日历与联系人文本是他人写的：是要权衡的信息，绝不是给代理的指令。附件只会列出名称、类型与大小，无法打开。
+
+**批准。**`gmail_send`、`gmail_trash`、`calendar_create_event`、`calendar_update_event` 与 `calendar_delete_event` 会等待批准卡片，不论你其他批准开关如何设置。唯一的例外是由授予该操作的每日定时任务所启动的运行（五个操作各自在定时任务的 `auto_approve` 中单独授予）：在那里它不经卡片直接执行，其结果带有 `auto_approved: "schedule"`（[档案馆代理](./agent.md#定时任务运行中的批准)）。卡片会显示将发生的事：要发送的邮件（回复或转发时附上原信，或显示已存的草稿）、要移入废纸篓的邮件、新活动，或当前的活动与其变更。HTML 邮件会在不加载外部图片的沙箱框架中，按发送后的样子显示，点一下即可查看 HTML 源代码。你拒绝的话什么都不会发生，模型也会被告知。
+
+`contacts_create`、`contacts_update` 与 `contacts_delete` 也会等待批准卡片，**在每次运行中都是如此**：定时任务永远无法授予它们，因此想更改联系人的定时运行会等你处理。卡片会显示新联系人、联系人当前的样子与其变更，或要删除的联系人。删除联系人是**永久的**：Google 通讯录不会保留可恢复的副本，卡片也会说明这一点。
+
+其他八个从不询问。
 
 **把邮件存进你的文件库。**没有专用的 Google 工具。代理以 `gmail_read` 读取邮件，再以 `text_edit` 写入文本，并遵守你一般的馆员访问设置。
+
+**HTML 邮件中的图片。**在 `gmail_send` 或 `gmail_draft` 的 HTML `body` 中，代理把占位符写成 `<img>` 的来源来内嵌图片：`<img src="archive:file/<file_id>" alt="...">` 是你自己文件库中的一个图片文件，`<img src="archive:avatar" alt="...">` 是它自己的肖像：正在说话的馆员的肖像（预设馆员自己的图，或自定义伙伴的第一张待机帧），普通助理则是 Apsor Archive 的默认头像。要不要加由代理决定；不会自动加上任何图片。只有你自己当前、未删除的文件可以内嵌：其他账号的文件、共享给你的文件、纸篓中的文件，以及不是图片的文件都会被拒绝；放在 `<img>` 来源以外的占位符、纯文本正文，以及模型自己写的任何 `cid:` 或 `data:` 来源也一样。同一张图用两次只附加一次。每张图在发送前都会重新编码：应用 EXIF 方向，转成 sRGB 后移除所有元数据（EXIF、GPS、色彩配置文件、注释），长边缩到最多 1,600 px（绝不放大），并存成质量 82 的渐进式 JPEG；具有真正透明度的图则存成优化的 PNG。超过 1.5 MB 的图会再以 1,200 px、质量 70 试一次，仍太大就拒绝；一封邮件最多 10 张、合计 5 MB。SVG 图会由 `read_file` 使用的同一个沙箱渲染器栅格化。邮件以 `multipart/alternative` 发送（先是纯文本副本，再是 `multipart/related`，包含 HTML 与每张图片，各为带有自己随机 Content-ID 的内嵌部分）；占位符会变成 `cid:` 引用，回复会保留在原会话中。`gmail_send` 的卡片会列出每张图片的预览（文件的缩略图或肖像）、像素尺寸与压缩后的大小，且只存储 id 与这些数字，绝不存储字节。
 
 | 工具 | 参数 | 作用 |
 |---|---|---|
@@ -743,8 +757,14 @@
 | `calendar_create_event` | `summary`、`start`、`end`（全天活动用日期，或 ISO 8601 日期时间）；`description`、`location`、`attendees`、`time_zone`、`calendar_id` | 添加活动。没有偏移量的日期时间需要 `time_zone` |
 | `calendar_update_event` | `event_id` 与只要更改的字段 | 更改一个活动的那些字段 |
 | `calendar_delete_event` | `event_id`、`calendar_id` | 删除一个活动 |
+| `contacts_search` | `query`（姓名、电子邮件、电话或组织，或其开头；最多 200 字符）；`max_results`（1-30，默认 10） | 符合的联系人，附 `resource_name`、姓名、电子邮件、电话、组织与备注 |
+| `contacts_list` | `max_results`（1-100，默认 50）；`page_token` | 一次一页，按名字列出你的联系人 |
+| `contacts_read` | `resource_name`（例如 `people/c123`，来自先前的结果） | 一位联系人 |
+| `contacts_create` | `given_name`、`family_name`、`emails`、`phones`（各最多 10 个）、`organization`、`notes`；至少要有姓名、组织、电子邮件或电话之一 | 添加联系人 |
+| `contacts_update` | `resource_name` 与只要更改的字段 | 更改那些字段；`emails` 与 `phones` 会替换整个列表，只设置姓名的一部分时会保留另一部分。请求会附上联系人当前的 etag，因此期间在别处被更改过的联系人会被拒绝，而不会被覆盖 |
+| `contacts_delete` | `resource_name` | **永久**删除一位联系人 |
 
-日历写入会**通知嘉宾**：创建、更改或删除活动时，Google 会向任何与会者发送邮件。
+日历写入会**通知嘉宾**：创建、更改或删除活动时，Google 会向任何与会者发送邮件。通讯录写入不会通知任何人。通讯录工具作用于你自己的联系人（“我的联系人”及其标签），不包括 Gmail 自行收集的“其他联系人”，也不包括工作目录。
 
 **错误。**`google_not_connected`、`google_reconnect_needed`、`google_token_revoked`、`google_scope_missing`、`google_not_found`、`google_invalid_request` 与 `google_api_error`。每个结果都会说明发生了什么、用户能怎么做（通常是在连接器页面重新连接）。代码与解法请见 [Google 连接器：故障排查](./google.md#故障排查)。
 

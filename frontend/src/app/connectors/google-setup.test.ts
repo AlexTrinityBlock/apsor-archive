@@ -10,6 +10,7 @@ import {
   googleCardState,
   googleRedirectUri,
   isPlausibleClientId,
+  needsContactsReconnect,
   needsHttps,
 } from "./google-setup";
 
@@ -22,6 +23,7 @@ const connection = {
   connected_at: "2026-12-19T10:00:00Z",
   gmail_enabled: true,
   calendar_enabled: true,
+  contacts_enabled: true,
 };
 
 function list(partial: Partial<ConnectorListSchema>): ConnectorListSchema {
@@ -112,5 +114,15 @@ describe("isPlausibleClientId", () => {
     expect(isPlausibleClientId("1234-abc.apps.googleusercontent.com")).toBe(true);
     expect(isPlausibleClientId("bad id")).toBe(false);
     expect(isPlausibleClientId("")).toBe(false);
+  });
+});
+
+describe("needsContactsReconnect", () => {
+  test("only a working connection without the contacts scope asks to reconnect", () => {
+    expect(needsContactsReconnect(connection)).toBe(false);
+    expect(needsContactsReconnect({ ...connection, contacts_enabled: false })).toBe(true);
+    expect(
+      needsContactsReconnect({ ...connection, contacts_enabled: false, status: "error" }),
+    ).toBe(false);
   });
 });

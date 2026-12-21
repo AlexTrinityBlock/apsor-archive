@@ -6,10 +6,14 @@ import { useI18n, type TranslationKey } from "../../i18n";
 import { SandboxedFrame } from "../../viewer/component/SandboxedFrame";
 import type { AgentApprovalSchema } from "../../generated-apis-types/schemas";
 import {
+  contactRows,
   eventRows,
   readGooglePreview,
+  type ContactField,
+  type ContactPreview,
   type EventField,
   type EventPreview,
+  type InlineImage,
   type MailSummary,
   type SendPreview,
   type TrashPreview,
@@ -72,6 +76,27 @@ const ACTION_COPY: Readonly<Record<string, ActionCopy>> = {
     approve: "chat.approval.google.approveDelete",
     risk: "chat.approval.google.riskDelete",
   },
+  contacts_create: {
+    icon: "user",
+    eyebrow: "chat.approval.google.contacts",
+    title: "chat.approval.google.contactCreateTitle",
+    approve: "chat.approval.google.approveContactCreate",
+    risk: "chat.approval.google.riskContactCreate",
+  },
+  contacts_update: {
+    icon: "user",
+    eyebrow: "chat.approval.google.contacts",
+    title: "chat.approval.google.contactUpdateTitle",
+    approve: "chat.approval.google.approveContactUpdate",
+    risk: "chat.approval.google.riskContactUpdate",
+  },
+  contacts_delete: {
+    icon: "user",
+    eyebrow: "chat.approval.google.contacts",
+    title: "chat.approval.google.contactDeleteTitle",
+    approve: "chat.approval.google.approveContactDelete",
+    risk: "chat.approval.google.riskContactDelete",
+  },
 };
 
 const FALLBACK_COPY: ActionCopy = {
@@ -90,10 +115,19 @@ const FIELD_KEYS: Readonly<Record<EventField, TranslationKey>> = {
   description: "chat.approval.google.fieldNotes",
 };
 
+const CONTACT_FIELD_KEYS: Readonly<Record<ContactField, TranslationKey>> = {
+  name: "chat.approval.google.fieldName",
+  emails: "chat.approval.google.fieldEmails",
+  phones: "chat.approval.google.fieldPhones",
+  organization: "chat.approval.google.fieldOrganization",
+  notes: "chat.approval.google.fieldNotes",
+};
+
 /**
- * A Gmail or Google Calendar action waiting for the person: who the mail goes
- * to and what it says, which message goes to Trash, or the event as it is now
- * beside the proposed change. All mail and event text is shown verbatim.
+ * A Gmail, Google Calendar, or Google Contacts action waiting for the person:
+ * who the mail goes to and what it says, which message goes to Trash, or the
+ * event or contact as it is now beside the proposed change. All mail, event,
+ * and contact text is shown verbatim.
  */
 export function GoogleApprovalCard({
   approval,
@@ -129,6 +163,7 @@ export function GoogleApprovalCard({
       {detail?.kind === "send" ? <SendBody preview={detail} /> : null}
       {detail?.kind === "trash" ? <TrashBody preview={detail} /> : null}
       {detail?.kind === "event" ? <EventBody preview={detail} /> : null}
+      {detail?.kind === "contact" ? <ContactBody preview={detail} /> : null}
 
       {preview.incomplete ? (
         <p className="chat-approval__count">{t("chat.approval.google.incomplete")}</p>
@@ -249,8 +284,73 @@ function SendBody({ preview }: { readonly preview: SendPreview }) {
               {tp("chat.approval.google.bodyTruncated", preview.bodyChars)}
             </p>
           ) : null}
+          {draft === null && preview.inlineImages.length > 0 ? (
+            <InlineImages images={preview.inlineImages} totalBytes={preview.inlineBytes} />
+          ) : null}
         </>
       )}
+    </div>
+  );
+}
+
+/**
+ * The pictures the HTML embeds, exactly the ones that will be sent: each
+ * library image through its owner thumbnail, the avatar as its portrait,
+ * with the size each has after compression.
+ */
+function InlineImages({
+  images,
+  totalBytes,
+}: {
+  readonly images: readonly InlineImage[];
+  readonly totalBytes: number;
+}) {
+  const { t, tp, formatBytes } = useI18n();
+  return (
+    <div className="chat-google__images">
+      <p className="chat-approval__label">
+        {tp("chat.approval.google.inlineImages", images.length, { size: formatBytes(totalBytes) })}
+      </p>
+      <ul className="chat-google__image-list">
+        {images.map((image, index) => {
+          let name = image.name;
+          if (image.kind === "avatar") {
+            name = image.name
+              ? t("chat.approval.google.inlineAvatarOf", { name: image.name })
+              : t("chat.approval.google.inlineAvatarDefault");
+          }
+          return (
+            <li key={`${image.kind}-${index}`} className="chat-google__image">
+              {image.previewUrl ? (
+                <img
+                  src={image.previewUrl}
+                  alt={t("chat.approval.google.inlineImageAlt", { name })}
+                  width={56}
+                  height={56}
+                  loading="lazy"
+                  decoding="async"
+                />
+              ) : (
+                <span className="chat-google__image-blank" aria-hidden="true">
+                  <Icon name="info" size={14} />
+                </span>
+              )}
+              <span className="chat-google__image-text">
+                <span className="chat-google__image-name">{name}</span>
+                <span className="chat-google__image-size">
+                  {image.width !== null && image.height !== null
+                    ? t("chat.approval.google.inlineImageSize", {
+                        width: image.width,
+                        height: image.height,
+                        size: formatBytes(image.sizeBytes),
+                      })
+                    : formatBytes(image.sizeBytes)}
+                </span>
+              </span>
+            </li>
+          );
+        })}
+      </ul>
     </div>
   );
 }
@@ -360,6 +460,67 @@ function EventBody({ preview }: { readonly preview: EventPreview }) {
           ) : null,
         )}
       </dl>
+    </div>
+  );
+}
+
+/** "Now" struck through beside "After", the way an update card shows a change. */
+function Change({ current, next }: { readonly current: string | null; readonly next: string | null }) {
+  const { t } = useI18n();
+  return (
+    <>
+      <span className="chat-google__change">
+        <span className="chat-google__tag">{t("chat.approval.google.current")}</span>
+        <del>{current ?? <span className="chat-google__empty">—</span>}</del>
+      </span>
+      <span className="chat-google__change is-new">
+        <span className="chat-google__tag">{t("chat.approval.google.new")}</span>
+        <ins>{next ?? <span className="chat-google__empty">—</span>}</ins>
+        <span className="visually-hidden">{t("chat.approval.google.changed")}</span>
+      </span>
+    </>
+  );
+}
+
+function ContactBody({ preview }: { readonly preview: ContactPreview }) {
+  const { t } = useI18n();
+  const rows = contactRows(preview);
+  const unknown =
+    preview.action !== "create" && preview.current === null ? (
+      <p className="chat-approval__count">{t("chat.approval.google.contactUnknown")}</p>
+    ) : null;
+  if (rows.length === 0) {
+    return (
+      <div className="chat-google">
+        <dl className="chat-google__fields">
+          <Field label={t("chat.approval.google.contactId")}>
+            <code>{preview.resourceName ?? "?"}</code>
+          </Field>
+        </dl>
+        {unknown}
+      </div>
+    );
+  }
+  return (
+    <div className="chat-google">
+      <dl className={`chat-google__fields${preview.action === "update" ? " chat-google__diff" : ""}`}>
+        {rows.map((row) => {
+          const value = preview.action === "delete" ? row.current : row.next;
+          if (preview.action !== "update" && !value) {
+            return null;
+          }
+          return (
+            <Field key={row.field} label={t(CONTACT_FIELD_KEYS[row.field])}>
+              {row.changed ? (
+                <Change current={row.current} next={row.next} />
+              ) : (
+                (value ?? row.current ?? <span className="chat-google__empty">—</span>)
+              )}
+            </Field>
+          );
+        })}
+      </dl>
+      {unknown}
     </div>
   );
 }

@@ -226,3 +226,59 @@ def test_workspace_maps_not_found() -> None:
     )
     with pytest.raises(GoogleNotFoundError):
         asyncio.run(client.gmail_trash(CREDENTIALS, "m1"))
+
+
+class _RecordingSequence(HttpMockSequence):
+    """``HttpMockSequence`` that also keeps each request's method, URI, and body."""
+
+    def __init__(self, iterable: list[tuple[dict[str, str], str]]) -> None:
+        super().__init__(iterable)
+        self.sent: list[tuple[str, str, Any]] = []
+
+    def request(self, uri: str, method: str = "GET", body: Any = None, **kwargs: Any) -> Any:
+        self.sent.append((method, uri, body))
+        return super().request(uri, method=method, body=body, **kwargs)
+
+
+_TOKEN = {"access_token": "a", "token_type": "Bearer", "expires_in": 3600}
+
+
+def test_contacts_search_warms_the_cache_once_when_nothing_is_found() -> None:
+    found = {"results": [{"person": {"resourceName": "people/c1", "names": []}}]}
+    http = _RecordingSequence(
+        [_refresh(200, _TOKEN), _refresh(200, {}), _refresh(200, {}), _refresh(200, found)]
+    )
+    client = GoogleWorkspaceClient(http_factory=lambda: http)
+    response = asyncio.run(client.contacts_search(CREDENTIALS, query="Ann", max_results=5))
+    assert response == found
+    searches = [uri for method, uri, _ in http.sent if "searchContacts" in uri]
+    assert len(searches) == 3
+    assert "query=Ann" in searches[0] and "readMask=" in searches[0]
+    assert "query=&" in searches[1] or searches[1].endswith("query=")
+
+
+def test_contacts_update_sends_the_mask_and_the_etag() -> None:
+    http = _RecordingSequence([_refresh(200, _TOKEN), _refresh(200, {"resourceName": "people/c1"})])
+    client = GoogleWorkspaceClient(http_factory=lambda: http)
+    asyncio.run(
+        client.contacts_update(
+            CREDENTIALS,
+            "people/c1",
+            body={"etag": "e1", "names": [{"givenName": "Ann"}]},
+            update_fields=["names", "phoneNumbers"],
+        )
+    )
+    method, uri, body = http.sent[-1]
+    assert method == "PATCH"
+    assert "/v1/people/c1:updateContact" in uri
+    assert "updatePersonFields=names%2CphoneNumbers" in uri
+    assert json.loads(body)["etag"] == "e1"
+
+
+def test_contacts_delete_maps_not_found() -> None:
+    http = HttpMockSequence(
+        [_refresh(200, _TOKEN), _refresh(404, {"error": {"code": 404, "message": "nf"}})]
+    )
+    client = GoogleWorkspaceClient(http_factory=lambda: http)
+    with pytest.raises(GoogleNotFoundError):
+        asyncio.run(client.contacts_delete(CREDENTIALS, "people/c1"))

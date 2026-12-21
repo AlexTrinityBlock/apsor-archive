@@ -110,17 +110,30 @@ CALENDAR_TOOLS: tuple[str, ...] = (
     "calendar_list_events",
     "calendar_update_event",
 )
+# The contacts tools (archive-tools-v47) need the contacts scope, which a
+# connection made before v47 lacks; they are withheld on their own.
+CONTACTS_TOOLS: tuple[str, ...] = (
+    "contacts_create",
+    "contacts_delete",
+    "contacts_list",
+    "contacts_read",
+    "contacts_search",
+    "contacts_update",
+)
 TOOL_CAPABILITY_GROUPS: dict[str, str] = {
     "web_search": WEB_ACCESS,
     "web_fetch": WEB_ACCESS,
     "recall_my_memories": LIBRARIAN_MEMORY,
     **dict.fromkeys(GMAIL_TOOLS, GOOGLE_WORKSPACE),
     **dict.fromkeys(CALENDAR_TOOLS, GOOGLE_WORKSPACE),
+    **dict.fromkeys(CONTACTS_TOOLS, GOOGLE_WORKSPACE),
 }
 
 
-def google_tool_reasons(state: str, *, gmail: bool, calendar: bool) -> dict[str, str]:
-    """The Gmail and Calendar tools withheld for a connection state, with reasons.
+def google_tool_reasons(
+    state: str, *, gmail: bool, calendar: bool, contacts: bool
+) -> dict[str, str]:
+    """The Gmail, Calendar, and Contacts tools withheld for a connection state.
 
     ``state`` is ``active``, ``not_configured``, ``not_connected``, or
     ``reconnect``; an active connection withholds only the tools whose scope
@@ -131,12 +144,14 @@ def google_tool_reasons(state: str, *, gmail: bool, calendar: bool) -> dict[str,
         "reconnect": REASON_GOOGLE_RECONNECT_NEEDED,
     }.get(state, REASON_NO_GOOGLE_CONNECTION)
     if state != "active":
-        return dict.fromkeys((*GMAIL_TOOLS, *CALENDAR_TOOLS), reason)
+        return dict.fromkeys((*GMAIL_TOOLS, *CALENDAR_TOOLS, *CONTACTS_TOOLS), reason)
     withheld: dict[str, str] = {}
     if not gmail:
         withheld.update(dict.fromkeys(GMAIL_TOOLS, REASON_GOOGLE_SCOPE_MISSING))
     if not calendar:
         withheld.update(dict.fromkeys(CALENDAR_TOOLS, REASON_GOOGLE_SCOPE_MISSING))
+    if not contacts:
+        withheld.update(dict.fromkeys(CONTACTS_TOOLS, REASON_GOOGLE_SCOPE_MISSING))
     return withheld
 
 

@@ -218,6 +218,11 @@ function ProjectStep() {
             {t("connectors.wizard.project.calendarApi")}
           </ConsoleLink>
         </li>
+        <li>
+          <ConsoleLink href={GOOGLE_CONSOLE_LINKS.peopleApi}>
+            {t("connectors.wizard.project.peopleApi")}
+          </ConsoleLink>
+        </li>
       </ul>
       <p className="field-help">{t("connectors.wizard.project.apisHint")}</p>
     </section>

@@ -1,7 +1,7 @@
-"""What the Google connector hands the agent's Gmail and Calendar tools.
+"""What the Google connector hands the agent's Gmail, Calendar, and Contacts tools.
 
-These are plain values: everything in them that came from a mailbox or a
-calendar is untrusted third-party content, and the agent's tool layer wraps
+These are plain values: everything in them that came from a mailbox, a
+calendar, or an address book is untrusted third-party content, and the agent's tool layer wraps
 it as such.
 """
 
@@ -21,6 +21,7 @@ class GoogleAvailability(BaseModel):
     scopes: tuple[str, ...] = ()
     gmail: bool = False
     calendar: bool = False
+    contacts: bool = False
 
 
 class GmailAttachmentView(BaseModel):
@@ -29,6 +30,21 @@ class GmailAttachmentView(BaseModel):
     name: str
     mime_type: str
     size: int
+
+
+class GmailInlineImage(BaseModel):
+    """One picture an HTML mail embeds, already compressed by the caller.
+
+    ``content_id`` is the Content-ID without angle brackets; the HTML refers
+    to it as ``cid:<content_id>``.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    content_id: str
+    data: bytes
+    mime_type: str
+    filename: str
 
 
 class GmailMessageSummary(BaseModel):
@@ -147,15 +163,66 @@ class CalendarDeleteView(BaseModel):
     event_id: str
 
 
+class ContactValueView(BaseModel):
+    """One email address or phone number of a contact, with Google's type label."""
+
+    model_config = ConfigDict(frozen=True)
+
+    value: str
+    type: str = ""
+
+
+class ContactView(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    resource_name: str
+    display_name: str = ""
+    given_name: str = ""
+    family_name: str = ""
+    emails: tuple[ContactValueView, ...] = ()
+    phones: tuple[ContactValueView, ...] = ()
+    organization: str = ""
+    job_title: str = ""
+    notes: str = ""
+    notes_truncated: bool = False
+
+
+class ContactSearchView(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    query: str
+    contacts: tuple[ContactView, ...]
+
+
+class ContactListView(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    contacts: tuple[ContactView, ...]
+    next_page_token: str | None = None
+    total: int | None = None
+
+
+class ContactDeleteView(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    resource_name: str
+
+
 __all__ = [
     "CalendarAttendeeView",
     "CalendarDeleteView",
     "CalendarEventView",
     "CalendarListView",
     "ConnectionState",
+    "ContactDeleteView",
+    "ContactListView",
+    "ContactSearchView",
+    "ContactValueView",
+    "ContactView",
     "GmailAttachmentView",
     "GmailDraftPreview",
     "GmailDraftView",
+    "GmailInlineImage",
     "GmailLabelsView",
     "GmailMessageSummary",
     "GmailMessageView",
