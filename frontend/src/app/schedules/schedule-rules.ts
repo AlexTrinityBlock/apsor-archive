@@ -9,12 +9,12 @@ import type {
 } from "../generated-apis-types/schemas";
 
 /** The recurrence presets the backend accepts; never cron. */
-export type Preset = "daily" | "weekdays" | "weekly" | "interval";
+export type Preset = "daily" | "weekdays" | "weekly" | "interval" | "once";
 export type IntervalUnit = "minutes" | "hours";
 /** ISO weekday numbers: 1 is Monday ... 7 is Sunday. */
 export type IsoWeekday = 1 | 2 | 3 | 4 | 5 | 6 | 7;
 
-export const PRESETS: readonly Preset[] = ["daily", "weekdays", "weekly", "interval"];
+export const PRESETS: readonly Preset[] = ["daily", "weekdays", "weekly", "interval", "once"];
 export const MIN_INTERVAL_MINUTES = 5;
 export const MAX_INTERVAL_MINUTES = 1440;
 /** Below this interval the form warns about cost and asks once on save. */
@@ -49,6 +49,8 @@ export interface Timing {
   readonly time: string;
   readonly days: readonly number[];
   readonly minutes: number | null;
+  /** `once` only: the local `YYYY-MM-DD` in `timeZone`. */
+  readonly date: string;
   readonly timeZone: string;
 }
 
@@ -167,6 +169,32 @@ export function parseClock(value: string): { readonly hour: number; readonly min
   return hour < 24 && minute < 60 ? { hour, minute } : null;
 }
 
+/** `YYYY-MM-DD` as a calendar date, or null when it is not one. */
+export function parseDate(
+  value: string,
+): { readonly year: number; readonly month: number; readonly day: number } | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) {
+    return null;
+  }
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const check = new Date(Date.UTC(year, month - 1, day));
+  return check.getUTCFullYear() === year &&
+    check.getUTCMonth() === month - 1 &&
+    check.getUTCDate() === day
+    ? { year, month, day }
+    : null;
+}
+
+/** The local date `days` after `now` in `timeZone`, as `YYYY-MM-DD`. */
+export function zonedDate(now: Date, timeZone: string, days = 0): string {
+  const today = zonedParts(now, timeZone);
+  const date = new Date(Date.UTC(today.year, today.month - 1, today.day + days));
+  return date.toISOString().slice(0, 10);
+}
+
 function presetAllows(timing: Timing, isoWeekday: number): boolean {
   if (timing.preset === "weekdays") {
     return WORKDAYS.includes(isoWeekday);
@@ -188,6 +216,14 @@ export function nextRunPreview(timing: Timing, now: Date): Date | null {
   const clock = parseClock(timing.time);
   if (clock === null || !isValidTimeZone(timing.timeZone)) {
     return null;
+  }
+  if (timing.preset === "once") {
+    const date = parseDate(timing.date);
+    if (date === null) {
+      return null;
+    }
+    const at = zonedToUtc(date.year, date.month, date.day, clock.hour, clock.minute, timing.timeZone);
+    return at.getTime() > now.getTime() ? at : null;
   }
   const today = zonedParts(now, timing.timeZone);
   for (let offset = 0; offset <= 7; offset += 1) {
@@ -241,11 +277,13 @@ export interface ScheduleDraft {
   /** The interval number as typed, so a bad value can be explained. */
   readonly every: string;
   readonly unit: IntervalUnit;
+  /** `once` only: the local `YYYY-MM-DD`. */
+  readonly date: string;
   readonly timeZone: string;
   readonly grants: readonly ScheduleGrant[];
 }
 
-export type DraftField = "name" | "instruction" | "time" | "days" | "every";
+export type DraftField = "name" | "instruction" | "date" | "time" | "days" | "every";
 export type DraftErrorCode =
   | "nameRequired"
   | "instructionRequired"
@@ -253,13 +291,25 @@ export type DraftErrorCode =
   | "daysRequired"
   | "intervalMin"
   | "intervalMax"
-  | "wholeNumber";
+  | "wholeNumber"
+  | "dateRequired"
+  | "datePast";
 export type DraftErrors = Partial<Record<DraftField, DraftErrorCode>>;
 
 /** The field order errors are reported and focused in. */
-export const DRAFT_FIELDS: readonly DraftField[] = ["name", "instruction", "time", "days", "every"];
+export const DRAFT_FIELDS: readonly DraftField[] = [
+  "name",
+  "instruction",
+  "date",
+  "time",
+  "days",
+  "every",
+];
 
-/** A new schedule: every day at 08:00 in the browser's zone, today pre-checked for Weekly. */
+/**
+ * A new schedule: every day at 08:00 in the browser's zone, today pre-checked
+ * for Weekly, and tomorrow as the date of a one-time run.
+ */
 export function newDraft(now: Date, timeZone: string): ScheduleDraft {
   return {
     name: "",
@@ -269,6 +319,7 @@ export function newDraft(now: Date, timeZone: string): ScheduleDraft {
     days: [zonedParts(now, timeZone).isoWeekday],
     every: "1",
     unit: "hours",
+    date: zonedDate(now, timeZone, 1),
     timeZone,
     grants: [],
   };
@@ -294,6 +345,7 @@ export function draftFromSchedule(schedule: AgentScheduleSchema, now: Date): Sch
         : [zonedParts(now, schedule.time_zone).isoWeekday],
     every,
     unit,
+    date: schedule.run_date ?? zonedDate(now, schedule.time_zone, 1),
     timeZone: schedule.time_zone,
     grants: normalizeGrants(schedule.auto_approve),
   };
@@ -324,6 +376,7 @@ export function draftTiming(draft: ScheduleDraft): Timing {
     time: draft.time,
     days: draft.days,
     minutes: draftMinutes(draft),
+    date: draft.date,
     timeZone: draft.timeZone,
   };
 }
@@ -335,6 +388,7 @@ export function scheduleTiming(schedule: AgentScheduleSchema): Timing {
     time: schedule.time_of_day?.slice(0, 5) ?? "",
     days: schedule.weekdays ?? [],
     minutes: schedule.interval_minutes,
+    date: schedule.run_date ?? "",
     timeZone: schedule.time_zone,
   };
 }
@@ -350,8 +404,11 @@ function intervalError(draft: ScheduleDraft): DraftErrorCode | null {
   return minutes > MAX_INTERVAL_MINUTES ? "intervalMax" : null;
 }
 
-/** Every problem with the draft, one per field. */
-export function validateDraft(draft: ScheduleDraft): DraftErrors {
+/**
+ * Every problem with the draft, one per field. With `now`, a one-time run
+ * whose date and time have passed is an error too.
+ */
+export function validateDraft(draft: ScheduleDraft, now?: Date): DraftErrors {
   const errors: DraftErrors = {};
   if (draft.name.trim().length === 0) {
     errors.name = "nameRequired";
@@ -368,6 +425,17 @@ export function validateDraft(draft: ScheduleDraft): DraftErrors {
   }
   if (parseClock(draft.time) === null) {
     errors.time = "timeRequired";
+  }
+  if (draft.preset === "once") {
+    if (parseDate(draft.date) === null) {
+      errors.date = "dateRequired";
+    } else if (
+      now !== undefined &&
+      errors.time === undefined &&
+      nextRunPreview(draftTiming(draft), now) === null
+    ) {
+      errors.date = "datePast";
+    }
   }
   if (draft.preset === "weekly" && draft.days.length === 0) {
     errors.days = "daysRequired";
@@ -424,6 +492,7 @@ export function draftPayload(draft: ScheduleDraft, locale: AgentScheduleCreateSc
     time_of_day: interval ? null : draft.time,
     weekdays: draft.preset === "weekly" ? [...draft.days].sort((a, b) => a - b) : null,
     interval_minutes: interval ? draftMinutes(draft) : null,
+    run_date: draft.preset === "once" ? draft.date : null,
     time_zone: draft.timeZone,
     locale,
     auto_approve: normalizeGrants(draft.grants),

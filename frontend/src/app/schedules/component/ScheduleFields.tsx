@@ -17,6 +17,7 @@ import {
   timeZoneOptions,
   validateDraft,
   weekdayOrder,
+  zonedDate,
   type DraftErrorCode,
   type DraftErrors,
   type DraftField,
@@ -33,6 +34,7 @@ const PRESET_KEYS: Readonly<Record<Preset, TranslationKey>> = {
   weekdays: "schedules.form.repeatWeekdays",
   weekly: "schedules.form.repeatWeekly",
   interval: "schedules.form.repeatInterval",
+  once: "schedules.form.repeatOnce",
 };
 
 const ERROR_KEYS: Readonly<Record<DraftErrorCode, TranslationKey>> = {
@@ -43,6 +45,8 @@ const ERROR_KEYS: Readonly<Record<DraftErrorCode, TranslationKey>> = {
   intervalMin: "schedules.error.intervalMin",
   intervalMax: "schedules.error.intervalMax",
   wholeNumber: "schedules.error.wholeNumber",
+  dateRequired: "schedules.error.dateRequired",
+  datePast: "schedules.error.datePast",
 };
 
 const INSTRUCTION_ROWS_MIN = 5;
@@ -127,9 +131,9 @@ export function ScheduleFields({
 
   const interval = draft.preset === "interval";
   const cost = costWarningMinutes(draft);
-  const timingErrors = validateDraft(draft);
+  const timingErrors = validateDraft(draft, now);
   const preview =
-    timingErrors.time || timingErrors.days || timingErrors.every
+    timingErrors.date || timingErrors.time || timingErrors.days || timingErrors.every
       ? null
       : previewText(draftTiming(draft), now, copy, copy.browserZone);
 
@@ -222,6 +226,18 @@ export function ScheduleFields({
         />
       ) : null}
 
+      {draft.preset === "once" ? (
+        <DateField
+          value={draft.date}
+          min={zonedDate(now, draft.timeZone)}
+          error={errors.date}
+          alert={alert}
+          autoFocus={focusField === "date"}
+          onBlur={() => onBlur("date")}
+          onChange={(date) => set({ date })}
+        />
+      ) : null}
+
       {interval ? (
         <div className="field">
           <label className="field-label" htmlFor={fieldId("every")}>
@@ -304,6 +320,52 @@ export function ScheduleFields({
       </p>
 
       <GoogleField grants={draft.grants} onChange={(grants) => set({ grants })} />
+    </div>
+  );
+}
+
+/** The local date of a one-time run; it runs that day at the chosen time. */
+function DateField({
+  value,
+  min,
+  error,
+  alert,
+  autoFocus,
+  onBlur,
+  onChange,
+}: {
+  readonly value: string;
+  readonly min: string;
+  readonly error: DraftErrorCode | undefined;
+  readonly alert: boolean;
+  readonly autoFocus: boolean;
+  readonly onBlur: () => void;
+  readonly onChange: (date: string) => void;
+}) {
+  const { t } = useI18n();
+  const helpId = `${fieldId("date")}-help`;
+  return (
+    <div className="field">
+      <label className="field-label" htmlFor={fieldId("date")}>
+        {t("schedules.form.date")}
+      </label>
+      <input
+        id={fieldId("date")}
+        className="input schedule-time"
+        type="date"
+        required
+        min={min}
+        value={value}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={describedBy(helpId, error && errorId("date"))}
+        data-autofocus={autoFocus ? "" : undefined}
+        onBlur={onBlur}
+        onChange={(event) => onChange(event.currentTarget.value)}
+      />
+      <span className="field-help" id={helpId}>
+        {t("schedules.form.onceHelp")}
+      </span>
+      <FieldError field="date" code={error} alert={alert} />
     </div>
   );
 }

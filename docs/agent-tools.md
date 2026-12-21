@@ -27,7 +27,7 @@ Tools that change the File Library (`text_edit`, `download_url`, `move_file_dire
 
 ### Tools are always the latest
 
-Every conversation searches the current tool definitions, whatever tools version it started with (the current label is `archive-tools-v45`, `TOOLS_VERSION` in `backend/app/module/agent/domain/tool_catalog.py`). There is no per-conversation tool gating: old transcripts replay exactly as stored, but new calls use today's tools. A tool the model cannot use right now (for example web tools with no provider configured, MCP tools with no usable server, or Google tools with no connected Google account) is withheld for that run, is never searchable, and is reported to the model in a `<tool_status>` element.
+Every conversation searches the current tool definitions, whatever tools version it started with (the current label is `archive-tools-v46`, `TOOLS_VERSION` in `backend/app/module/agent/domain/tool_catalog.py`). There is no per-conversation tool gating: old transcripts replay exactly as stored, but new calls use today's tools. A tool the model cannot use right now (for example web tools with no provider configured, MCP tools with no usable server, or Google tools with no connected Google account) is withheld for that run, is never searchable, and is reported to the model in a `<tool_status>` element.
 
 ### What a tool description says, and what a result says
 
@@ -787,7 +787,7 @@ page). The codes and their fixes are in
 
 ### `manage_schedule`
 
-**Purpose.** Your [daily schedules](./agent.md#daily-schedules): standing instructions the agent carries out on its own at set times, each in its own conversation. The agent can list, create, change, pause, resume, and delete them from the chat, for example "every afternoon at 3 collect English news about AI, Python, and TypeScript for me". They are the same schedules as on the **Schedules** page, with the same rules: presets only (`daily`, `weekdays`, `weekly`, `interval` of at least 5 minutes), an IANA time zone, at most 50 per account, a name of up to 120 characters, and an instruction of up to 4,000. The tool calls the Schedules API's own service, so a call the page would refuse is refused here with the same explanation.
+**Purpose.** Your [daily schedules](./agent.md#daily-schedules): standing instructions the agent carries out on its own at set times, each in its own conversation. The agent can list, create, change, pause, resume, and delete them from the chat, for example "every afternoon at 3 collect English news about AI, Python, and TypeScript for me". They are the same schedules as on the **Schedules** page, with the same rules: presets only (`daily`, `weekdays`, `weekly`, `interval` of at least 5 minutes, `once`), an IANA time zone, at most 50 per account, a name of up to 120 characters, and an instruction of up to 4,000. The tool calls the Schedules API's own service, so a call the page would refuse is refused here with the same explanation.
 
 | Parameter | Type | Required | Default / bounds |
 |---|---|---|---|
@@ -795,8 +795,9 @@ page). The codes and their fixes are in
 | `schedule_id` | integer | `update` and `delete` | the id `list` shows |
 | `title` | string | `create` | the schedule's name, up to 120 characters; also its conversation's title |
 | `content` | string | `create` | what to do each time, up to 4,000 characters; written as a complete request, because nobody is there to answer when it runs |
-| `recurrence` | `"daily"`, `"weekdays"`, `"weekly"`, or `"interval"` | `create` | `daily` and `weekdays` take `time_of_day`; `weekly` takes `time_of_day` and `weekdays`; `interval` takes `interval_minutes` |
-| `time_of_day` | string | with a calendar preset | local `HH:MM` (24-hour) in `time_zone` |
+| `recurrence` | `"daily"`, `"weekdays"`, `"weekly"`, `"interval"`, or `"once"` | `create` | `daily` and `weekdays` take `time_of_day`; `weekly` takes `time_of_day` and `weekdays`; `interval` takes `interval_minutes`; `once` takes `run_date` and `time_of_day`, runs a single time, then switches itself off |
+| `time_of_day` | string | with a calendar preset or `once` | local `HH:MM` (24-hour) in `time_zone` |
+| `run_date` | string | `once` only | local `YYYY-MM-DD` in `time_zone`; a date and time already past is refused |
 | `weekdays` | integers | `weekly` only | ISO day numbers, 1 (Monday) to 7 (Sunday) |
 | `interval_minutes` | integer | `interval` only | 5 to 1,440, counted from when it is saved |
 | `time_zone` | string | no | an IANA name such as `Asia/Taipei`. Omitted on `create`, it is your browser's zone from the current message, else the server's `APSOR_TIMEZONE` |

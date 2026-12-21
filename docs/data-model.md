@@ -949,9 +949,10 @@ image that could not be moved keeps its old `{id, ...}` shape.
   fence token only) and fires them in the owner's session.
 - **Columns:** `name` (1 to 120 characters, also the conversation's title),
   `instruction` (1 to 4,000 characters), `recurrence` (`daily`, `weekdays`,
-  `weekly`, or `interval`), `time_of_day` (local time, calendar presets),
-  `weekdays` (`weekly` only: a bitmask, bit 0 is Monday), `interval_minutes`
-  (`interval` only, 5 to 1,440), `time_zone` (IANA name), `locale` (the
+  `weekly`, `interval`, or `once`), `time_of_day` (local time, calendar
+  presets and `once`), `run_date` (`once` only: the local date; the firing
+  switches the schedule off), `weekdays` (`weekly` only: a bitmask, bit 0 is
+  Monday), `interval_minutes` (`interval` only, 5 to 1,440), `time_zone` (IANA name), `locale` (the
   interface language a new conversation uses), `enabled`,
   `auto_approve` (text array: the Google actions, by tool name, this
   schedule's runs take without a card; empty by default),

@@ -3,7 +3,7 @@
 Pure functions only; no database and no network.
 """
 
-from datetime import UTC, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -11,6 +11,7 @@ import pytest
 from app.module.agent.domain.schedule_domain import (
     Recurrence,
     count_occurrences,
+    describe_recurrence,
     history_item,
     is_notification_entry_data,
     next_occurrence,
@@ -178,3 +179,16 @@ def test_an_empty_weekly_mask_has_no_occurrence(bad: int | None) -> None:
     rule = Recurrence(kind="weekly", time_zone="UTC", time_of_day=time(8), weekdays=bad)
     with pytest.raises(ValueError):
         next_occurrence(rule, _utc(2026, 12, 20))
+
+
+def test_once_fires_at_its_local_date_and_time_then_never() -> None:
+    rule = Recurrence(
+        kind="once", time_zone=TAIPEI, time_of_day=time(9, 0), run_date=date(2026, 12, 22)
+    )
+    assert next_occurrence(rule, _utc(2026, 12, 21, 0, 0)) == _utc(2026, 12, 22, 1, 0)
+    # Exactly at, or after, its time there is no further occurrence.
+    assert next_occurrence(rule, _utc(2026, 12, 22, 1, 0)) is None
+    assert count_occurrences(rule, _utc(2026, 12, 22, 1, 0), _utc(2027, 1, 1)) == 0
+    assert describe_recurrence("once", time(9, 0), None, None, date(2026, 12, 22)) == (
+        "once, on 2026-12-22 at 09:00"
+    )

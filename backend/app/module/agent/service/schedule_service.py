@@ -4,7 +4,9 @@ Every call runs in the request's owner-scoped transaction; the worker's
 schedule dispatcher does the firing. The service only decides fields and the
 next occurrence: ``next_run_at`` is recomputed whenever the timing changes or
 the schedule is switched on, and cleared while it is paused. "Run now" sets
-``run_now_requested_at`` and never moves ``next_run_at``.
+``run_now_requested_at`` and never moves ``next_run_at``. A ``once``
+schedule can only be saved switched on while its date and time are still
+ahead; the dispatcher switches it off when it fires.
 """
 
 from dataclasses import dataclass
@@ -13,6 +15,7 @@ from typing import Any
 
 from app.module.agent.domain.schedule_domain import (
     MAX_SCHEDULES_PER_ACCOUNT,
+    RECURRENCE_ONCE,
     RECURRENCE_WEEKLY,
     Recurrence,
     ScheduleDraft,
@@ -39,6 +42,11 @@ from app.module.agent.schema.schedule_schema import (
     recurrence_problem,
 )
 from app.shared.time import utcnow
+
+ONCE_PASSED = (
+    "A once schedule's run_date and time_of_day are already past in its time_zone; "
+    "choose a later time, or save it switched off."
+)
 
 
 def days_to_mask(days: list[int] | None) -> int | None:
@@ -68,6 +76,7 @@ def _next_run(schedule: AgentScheduleModel, now: datetime) -> datetime | None:
             weekdays=schedule.weekdays,
             interval_minutes=schedule.interval_minutes,
             anchor=schedule.anchor_at,
+            run_date=schedule.run_date,
         ),
         now,
     )
@@ -81,6 +90,7 @@ def _new_schedule(payload: AgentScheduleCreateSchema, now: datetime) -> AgentSch
         time_of_day=payload.time_of_day,
         weekdays=days_to_mask(payload.weekdays),
         interval_minutes=payload.interval_minutes,
+        run_date=payload.run_date,
         time_zone=payload.time_zone,
         locale=payload.locale,
         enabled=payload.enabled,
@@ -91,6 +101,8 @@ def _new_schedule(payload: AgentScheduleCreateSchema, now: datetime) -> AgentSch
         updated_at=now,
     )
     schedule.next_run_at = _next_run(schedule, now)
+    if schedule.enabled and schedule.next_run_at is None:
+        raise AgentScheduleInvalidError(ONCE_PASSED)
     return schedule
 
 
@@ -102,6 +114,7 @@ def _draft(schedule: AgentScheduleModel) -> ScheduleDraft:
         time_of_day=schedule.time_of_day,
         weekdays=schedule.weekdays,
         interval_minutes=schedule.interval_minutes,
+        run_date=schedule.run_date,
         time_zone=schedule.time_zone,
         enabled=schedule.enabled,
         auto_approve=tuple(normalize_grants(schedule.auto_approve)),
@@ -138,11 +151,13 @@ def _plan_update(
         time_of_day = changes.get("time_of_day")
         weekdays = changes.get("weekdays")
         interval = changes.get("interval_minutes")
+        run_date = changes.get("run_date")
     else:
         time_of_day = changes.get("time_of_day", schedule.time_of_day)
         weekdays = changes.get("weekdays", mask_to_days(schedule.weekdays))
         interval = changes.get("interval_minutes", schedule.interval_minutes)
-    problem = recurrence_problem(recurrence, time_of_day, weekdays, interval)
+        run_date = changes.get("run_date", schedule.run_date)
+    problem = recurrence_problem(recurrence, time_of_day, weekdays, interval, run_date)
     if problem is not None:
         raise AgentScheduleInvalidError(problem)
 
@@ -153,9 +168,10 @@ def _plan_update(
         schedule.time_of_day,
         schedule.weekdays,
         schedule.interval_minutes,
+        schedule.run_date,
         schedule.time_zone,
     )
-    timing = before != (recurrence, time_of_day, mask, interval, time_zone)
+    timing = before != (recurrence, time_of_day, mask, interval, run_date, time_zone)
     switched_on = changes.get("enabled") is True and not schedule.enabled
     enabled = changes.get("enabled", schedule.enabled)
     reschedule = timing or switched_on or not enabled
@@ -170,12 +186,15 @@ def _plan_update(
                     weekdays=mask,
                     interval_minutes=interval,
                     anchor=now if timing or switched_on else schedule.anchor_at,
+                    run_date=run_date,
                 ),
                 now,
             )
             if enabled
             else None
         )
+        if enabled and next_run_at is None and recurrence == RECURRENCE_ONCE:
+            raise AgentScheduleInvalidError(ONCE_PASSED)
     return _UpdatePlan(
         draft=ScheduleDraft(
             name=changes.get("name", schedule.name),
@@ -184,6 +203,7 @@ def _plan_update(
             time_of_day=time_of_day,
             weekdays=mask,
             interval_minutes=interval,
+            run_date=run_date,
             time_zone=time_zone,
             enabled=enabled,
             auto_approve=tuple(
@@ -283,6 +303,7 @@ class AgentScheduleService:
         schedule.time_of_day = plan.draft.time_of_day
         schedule.weekdays = plan.draft.weekdays
         schedule.interval_minutes = plan.draft.interval_minutes
+        schedule.run_date = plan.draft.run_date
         schedule.time_zone = plan.draft.time_zone
         schedule.locale = plan.locale
         schedule.enabled = plan.draft.enabled
@@ -356,6 +377,7 @@ class AgentScheduleService:
             time_of_day=schedule.time_of_day,
             weekdays=mask_to_days(schedule.weekdays),
             interval_minutes=schedule.interval_minutes,
+            run_date=schedule.run_date,
             time_zone=schedule.time_zone,
             locale=schedule.locale,  # type: ignore[arg-type]
             enabled=schedule.enabled,

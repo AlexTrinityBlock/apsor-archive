@@ -413,7 +413,10 @@ _PROMPT_VERSION_PREFIX = "archive-agent-v"
 # of the whole request, where the person ticks which Google actions the
 # schedule's runs may take without asking. The model can never grant them
 # itself, and a run a schedule started may only list.
-TOOLS_VERSION = "archive-tools-v45"
+# v46 (one-time schedules): manage_schedule's recurrence also takes "once",
+# with the local run_date and time_of_day; it runs a single time and then
+# switches itself off. A date and time already past is refused.
+TOOLS_VERSION = "archive-tools-v46"
 # The first tools version whose conversations replay strict, well-formed XML
 # context wrappers. Earlier conversations keep their legacy rendering so their
 # replayed history, and the provider prompt cache, stay byte-identical.

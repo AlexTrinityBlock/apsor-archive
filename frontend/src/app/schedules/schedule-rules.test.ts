@@ -45,6 +45,7 @@ function schedule(patch: Partial<AgentScheduleSchema> = {}): AgentScheduleSchema
     time_of_day: "08:00:00",
     weekdays: null,
     interval_minutes: null,
+    run_date: null,
     time_zone: "Asia/Taipei",
     locale: "en",
     enabled: true,
@@ -60,7 +61,15 @@ function schedule(patch: Partial<AgentScheduleSchema> = {}): AgentScheduleSchema
 }
 
 function timing(patch: Partial<Timing>): Timing {
-  return { preset: "daily", time: "08:00", days: [], minutes: null, timeZone: "Asia/Taipei", ...patch };
+  return {
+    preset: "daily",
+    time: "08:00",
+    days: [],
+    minutes: null,
+    date: "",
+    timeZone: "Asia/Taipei",
+    ...patch,
+  };
 }
 
 describe("time zones", () => {
@@ -180,6 +189,7 @@ describe("payload and drafts", () => {
       time_of_day: "08:00",
       weekdays: null,
       interval_minutes: null,
+      run_date: null,
       time_zone: "Asia/Taipei",
       locale: "zh-TW",
       auto_approve: [],
@@ -269,5 +279,44 @@ describe("list", () => {
   test("weekday order starts from the locale's first day", () => {
     expect(weekdayOrder(1)).toEqual([1, 2, 3, 4, 5, 6, 7]);
     expect(weekdayOrder(7)).toEqual([7, 1, 2, 3, 4, 5, 6]);
+  });
+});
+
+describe("one-time schedules", () => {
+  test("a new draft offers tomorrow in the schedule's zone", () => {
+    expect(newDraft(NOW, "Asia/Taipei").date).toBe("2026-12-21");
+  });
+
+  test("runs once at the local date and time, and not after it", () => {
+    const once = timing({ preset: "once", date: "2026-12-21", time: "09:00" });
+    expect(nextRunPreview(once, NOW)?.toISOString()).toBe("2026-12-21T01:00:00.000Z");
+    expect(nextRunPreview({ ...once, date: "2026-12-20", time: "13:00" }, NOW)).toBeNull();
+    expect(nextRunPreview({ ...once, date: "2026-02-30" }, NOW)).toBeNull();
+  });
+
+  test("asks for a date, and for a later time once it has passed", () => {
+    expect(validateDraft(draft({ preset: "once", date: "" }))).toEqual({ date: "dateRequired" });
+    expect(validateDraft(draft({ preset: "once", date: "2026-12-20", time: "13:00" }), NOW)).toEqual({
+      date: "datePast",
+    });
+    expect(validateDraft(draft({ preset: "once", date: "2026-12-20", time: "13:00" }))).toEqual({});
+    expect(validateDraft(draft({ preset: "once", date: "2026-12-20", time: "15:00" }), NOW)).toEqual({});
+  });
+
+  test("sends the date and time, and no other timing field", () => {
+    const payload = draftPayload(draft({ preset: "once", date: "2026-12-21", time: "09:30" }), "en");
+    expect(payload).toMatchObject({
+      recurrence: "once",
+      run_date: "2026-12-21",
+      time_of_day: "09:30",
+      weekdays: null,
+      interval_minutes: null,
+    });
+  });
+
+  test("a saved one-time schedule opens with its date", () => {
+    const opened = draftFromSchedule(schedule({ recurrence: "once", run_date: "2026-12-25" }), NOW);
+    expect(opened.preset).toBe("once");
+    expect(opened.date).toBe("2026-12-25");
   });
 });

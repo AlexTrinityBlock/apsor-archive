@@ -127,6 +127,7 @@ def _create_payload(
                 "instruction": args.content,
                 "recurrence": args.recurrence,
                 "time_of_day": args.time_of_day,
+                "run_date": args.run_date,
                 "weekdays": args.weekdays,
                 "interval_minutes": args.interval_minutes,
                 "time_zone": args.time_zone or context.time_zone,
@@ -145,6 +146,7 @@ def _update_payload(
         "content": "instruction",
         "recurrence": "recurrence",
         "time_of_day": "time_of_day",
+        "run_date": "run_date",
         "weekdays": "weekdays",
         "interval_minutes": "interval_minutes",
         "time_zone": "time_zone",
@@ -249,6 +251,7 @@ def _recurrence_text(schedule: AgentScheduleSchema) -> str:
         schedule.time_of_day,
         days_to_mask(schedule.weekdays),
         schedule.interval_minutes,
+        schedule.run_date,
     )
 
 
@@ -329,9 +332,14 @@ def _draft_view(draft: ScheduleDraft) -> dict[str, Any]:
         "instruction": draft.instruction,
         "recurrence": draft.recurrence,
         "recurrence_text": describe_recurrence(
-            draft.recurrence, draft.time_of_day, draft.weekdays, draft.interval_minutes
+            draft.recurrence,
+            draft.time_of_day,
+            draft.weekdays,
+            draft.interval_minutes,
+            draft.run_date,
         ),
         "time_of_day": draft.time_of_day.strftime("%H:%M") if draft.time_of_day else None,
+        "run_date": draft.run_date.isoformat() if draft.run_date else None,
         "weekdays": mask_to_days(draft.weekdays),
         "interval_minutes": draft.interval_minutes,
         "time_zone": draft.time_zone,

@@ -43,6 +43,7 @@ export const schedules = {
     minutesOther: "每 {count} 分钟",
     hoursOne: "每小时",
     hoursOther: "每 {count} 小时",
+    once: "{date} {time} 执行一次",
     zone: "{summary}（{zone}）",
   },
   form: {
@@ -60,7 +61,10 @@ export const schedules = {
     repeatWeekdays: "每个工作日（周一至周五）",
     repeatWeekly: "每周指定日",
     repeatInterval: "每隔几分钟或几小时",
+    repeatOnce: "仅一次",
     time: "时间",
+    date: "日期",
+    onceHelp: "只会执行一次，之后自动关闭。",
     days: "在这几天",
     every: "每隔",
     unit: "单位",
@@ -96,6 +100,8 @@ export const schedules = {
     intervalMin: "最短间隔为 5 分钟。",
     intervalMax: "间隔更长时，请改选“每天”或“每周指定日”。",
     wholeNumber: "请输入整数。",
+    dateRequired: "请选择日期。",
+    datePast: "这个时间已经过了，请选择之后的时间。",
   },
   cost: {
     inlineOne: "每天运行 {count} 次。每次运行都会使用 AI 供应商，可能产生费用。",

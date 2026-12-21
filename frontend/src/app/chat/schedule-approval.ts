@@ -11,7 +11,7 @@ import { isRecord, numberValue, stringValue } from "./types";
 
 export const SCHEDULE_TOOL = "manage_schedule";
 
-type Preset = "daily" | "weekdays" | "weekly" | "interval";
+type Preset = "daily" | "weekdays" | "weekly" | "interval" | "once";
 
 /** One side of the card: the schedule now, or as the request leaves it. */
 export interface ScheduleSide {
@@ -21,6 +21,7 @@ export interface ScheduleSide {
   readonly time: string;
   readonly days: readonly number[];
   readonly minutes: number | null;
+  readonly date: string;
   readonly timeZone: string;
   readonly enabled: boolean;
   readonly nextRunAt: string | null;
@@ -38,7 +39,7 @@ export function isScheduleApproval(approval: AgentApprovalSchema): boolean {
   return approval.tool_name === SCHEDULE_TOOL;
 }
 
-const PRESETS: readonly Preset[] = ["daily", "weekdays", "weekly", "interval"];
+const PRESETS: readonly Preset[] = ["daily", "weekdays", "weekly", "interval", "once"];
 
 function readSide(value: unknown): ScheduleSide | null {
   if (!isRecord(value)) {
@@ -58,6 +59,7 @@ function readSide(value: unknown): ScheduleSide | null {
     time: stringValue(value.time_of_day) ?? "",
     days,
     minutes: numberValue(value.interval_minutes),
+    date: stringValue(value.run_date) ?? "",
     timeZone: stringValue(value.time_zone) ?? "UTC",
     enabled: value.enabled !== false,
     nextRunAt: stringValue(value.next_run_at),

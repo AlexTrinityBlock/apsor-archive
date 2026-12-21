@@ -1080,7 +1080,7 @@ class MoveFileDirectoryArgs(_ToolArgs):
 
 # The arguments each manage_schedule action takes besides ``action``.
 _SCHEDULE_TIMING_FIELDS = frozenset(
-    {"recurrence", "time_of_day", "weekdays", "interval_minutes", "time_zone"}
+    {"recurrence", "time_of_day", "run_date", "weekdays", "interval_minutes", "time_zone"}
 )
 _SCHEDULE_FIELDS: dict[str, frozenset[str]] = {
     "list": frozenset(),
@@ -1095,7 +1095,7 @@ _SCHEDULE_FIELDS: dict[str, frozenset[str]] = {
 
 
 class ManageScheduleArgs(_ToolArgs):
-    """Arguments for the person's schedules (archive-tools-v45).
+    """Arguments for the person's schedules (archive-tools-v46).
 
     Only the shape per action is checked here; the field rules (lengths, the
     time zone, which time fields a recurrence takes, the limit) are the
@@ -1121,15 +1121,19 @@ class ManageScheduleArgs(_ToolArgs):
         max_length=MAX_INSTRUCTION_CHARS,
         description="The complete task for each run; nobody is there to answer questions.",
     )
-    recurrence: Literal["daily", "weekdays", "weekly", "interval"] | None = Field(
+    recurrence: Literal["daily", "weekdays", "weekly", "interval", "once"] | None = Field(
         default=None,
         description=(
             "daily and weekdays (Mon-Fri) take time_of_day; weekly also weekdays; "
-            "interval takes interval_minutes."
+            "interval takes interval_minutes; once runs one time, at run_date and "
+            "time_of_day, then switches itself off."
         ),
     )
     time_of_day: str | None = Field(
         default=None, max_length=8, description="Local HH:MM (24-hour)."
+    )
+    run_date: str | None = Field(
+        default=None, max_length=10, description="once only: local date YYYY-MM-DD."
     )
     weekdays: list[int] | None = Field(
         default=None,
