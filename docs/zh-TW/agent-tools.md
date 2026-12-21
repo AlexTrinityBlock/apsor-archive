@@ -26,7 +26,7 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 
 ### 工具永遠是最新版
 
-每個對話搜尋的都是目前的工具定義，無論它是以哪個工具版本開始的（目前標籤為 `archive-tools-v45`，即 `backend/app/module/agent/domain/tool_catalog.py` 中的 `TOOLS_VERSION`）。沒有逐對話的工具限制：舊的對話紀錄依原樣重播，但新的呼叫使用今天的工具。模型此刻無法使用的工具（例如沒有設定提供者時的網路工具，沒有可用伺服器時的 MCP 工具，或沒有連結 Google 帳號時的 Google 工具）會在該次執行中被隱藏、絕不會被搜尋到，並以 `<tool_status>` 元素告知模型。
+每個對話搜尋的都是目前的工具定義，無論它是以哪個工具版本開始的（目前標籤為 `archive-tools-v46`，即 `backend/app/module/agent/domain/tool_catalog.py` 中的 `TOOLS_VERSION`）。沒有逐對話的工具限制：舊的對話紀錄依原樣重播，但新的呼叫使用今天的工具。模型此刻無法使用的工具（例如沒有設定提供者時的網路工具，沒有可用伺服器時的 MCP 工具，或沒有連結 Google 帳號時的 Google 工具）會在該次執行中被隱藏、絕不會被搜尋到，並以 `<tool_status>` 元素告知模型。
 
 ### 工具說明寫什麼，結果寫什麼
 
@@ -754,7 +754,7 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 
 ### `manage_schedule`
 
-**用途。** 你的[每日排程](./agent.md#每日排程)：代理在設定的時間、各自在自己的對話中自行執行的常駐指示。代理可以在聊天中列出、建立、修改、暫停、恢復與刪除它們，例如「每天下午 3 點幫我收集關於 AI、Python 與 TypeScript 的英文新聞」。它們與**排程**頁面上的是同一批排程，規則也相同：只有預設（`daily`、`weekdays`、`weekly`、至少 5 分鐘的 `interval`）、一個 IANA 時區、每個帳號最多 50 個、名稱最多 120 個字元、指示最多 4,000 個字元。這個工具呼叫的是排程 API 本身的服務，所以頁面會拒絕的呼叫在這裡也會被拒絕，並附上相同的說明。
+**用途。** 你的[每日排程](./agent.md#每日排程)：代理在設定的時間、各自在自己的對話中自行執行的常駐指示。代理可以在聊天中列出、建立、修改、暫停、恢復與刪除它們，例如「每天下午 3 點幫我收集關於 AI、Python 與 TypeScript 的英文新聞」。它們與**排程**頁面上的是同一批排程，規則也相同：只有預設（`daily`、`weekdays`、`weekly`、至少 5 分鐘的 `interval`、`once`）、一個 IANA 時區、每個帳號最多 50 個、名稱最多 120 個字元、指示最多 4,000 個字元。這個工具呼叫的是排程 API 本身的服務，所以頁面會拒絕的呼叫在這裡也會被拒絕，並附上相同的說明。
 
 | 參數 | 型別 | 必填 | 預設／範圍 |
 |---|---|---|---|
@@ -762,8 +762,9 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 | `schedule_id` | integer | `update` 與 `delete` | `list` 顯示的 id |
 | `title` | string | `create` | 排程的名稱，最多 120 個字元；也是它的對話的標題 |
 | `content` | string | `create` | 每次要做的事，最多 4,000 個字元；要寫成完整的請求，因為執行時沒有人會回答問題 |
-| `recurrence` | `"daily"`、`"weekdays"`、`"weekly"` 或 `"interval"` | `create` | `daily` 與 `weekdays` 使用 `time_of_day`；`weekly` 使用 `time_of_day` 與 `weekdays`；`interval` 使用 `interval_minutes` |
-| `time_of_day` | string | 日曆型預設時 | `time_zone` 中的當地 `HH:MM`（24 小時制） |
+| `recurrence` | `"daily"`、`"weekdays"`、`"weekly"`、`"interval"` 或 `"once"` | `create` | `daily` 與 `weekdays` 使用 `time_of_day`；`weekly` 使用 `time_of_day` 與 `weekdays`；`interval` 使用 `interval_minutes`；`once` 使用 `run_date` 與 `time_of_day`，只執行一次，之後自動關閉 |
+| `time_of_day` | string | 日曆型預設或 `once` 時 | `time_zone` 中的當地 `HH:MM`（24 小時制） |
+| `run_date` | string | 僅 `once` | `time_zone` 中的當地 `YYYY-MM-DD`；已經過去的日期與時間會被拒絕 |
 | `weekdays` | integers | 僅 `weekly` | ISO 星期編號，1（星期一）到 7（星期日） |
 | `interval_minutes` | integer | 僅 `interval` | 5 到 1,440，從儲存時起算 |
 | `time_zone` | string | 否 | IANA 名稱，例如 `Asia/Taipei`。`create` 時省略，則採用本則訊息中你的瀏覽器時區，否則採用伺服器的 `APSOR_TIMEZONE` |

@@ -6,6 +6,7 @@ import type { Timing } from "./schedule-rules";
 import {
   failureReason,
   formatClock,
+  formatDate,
   formatDays,
   previewText,
   recurrenceSummary,
@@ -24,7 +25,15 @@ function copy(locale: Locale): ScheduleCopy {
 }
 
 function timing(patch: Partial<Timing>): Timing {
-  return { preset: "daily", time: "08:00", days: [], minutes: null, timeZone: "Asia/Taipei", ...patch };
+  return {
+    preset: "daily",
+    time: "08:00",
+    days: [],
+    minutes: null,
+    date: "",
+    timeZone: "Asia/Taipei",
+    ...patch,
+  };
 }
 
 describe("recurrenceText", () => {
@@ -38,6 +47,9 @@ describe("recurrenceText", () => {
       `Every ${formatDays([1, 5], "en")} at ${formatClock("08:00", "en")}`,
     );
     expect(recurrenceText(timing({ preset: "interval", minutes: 15 }), en)).toBe("Every 15 minutes");
+    expect(recurrenceText(timing({ preset: "once", date: "2026-12-22" }), en)).toBe(
+      `Once on ${formatDate("2026-12-22", "en")} at ${formatClock("08:00", "en")}`,
+    );
     expect(recurrenceText(timing({ preset: "interval", minutes: 60 }), en)).toBe("Every hour");
     expect(recurrenceText(timing({ preset: "interval", minutes: 180 }), en)).toBe("Every 3 hours");
   });

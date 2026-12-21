@@ -9,6 +9,7 @@ import {
   firstDayOfWeek,
   nextRunPreview,
   parseClock,
+  parseDate,
   weekdayOrder,
   type RunState,
   type Timing,
@@ -34,6 +35,21 @@ export function formatClock(time: string, locale: Locale): string {
     minute: "2-digit",
     timeZone: "UTC",
   }).format(new Date(Date.UTC(2024, 0, 1, clock.hour, clock.minute)));
+}
+
+/** A local `YYYY-MM-DD` as the locale writes a date ("Tue 22 Dec 2026"). */
+export function formatDate(value: string, locale: Locale): string {
+  const date = parseDate(value);
+  if (date === null) {
+    return value;
+  }
+  return new Intl.DateTimeFormat(locale, {
+    weekday: "short",
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    timeZone: "UTC",
+  }).format(new Date(Date.UTC(date.year, date.month - 1, date.day)));
 }
 
 /** The short name of an ISO weekday (`Mon`, `週一`, `周一`). */
@@ -65,6 +81,9 @@ export function recurrenceText(timing: Timing, copy: ScheduleCopy): string {
       : tp("schedules.recurrence.minutes", minutes);
   }
   const time = formatClock(timing.time, locale);
+  if (timing.preset === "once") {
+    return t("schedules.recurrence.once", { date: formatDate(timing.date, locale), time });
+  }
   if (timing.preset === "weekly") {
     if (sameDays(timing.days, [1, 2, 3, 4, 5, 6, 7])) {
       return t("schedules.recurrence.daily", { time });

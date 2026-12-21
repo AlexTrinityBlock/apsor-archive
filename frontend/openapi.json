@@ -1811,10 +1811,24 @@
               "daily",
               "weekdays",
               "weekly",
-              "interval"
+              "interval",
+              "once"
             ],
             "title": "Recurrence",
             "type": "string"
+          },
+          "run_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "once only: the local date (YYYY-MM-DD) in time_zone.",
+            "title": "Run Date"
           },
           "time_of_day": {
             "anyOf": [
@@ -1826,7 +1840,7 @@
                 "type": "null"
               }
             ],
-            "description": "Local HH:MM in time_zone; daily, weekdays, and weekly only.",
+            "description": "Local HH:MM in time_zone; daily, weekdays, weekly, and once only.",
             "title": "Time Of Day"
           },
           "time_zone": {
@@ -1952,7 +1966,7 @@
                 "type": "null"
               }
             ],
-            "description": "The next regular run; null while paused.",
+            "description": "The next regular run; null while paused or after a once schedule ran.",
             "title": "Next Run At"
           },
           "recent_runs": {
@@ -1967,10 +1981,24 @@
               "daily",
               "weekdays",
               "weekly",
-              "interval"
+              "interval",
+              "once"
             ],
             "title": "Recurrence",
             "type": "string"
+          },
+          "run_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "once only: the local date it runs.",
+            "title": "Run Date"
           },
           "run_now_requested_at": {
             "anyOf": [
@@ -2029,6 +2057,7 @@
           "time_of_day",
           "weekdays",
           "interval_minutes",
+          "run_date",
           "time_zone",
           "locale",
           "enabled",
@@ -2221,7 +2250,7 @@
                 "type": "null"
               }
             ],
-            "description": "The next regular run; null while paused.",
+            "description": "The next regular run; null while paused or after a once schedule ran.",
             "title": "Next Run At"
           },
           "recurrence": {
@@ -2229,10 +2258,24 @@
               "daily",
               "weekdays",
               "weekly",
-              "interval"
+              "interval",
+              "once"
             ],
             "title": "Recurrence",
             "type": "string"
+          },
+          "run_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "once only: the local date it runs.",
+            "title": "Run Date"
           },
           "run_now_requested_at": {
             "anyOf": [
@@ -2291,6 +2334,7 @@
           "time_of_day",
           "weekdays",
           "interval_minutes",
+          "run_date",
           "time_zone",
           "locale",
           "enabled",
@@ -2404,7 +2448,8 @@
                   "daily",
                   "weekdays",
                   "weekly",
-                  "interval"
+                  "interval",
+                  "once"
                 ],
                 "type": "string"
               },
@@ -2413,6 +2458,18 @@
               }
             ],
             "title": "Recurrence"
+          },
+          "run_date": {
+            "anyOf": [
+              {
+                "format": "date",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Date"
           },
           "time_of_day": {
             "anyOf": [

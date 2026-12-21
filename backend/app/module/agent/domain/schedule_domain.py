@@ -6,7 +6,10 @@ A schedule is a recurrence preset (never cron) in one IANA time zone:
 * ``weekly`` fires at ``time_of_day`` on the days of a bitmask (bit 0 is
   Monday ... bit 6 is Sunday);
 * ``interval`` fires every ``interval_minutes`` (at least 5) counted from its
-  anchor, the time it was created or its timing was last edited.
+  anchor, the time it was created or its timing was last edited;
+* ``once`` fires a single time, at ``time_of_day`` on the local date
+  ``run_date``. It has no occurrence after that one, so the firing switches
+  the schedule off.
 
 Calendar occurrences are computed on the local wall clock and converted to
 UTC with ``fold = 0``: a local time a DST change skips moves forward by the
@@ -31,7 +34,14 @@ RECURRENCE_DAILY = "daily"
 RECURRENCE_WEEKDAYS = "weekdays"
 RECURRENCE_WEEKLY = "weekly"
 RECURRENCE_INTERVAL = "interval"
-RECURRENCES = (RECURRENCE_DAILY, RECURRENCE_WEEKDAYS, RECURRENCE_WEEKLY, RECURRENCE_INTERVAL)
+RECURRENCE_ONCE = "once"
+RECURRENCES = (
+    RECURRENCE_DAILY,
+    RECURRENCE_WEEKDAYS,
+    RECURRENCE_WEEKLY,
+    RECURRENCE_INTERVAL,
+    RECURRENCE_ONCE,
+)
 # Monday to Friday as a weekday bitmask (bit 0 is Monday).
 WEEKDAYS_MASK = 0b0011111
 ALL_DAYS_MASK = 0b1111111
@@ -89,6 +99,7 @@ class Recurrence:
     weekdays: int | None = None
     interval_minutes: int | None = None
     anchor: datetime | None = None
+    run_date: date | None = None
 
 
 @dataclass(frozen=True)
@@ -104,6 +115,7 @@ class ScheduleDraft:
     time_of_day: time | None
     weekdays: int | None
     interval_minutes: int | None
+    run_date: date | None
     time_zone: str
     enabled: bool
     auto_approve: tuple[str, ...]
@@ -142,10 +154,17 @@ def local_to_utc(day: date, at: time, zone: ZoneInfo) -> datetime:
     )
 
 
-def next_occurrence(recurrence: Recurrence, after: datetime) -> datetime:
-    """The first occurrence strictly after ``after`` (UTC)."""
+def next_occurrence(recurrence: Recurrence, after: datetime) -> datetime | None:
+    """The first occurrence strictly after ``after`` (UTC); ``None`` once a one-time one passed."""
     if recurrence.kind == RECURRENCE_INTERVAL:
         return _next_interval(recurrence, after)
+    if recurrence.kind == RECURRENCE_ONCE:
+        if recurrence.run_date is None or recurrence.time_of_day is None:
+            raise ValueError("a one-time schedule needs a date and a time of day")
+        once = local_to_utc(
+            recurrence.run_date, recurrence.time_of_day, ZoneInfo(recurrence.time_zone)
+        )
+        return once if once > after else None
     at = recurrence.time_of_day
     mask = day_mask(recurrence)
     if at is None or mask == 0:
@@ -188,9 +207,10 @@ def count_occurrences(recurrence: Recurrence, after: datetime, until: datetime) 
     count = 0
     cursor = after
     while count < MISSED_COUNT_CAP:
-        cursor = next_occurrence(recurrence, cursor)
-        if cursor > until:
+        following = next_occurrence(recurrence, cursor)
+        if following is None or following > until:
             break
+        cursor = following
         count += 1
     return count
 
@@ -203,9 +223,13 @@ def describe_recurrence(
     time_of_day: time | None,
     weekdays: int | None,
     interval_minutes: int | None,
+    run_date: date | None = None,
 ) -> str:
     """The timetable in plain English, as the agent's schedule tool shows it."""
     at = time_of_day.strftime("%H:%M") if time_of_day is not None else "?"
+    if kind == RECURRENCE_ONCE:
+        on = run_date.isoformat() if run_date is not None else "?"
+        return f"once, on {on} at {at}"
     if kind == RECURRENCE_DAILY:
         return f"every day at {at}"
     if kind == RECURRENCE_WEEKDAYS:
@@ -351,6 +375,7 @@ __all__ = [
     "RECURRENCES",
     "RECURRENCE_DAILY",
     "RECURRENCE_INTERVAL",
+    "RECURRENCE_ONCE",
     "RECURRENCE_WEEKDAYS",
     "RECURRENCE_WEEKLY",
     "RUN_ORIGIN_SCHEDULE",

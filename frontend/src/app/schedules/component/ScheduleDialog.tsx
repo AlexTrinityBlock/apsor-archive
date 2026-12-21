@@ -65,10 +65,27 @@ export function ScheduleDialog({ schedule, onClose }: ScheduleDialogProps) {
   // The field the form focuses when it (re)opens: Name first, Every after "Change interval".
   const [focusField, setFocusField] = useState<DraftField | null>("name");
 
+  // A one-time run that has passed is an error only when its time is new: a
+  // schedule that is off (it may have run), or one whose date and time are
+  // unchanged (the worker may be about to fire it), keeps its other fields
+  // editable.
+  const checkTime = (value: ScheduleDraft) => {
+    if (!schedule) {
+      return new Date();
+    }
+    const saved = draftFromSchedule(schedule, new Date());
+    const unchanged =
+      value.preset === saved.preset &&
+      value.date === saved.date &&
+      value.time === saved.time &&
+      value.timeZone === saved.timeZone;
+    return !schedule.enabled || unchanged ? undefined : new Date();
+  };
+
   const change = (next: ScheduleDraft) => {
     setDraft(next);
     // A field's error clears as soon as it is fixed; a new one waits for blur or submit.
-    const current = validateDraft(next);
+    const current = validateDraft(next, checkTime(next));
     setShown((errors) => {
       const kept: DraftErrors = {};
       for (const field of Object.keys(errors) as DraftField[]) {
@@ -81,7 +98,7 @@ export function ScheduleDialog({ schedule, onClose }: ScheduleDialogProps) {
   };
 
   const blur = (field: DraftField) => {
-    const error = validateDraft(draft)[field];
+    const error = validateDraft(draft, checkTime(draft))[field];
     setSubmitted(false);
     setShown((errors) => {
       const next = { ...errors };
@@ -134,7 +151,7 @@ export function ScheduleDialog({ schedule, onClose }: ScheduleDialogProps) {
   };
 
   const submit = () => {
-    const errors = validateDraft(draft);
+    const errors = validateDraft(draft, checkTime(draft));
     const first = firstInvalidField(errors);
     if (first !== null) {
       setShown(errors);

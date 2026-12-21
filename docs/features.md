@@ -1413,9 +1413,11 @@ See [Google connector](./google.md) for setup and troubleshooting and
 The **Schedules** page lets each account give the agent standing instructions
 it carries out on its own, such as "summarise new mail every weekday at
 08:00". A schedule has a name, the instruction, and a timetable chosen from
-presets: every day, every weekday, chosen days of the week, or every few
-minutes or hours (at least 5 minutes). Times are in the schedule's time zone
-and follow daylight-saving changes. An account can keep up to 50 schedules.
+presets: every day, every weekday, chosen days of the week, every few minutes
+or hours (at least 5 minutes), or once at a chosen date and time, such as
+sending a follow-up email tomorrow morning. A one-time schedule switches itself
+off after its run. Times are in the schedule's time zone and follow
+daylight-saving changes. An account can keep up to 50 schedules.
 
 - Each schedule writes into **its own conversation** in Chat, named after it.
   Every run adds a divider and the agent's reply and marks the conversation

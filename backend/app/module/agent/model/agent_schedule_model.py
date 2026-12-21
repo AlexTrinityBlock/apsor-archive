@@ -1,7 +1,7 @@
 """Daily schedules: the agent carries out a standing instruction at set times.
 
 One row is one schedule of one account: a name, the instruction, a recurrence
-preset (``daily``, ``weekdays``, ``weekly``, ``interval``; never cron), an IANA
+preset (``daily``, ``weekdays``, ``weekly``, ``interval``, ``once``; never cron), an IANA
 time zone, and the per-schedule Google opt-ins (``auto_approve``). The worker's schedule
 dispatcher claims due rows across owners with a lease and an attempt token
 (``FOR UPDATE SKIP LOCKED``), then, in the owner's own session and one
@@ -13,13 +13,14 @@ The row is private: owner-only RLS, ``user_id`` cascades from ``app_user``
 foreign key that becomes NULL when the conversation row is removed.
 """
 
-from datetime import datetime, time
+from datetime import date, datetime, time
 from typing import Any
 
 from sqlalchemy import (
     BigInteger,
     Boolean,
     CheckConstraint,
+    Date,
     DateTime,
     ForeignKey,
     ForeignKeyConstraint,
@@ -53,16 +54,18 @@ class AgentScheduleModel(Base):
             ondelete="SET NULL (conversation_id)",
         ),
         CheckConstraint(
-            "recurrence IN ('daily', 'weekdays', 'weekly', 'interval')",
+            "recurrence IN ('daily', 'weekdays', 'weekly', 'interval', 'once')",
             name="recurrence_valid",
         ),
         CheckConstraint(
             "(recurrence IN ('daily', 'weekdays') AND time_of_day IS NOT NULL "
-            "AND weekdays IS NULL AND interval_minutes IS NULL) "
+            "AND weekdays IS NULL AND interval_minutes IS NULL AND run_date IS NULL) "
             "OR (recurrence = 'weekly' AND time_of_day IS NOT NULL "
-            "AND weekdays BETWEEN 1 AND 127 AND interval_minutes IS NULL) "
+            "AND weekdays BETWEEN 1 AND 127 AND interval_minutes IS NULL AND run_date IS NULL) "
             "OR (recurrence = 'interval' AND time_of_day IS NULL "
-            "AND weekdays IS NULL AND interval_minutes BETWEEN 5 AND 1440)",
+            "AND weekdays IS NULL AND interval_minutes BETWEEN 5 AND 1440 AND run_date IS NULL) "
+            "OR (recurrence = 'once' AND time_of_day IS NOT NULL "
+            "AND weekdays IS NULL AND interval_minutes IS NULL AND run_date IS NOT NULL)",
             name="recurrence_fields",
         ),
         CheckConstraint("char_length(name) BETWEEN 1 AND 120", name="name_length"),
@@ -107,6 +110,9 @@ class AgentScheduleModel(Base):
     weekdays: Mapped[int | None] = mapped_column(SmallInteger, nullable=True)
     # ``interval`` only: every N minutes from ``anchor_at``.
     interval_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # ``once`` only: the local date in ``time_zone``; it fires at ``time_of_day``
+    # that day, then the schedule switches itself off.
+    run_date: Mapped[date | None] = mapped_column(Date(), nullable=True)
     time_zone: Mapped[str] = mapped_column(String(64), nullable=False)
     # The interface language a recreated conversation's companion persona uses.
     locale: Mapped[str] = mapped_column(

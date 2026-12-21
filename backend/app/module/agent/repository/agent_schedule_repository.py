@@ -294,8 +294,13 @@ class AgentScheduleRepository:
         conversation_id: int | None,
         history: list[dict[str, Any]] | None,
     ) -> None:
-        """Advance the schedule and end the claim, in the firing's transaction."""
+        """Advance the schedule and end the claim, in the firing's transaction.
+
+        No next occurrence (a ``once`` schedule that has fired) switches it off.
+        """
         schedule.next_run_at = next_run_at
+        if next_run_at is None:
+            schedule.enabled = False
         schedule.run_now_requested_at = None
         schedule.retry_after = None
         schedule.attempt_token = None
