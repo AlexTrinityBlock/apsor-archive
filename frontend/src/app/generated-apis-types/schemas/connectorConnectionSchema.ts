@@ -13,6 +13,7 @@ export interface ConnectorConnectionSchema {
   account_label: string;
   calendar_enabled: boolean;
   connected_at: string;
+  contacts_enabled: boolean;
   gmail_enabled: boolean;
   last_error_code: string | null;
   provider: 'google';

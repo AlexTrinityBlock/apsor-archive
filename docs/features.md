@@ -1387,7 +1387,7 @@ and WebSocket servers.
   (owner-only row-level security). Another account, including root through
   normal API queries, cannot see or call them.
 
-#### Google connector (Gmail and Calendar)
+#### Google connector (Gmail, Calendar, and Contacts)
 
 Each account can link **its own Google account** on the **Connectors** page,
 after root has set up a Google OAuth client once. Linking enables two things:
@@ -1395,14 +1395,18 @@ after root has set up a Google OAuth client once. Linking enables two things:
 - **Sign in with Google** on the login page, for accounts that have linked
   Google, root included (root's password keeps working). There is no automatic
   sign-up, and attempts are throttled like password sign-in.
-- **Ten agent tools** for Gmail and Google Calendar. Searching and reading mail,
-  drafting, labelling and archiving, and listing events run at once. Sending
+- **Sixteen agent tools** for Gmail, Google Calendar, and Google Contacts.
+  Searching and reading mail, drafting, labelling and archiving, listing
+  events, and searching, listing, and reading contacts run at once. Sending
   mail, moving mail to the Trash, and creating, changing, or deleting an
   event wait for your approval card (a schedule can let its own runs skip the
-  card, action by action; see below). Mail is never permanently deleted, forwarding sends the text
-  only, and calendar changes notify guests.
+  card, action by action; see below). Creating, changing, or deleting a
+  contact always waits for your card, in every run. Mail is never permanently
+  deleted, a deleted contact is gone for good, forwarding sends the text
+  only, and calendar changes notify guests. A connection made before Contacts
+  was available keeps Gmail and Calendar; reconnecting adds Contacts.
 
-Mail and calendar content reaches the agent marked as untrusted data, and the
+Mail, calendar, and contact content reaches the agent marked as untrusted data, and the
 tools hide themselves when Google is not set up or the connection needs to be
 redone. Disconnecting deletes the stored token and asks Google to revoke it.
 See [Google connector](./google.md) for setup and troubleshooting and

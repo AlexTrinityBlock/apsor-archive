@@ -61,7 +61,7 @@ def google_oauth(state: State) -> GoogleOAuthProtocol:
 
 
 def google_workspace(state: State) -> GoogleWorkspaceProtocol:
-    """The process-wide Gmail and Calendar adapter."""
+    """The process-wide Gmail, Calendar, and Contacts adapter."""
     client = getattr(state, "google_workspace", None)
     if client is None:
         client = GoogleWorkspaceClient()

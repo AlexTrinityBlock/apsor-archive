@@ -82,7 +82,7 @@ def _read_file_definition(companion: bool) -> dict[str, Any]:
 
 
 def test_the_schema_offers_page_beside_the_read_arguments() -> None:
-    assert TOOLS_VERSION == "archive-tools-v46"
+    assert TOOLS_VERSION == "archive-tools-v47"
     for companion in (False, True):
         definition = _read_file_definition(companion)
         properties = definition["function"]["parameters"]["properties"]

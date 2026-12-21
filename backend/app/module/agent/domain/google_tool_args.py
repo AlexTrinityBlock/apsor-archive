@@ -1,6 +1,6 @@
-"""Validated arguments of the Gmail and Google Calendar tools (archive-tools-v44).
+"""Validated arguments of the Gmail, Calendar, and Contacts tools (archive-tools-v47).
 
-Ids are the opaque ids an earlier Gmail or Calendar result showed; they are
+Ids are the opaque ids an earlier Gmail, Calendar, or Contacts result showed; they are
 checked against a conservative character set before they reach the API. An
 empty string means "not given", which keeps the model-facing schemas small.
 """
@@ -15,11 +15,17 @@ CALENDAR_LIST_MAX_RESULTS = 50
 MAIL_BODY_MAX_CHARS = 50_000
 MAX_RECIPIENTS = 50
 MAX_LABEL_CHANGES = 20
+CONTACTS_SEARCH_MAX_RESULTS = 30
+CONTACTS_LIST_MAX_RESULTS = 100
+MAX_CONTACT_VALUES = 10
 
 _GMAIL_ID = re.compile(r"^[A-Za-z0-9_-]{1,256}$")
 _EVENT_ID = re.compile(r"^[A-Za-z0-9_@.\-]{1,1024}$")
 _CALENDAR_ID = re.compile(r"^[A-Za-z0-9_@.#+\-]{1,256}$")
 _PAGE_TOKEN = re.compile(r"^[A-Za-z0-9_=.\-]{1,512}$")
+# A contact's People API resource name, such as people/c1234567890.
+_CONTACT_NAME = re.compile(r"^people/c[A-Za-z0-9_-]{1,256}$")
+_EMAIL = re.compile(r"^[^@\s<>]+@[^@\s<>]+$")
 
 
 def _checked(value: str, pattern: re.Pattern[str], what: str, *, optional: bool) -> str:
@@ -279,13 +285,124 @@ class CalendarDeleteEventArgs(_CalendarArgs):
         return _checked(value, _EVENT_ID, "event_id", optional=False)
 
 
+class ContactsSearchArgs(_GoogleArgs):
+    query: str = Field(
+        min_length=1,
+        max_length=200,
+        description="A name, email, phone number, or organization, or the start of one.",
+    )
+    max_results: int = Field(
+        default=10, ge=1, le=CONTACTS_SEARCH_MAX_RESULTS, description="Contacts to return."
+    )
+
+
+class ContactsListArgs(_GoogleArgs):
+    max_results: int = Field(
+        default=50, ge=1, le=CONTACTS_LIST_MAX_RESULTS, description="Contacts per page."
+    )
+    page_token: str = Field(default="", max_length=512, description="The next page's token.")
+
+    @field_validator("page_token")
+    @classmethod
+    def _token(cls, value: str) -> str:
+        return _checked(value, _PAGE_TOKEN, "page_token", optional=True)
+
+
+class _ContactArgs(_GoogleArgs):
+    resource_name: str = Field(description="The contact's resource_name from an earlier result.")
+
+    @field_validator("resource_name")
+    @classmethod
+    def _resource(cls, value: str) -> str:
+        return _checked(value, _CONTACT_NAME, "resource_name", optional=False)
+
+
+class ContactsReadArgs(_ContactArgs):
+    pass
+
+
+class ContactsDeleteArgs(_ContactArgs):
+    pass
+
+
+class _ContactFieldArgs(_GoogleArgs):
+    given_name: str = Field(default="", max_length=200, description="First name.")
+    family_name: str = Field(default="", max_length=200, description="Last name.")
+    emails: list[str] = Field(
+        default_factory=list,
+        max_length=MAX_CONTACT_VALUES,
+        description="Email addresses; on an update they replace the whole list.",
+    )
+    phones: list[str] = Field(
+        default_factory=list,
+        max_length=MAX_CONTACT_VALUES,
+        description="Phone numbers; on an update they replace the whole list.",
+    )
+    organization: str = Field(default="", max_length=300, description="Company or organization.")
+    notes: str = Field(default="", max_length=4_000, description="Free-text notes.")
+
+    @field_validator("emails")
+    @classmethod
+    def _emails(cls, value: list[str]) -> list[str]:
+        for address in _addresses(value):
+            if not _EMAIL.fullmatch(address):
+                raise ValueError("Each email must be a plain address such as ann@example.com.")
+        return value
+
+    @field_validator("phones")
+    @classmethod
+    def _phones(cls, value: list[str]) -> list[str]:
+        for phone in value:
+            if not phone or len(phone) > 64 or "\n" in phone or "\r" in phone:
+                raise ValueError("Each phone number must be one line of 1 to 64 characters.")
+        return value
+
+    def changed(self) -> bool:
+        return any(
+            (
+                self.given_name,
+                self.family_name,
+                self.emails,
+                self.phones,
+                self.organization,
+                self.notes,
+            )
+        )
+
+
+class ContactsCreateArgs(_ContactFieldArgs):
+    @model_validator(mode="after")
+    def _complete(self) -> Self:
+        if not (
+            self.given_name or self.family_name or self.organization or self.emails or self.phones
+        ):
+            raise ValueError("Give a name, an organization, an email, or a phone number.")
+        return self
+
+
+class ContactsUpdateArgs(_ContactFieldArgs, _ContactArgs):
+    @model_validator(mode="after")
+    def _some_change(self) -> Self:
+        if not self.changed():
+            raise ValueError("Give at least one field to change.")
+        return self
+
+
 __all__ = [
     "CALENDAR_LIST_MAX_RESULTS",
+    "CONTACTS_LIST_MAX_RESULTS",
+    "CONTACTS_SEARCH_MAX_RESULTS",
     "GMAIL_SEARCH_MAX_RESULTS",
     "CalendarCreateEventArgs",
     "CalendarDeleteEventArgs",
     "CalendarListEventsArgs",
     "CalendarUpdateEventArgs",
+    "ContactsCreateArgs",
+    "ContactsDeleteArgs",
+    "ContactsListArgs",
+    "ContactsReadArgs",
+    "ContactsSearchArgs",
+    "ContactsUpdateArgs",
     "GmailDraftArgs",
     "GmailModifyArgs",
     "GmailReadArgs",

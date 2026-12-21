@@ -26,6 +26,7 @@ export const GOOGLE_CONSOLE_LINKS = {
   createProject: "https://console.cloud.google.com/projectcreate",
   gmailApi: "https://console.cloud.google.com/apis/library/gmail.googleapis.com",
   calendarApi: "https://console.cloud.google.com/apis/library/calendar-json.googleapis.com",
+  peopleApi: "https://console.cloud.google.com/apis/library/people.googleapis.com",
   branding: "https://console.cloud.google.com/auth/branding",
   audience: "https://console.cloud.google.com/auth/audience",
   dataAccess: "https://console.cloud.google.com/auth/scopes",
@@ -38,6 +39,7 @@ export const GOOGLE_SCOPES = [
   "email",
   "https://www.googleapis.com/auth/gmail.modify",
   "https://www.googleapis.com/auth/calendar.events",
+  "https://www.googleapis.com/auth/contacts",
 ] as const;
 
 /** The redirect URI for this deployment, from the origin the root is using. */
@@ -89,6 +91,15 @@ export function googleCardState(list: ConnectorListSchema | undefined): GoogleCa
     return connection.status === "error" ? "error" : "linked";
   }
   return list?.google_configured ? "ready" : "unconfigured";
+}
+
+/**
+ * A working connection made before Google Contacts was asked for
+ * (archive-tools-v47): Gmail and Calendar keep working, and reconnecting
+ * grants Contacts as well.
+ */
+export function needsContactsReconnect(connection: ConnectorConnectionSchema): boolean {
+  return connection.status === "active" && !connection.contacts_enabled;
 }
 
 /** Whether root's stored client exists but is switched off. */

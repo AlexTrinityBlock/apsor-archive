@@ -6266,6 +6266,10 @@
             "title": "Connected At",
             "type": "string"
           },
+          "contacts_enabled": {
+            "title": "Contacts Enabled",
+            "type": "boolean"
+          },
           "gmail_enabled": {
             "title": "Gmail Enabled",
             "type": "boolean"
@@ -6311,7 +6315,8 @@
           "last_error_code",
           "connected_at",
           "gmail_enabled",
-          "calendar_enabled"
+          "calendar_enabled",
+          "contacts_enabled"
         ],
         "title": "ConnectorConnectionSchema",
         "type": "object"

@@ -56,7 +56,7 @@ def _user(turn: dict[str, Any]) -> dict[str, Any]:
 
 def test_versions_and_web_first_guidance() -> None:
     assert PROMPT_VERSION == "archive-agent-v36"
-    assert TOOLS_VERSION == "archive-tools-v46"
+    assert TOOLS_VERSION == "archive-tools-v47"
     sections = {section["title"]: section["body"] for section in default_sections()}
     # archive-agent-v36 condensed the wording; the web-first guidance stays.
     assert "Most questions concern the world" in sections["Identity"]

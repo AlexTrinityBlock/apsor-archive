@@ -2,7 +2,13 @@
 import { describe, expect, test } from "bun:test";
 
 import type { AgentApprovalSchema } from "../generated-apis-types/schemas";
-import { eventRows, isGoogleApproval, readGooglePreview } from "./google-approval";
+import {
+  contactRows,
+  eventRows,
+  isGoogleApproval,
+  readGooglePreview,
+  type ContactPreview,
+} from "./google-approval";
 
 function approval(toolName: string, preview: Record<string, unknown>): AgentApprovalSchema {
   return {
@@ -124,6 +130,66 @@ describe("eventRows", () => {
     expect(eventRows(remove.detail)).toEqual([
       { field: "summary", current: "Lunch", next: null, changed: false },
       { field: "time", current: "s", next: null, changed: false },
+    ]);
+  });
+});
+
+describe("contact previews", () => {
+  const current = {
+    resource_name: "people/c1",
+    display_name: "Ann Lee",
+    given_name: "Ann",
+    family_name: "Lee",
+    emails: ["ann@example.com"],
+    phones: ["+886 2 1234 5678"],
+    organization: "Acme",
+    notes: "",
+  };
+
+  function contact(action: string, extra: Record<string, unknown>): ContactPreview {
+    const detail = readGooglePreview(
+      approval(action, { mode: "google_action", action, ...extra }),
+    ).detail;
+    if (detail?.kind !== "contact") throw new Error("not a contact preview");
+    return detail;
+  }
+
+  test("an update keeps the name part it does not set and marks only changes", () => {
+    const preview = contact("contacts_update", {
+      resource_name: "people/c1",
+      changes: { family_name: "Wu", phones: ["+1 555 0100"] },
+      current,
+    });
+    expect(preview.action).toBe("update");
+    const rows = contactRows(preview);
+    expect(rows.find((row) => row.field === "name")).toEqual({
+      field: "name",
+      current: "Ann Lee",
+      next: "Ann Wu",
+      changed: true,
+    });
+    expect(rows.find((row) => row.field === "emails")).toMatchObject({
+      next: "ann@example.com",
+      changed: false,
+    });
+    expect(rows.find((row) => row.field === "phones")?.changed).toBe(true);
+  });
+
+  test("a delete shows only the contact as it is now", () => {
+    const preview = contact("contacts_delete", { resource_name: "people/c1", current });
+    const rows = contactRows(preview);
+    expect(rows.map((row) => row.field)).toEqual(["name", "emails", "phones", "organization"]);
+    expect(rows.every((row) => row.next === null && !row.changed)).toBe(true);
+  });
+
+  test("a create shows only the new fields", () => {
+    const preview = contact("contacts_create", {
+      changes: { given_name: "Bo", emails: ["bo@example.com"] },
+    });
+    expect(preview.current).toBeNull();
+    expect(contactRows(preview)).toEqual([
+      { field: "name", current: null, next: "Bo", changed: false },
+      { field: "emails", current: null, next: "bo@example.com", changed: false },
     ]);
   });
 });

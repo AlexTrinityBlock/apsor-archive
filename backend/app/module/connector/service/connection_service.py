@@ -10,6 +10,7 @@ import logging
 from app.module.connector.domain.google_domain import (
     PROVIDER_GOOGLE,
     SCOPE_CALENDAR,
+    SCOPE_CONTACTS,
     SCOPE_GMAIL,
     has_scope,
 )
@@ -37,6 +38,7 @@ def _schema(connection: StoredConnection) -> ConnectorConnectionSchema:
         connected_at=connection.connected_at,
         gmail_enabled=has_scope(connection.scopes, SCOPE_GMAIL),
         calendar_enabled=has_scope(connection.scopes, SCOPE_CALENDAR),
+        contacts_enabled=has_scope(connection.scopes, SCOPE_CONTACTS),
     )
 
 

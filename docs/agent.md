@@ -224,6 +224,7 @@ Which calls ask:
 | `trash` `delete` / `restore` | `ask_before_trash` is on (`list` and `search` never ask) |
 | `mcp` call | the MCP Library does not set that tool to Allow |
 | `gmail_send`, `gmail_trash`, `calendar_create_event`, `calendar_update_event`, `calendar_delete_event` | always, except in a run started by a schedule whose `auto_approve` names that action ([daily schedules](#approvals-in-scheduled-runs)) |
+| `contacts_create`, `contacts_update`, `contacts_delete` | always, in every run (a schedule can never grant them) |
 | `manage_schedule` | only with `request_mail_calendar_writes: true` (one card for the whole request; the person ticks the granted actions) |
 
 **Inside `run_code`.** A program's call that needs approval pauses the whole program. Its interpreter dump is stored on the approval row (`sandbox_snapshot`, owner-only, cleared when the approval is resolved or expires), and the card shows the nested call with its usual preview. Approving runs the call and restores the program in a fresh sandbox with the result; rejecting raises `PermissionError` in the program with the usual rejection text. The program then runs on until it ends, which stores its `run_code` result, or pauses on another call, which becomes the next approval in the same place. The pause survives a restart.

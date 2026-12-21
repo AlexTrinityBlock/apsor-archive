@@ -1703,7 +1703,7 @@ class AgentService:
         return reasons
 
     async def _unavailable_google_reasons(self, run_id: int) -> dict[str, str]:
-        """The Gmail and Calendar tools this account cannot use, once per run.
+        """The Google tools this account cannot use, once per run.
 
         Read in a short owner-scoped session through the tool registry; a
         registry without the Google port (a bare test service) withholds none

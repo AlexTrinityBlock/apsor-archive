@@ -212,12 +212,32 @@ def event(event_id: str, summary: str = "Dentist") -> dict[str, Any]:
     }
 
 
+def person(resource_name: str, given: str = "Ann", family: str = "Lee") -> dict[str, Any]:
+    return {
+        "resourceName": resource_name,
+        "etag": f"etag-{resource_name}",
+        "names": [
+            {
+                "displayName": f"{given} {family}",
+                "givenName": given,
+                "familyName": family,
+                "metadata": {"primary": True},
+            }
+        ],
+        "emailAddresses": [{"value": "ann@example.com", "type": "home"}],
+        "phoneNumbers": [{"value": "+886 2 1234 5678", "type": "mobile"}],
+        "organizations": [{"name": "Acme", "title": "Engineer"}],
+        "biographies": [{"value": "Met at the reunion.", "contentType": "TEXT_PLAIN"}],
+    }
+
+
 @dataclass
 class FakeWorkspace:
     """Google-shaped answers; every call is recorded with its method name."""
 
     messages: dict[str, dict[str, Any]] = field(default_factory=dict)
     events: dict[str, dict[str, Any]] = field(default_factory=dict)
+    people: dict[str, dict[str, Any]] = field(default_factory=dict)
     revoked: bool = False
     calls: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
     credentials: list[GoogleCredentials] = field(default_factory=list)
@@ -342,6 +362,59 @@ class FakeWorkspace:
         self, credentials: GoogleCredentials, *, calendar_id: str, event_id: str
     ) -> None:
         self._record("calendar_delete", credentials, event_id=event_id)
+
+    def _person(self, resource_name: str) -> dict[str, Any]:
+        if resource_name not in self.people:
+            raise GoogleNotFoundError()
+        return self.people[resource_name]
+
+    async def contacts_search(
+        self, credentials: GoogleCredentials, *, query: str, max_results: int
+    ) -> dict[str, Any]:
+        self._record("contacts_search", credentials, query=query, max_results=max_results)
+        return {"results": [{"person": item} for item in self.people.values()]}
+
+    async def contacts_list(
+        self, credentials: GoogleCredentials, *, max_results: int, page_token: str | None
+    ) -> dict[str, Any]:
+        self._record("contacts_list", credentials, max_results=max_results, page_token=page_token)
+        return {
+            "connections": list(self.people.values()),
+            "totalPeople": len(self.people),
+            "nextPageToken": "page-2",
+        }
+
+    async def contacts_get(
+        self, credentials: GoogleCredentials, resource_name: str
+    ) -> dict[str, Any]:
+        self._record("contacts_get", credentials, resource_name=resource_name)
+        return self._person(resource_name)
+
+    async def contacts_create(
+        self, credentials: GoogleCredentials, *, body: Mapping[str, Any]
+    ) -> dict[str, Any]:
+        self._record("contacts_create", credentials, body=dict(body))
+        return {**dict(body), "resourceName": "people/cnew", "etag": "etag-new"}
+
+    async def contacts_update(
+        self,
+        credentials: GoogleCredentials,
+        resource_name: str,
+        *,
+        body: Mapping[str, Any],
+        update_fields: Sequence[str],
+    ) -> dict[str, Any]:
+        self._record(
+            "contacts_update",
+            credentials,
+            resource_name=resource_name,
+            body=dict(body),
+            update_fields=list(update_fields),
+        )
+        return {**self._person(resource_name), **dict(body)}
+
+    async def contacts_delete(self, credentials: GoogleCredentials, resource_name: str) -> None:
+        self._record("contacts_delete", credentials, resource_name=resource_name)
 
     def names(self) -> list[str]:
         return [name for name, _ in self.calls]

@@ -715,7 +715,7 @@ Google 連接器**沒有環境變數，也不在 `.env` 裡設定**。root 在�
 2. root 把用戶端 ID 與用戶端密鑰貼進精靈。儲存時會先**對 Google 的權杖端點做憑證測試**；除非 Google 接受這組憑證，否則什麼都不會儲存（`422 google_client_test_failed`）。
 3. 用戶端存在資料庫（`connector_oauth_client`），密鑰以供應商金鑰的加密方式加密。密鑰絕不回傳、也不會再顯示：密鑰欄留空即保留已儲存的。精靈另有**啟用**開關與移除用戶端的方式。
 
-端點為 `GET`、`PUT` 與 `DELETE /api/v1/connectors/google/client`（僅限 root）。之後每個帳號在連接器頁面連結自己的 Google 帳號。要求的範圍是 `openid`、`email`、`gmail.modify` 與 `calendar.events`。包含 Google Cloud Console 端在內的完整逐步指南，請見 [Google 連接器](./google.md)。
+端點為 `GET`、`PUT` 與 `DELETE /api/v1/connectors/google/client`（僅限 root）。之後每個帳號在連接器頁面連結自己的 Google 帳號。要求的範圍是 `openid`、`email`、`gmail.modify`、`calendar.events` 與 `contacts`。包含 Google Cloud Console 端在內的完整逐步指南，請見 [Google 連接器](./google.md)。
 
 ### 常用提示詞
 

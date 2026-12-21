@@ -1,12 +1,14 @@
 /**
- * Approval previews of the agent's Gmail and Google Calendar actions
- * (`preview.mode === "google_action"`, archive-tools-v44).
+ * Approval previews of the agent's Gmail, Google Calendar, and Google Contacts
+ * actions (`preview.mode === "google_action"`, archive-tools-v44; contacts
+ * since archive-tools-v47).
  *
- * Sending mail, moving a message to Trash, and creating, changing, or deleting
- * a calendar event always wait for the person. The backend fills the preview
- * from the tool arguments and, when Google answers, adds what Google holds now:
- * the saved `draft`, the `original` message of a reply or forward, the
- * `message` to trash, or the `current` event. Every value is mail or calendar
+ * Sending mail, moving a message to Trash, creating, changing, or deleting a
+ * calendar event, and creating, changing, or deleting a contact always wait
+ * for the person. The backend fills the preview from the tool arguments and,
+ * when Google answers, adds what Google holds now: the saved `draft`, the
+ * `original` message of a reply or forward, the `message` to trash, or the
+ * `current` event or contact. Every value is mail, calendar, or contact
  * content written by people and is shown verbatim, never translated.
  */
 import type { AgentApprovalSchema } from "../generated-apis-types/schemas";
@@ -18,6 +20,9 @@ export const GOOGLE_ACTIONS = [
   "calendar_create_event",
   "calendar_update_event",
   "calendar_delete_event",
+  "contacts_create",
+  "contacts_update",
+  "contacts_delete",
 ] as const;
 export type GoogleAction = (typeof GOOGLE_ACTIONS)[number];
 
@@ -81,12 +86,32 @@ export interface EventPreview {
   readonly current: EventFields | null;
 }
 
+export interface ContactFields {
+  readonly displayName: string | null;
+  readonly givenName: string | null;
+  readonly familyName: string | null;
+  readonly emails: readonly string[];
+  readonly phones: readonly string[];
+  readonly organization: string | null;
+  readonly notes: string | null;
+}
+
+export interface ContactPreview {
+  readonly kind: "contact";
+  readonly action: "create" | "update" | "delete";
+  readonly resourceName: string | null;
+  /** The fields the agent sets (create) or changes (update). */
+  readonly changes: ContactFields;
+  /** The contact as Google holds it now (update and delete only). */
+  readonly current: ContactFields | null;
+}
+
 export interface GooglePreview {
   readonly action: string;
   readonly risk: string | null;
   /** Google could not be asked for the current state; only arguments show. */
   readonly incomplete: boolean;
-  readonly detail: SendPreview | TrashPreview | EventPreview | null;
+  readonly detail: SendPreview | TrashPreview | EventPreview | ContactPreview | null;
 }
 
 function previewOf(approval: AgentApprovalSchema): JsonRecord {
@@ -165,6 +190,35 @@ const EMPTY_EVENT: EventFields = {
   timeZone: null,
 };
 
+function readContact(value: unknown): ContactFields | null {
+  if (!isRecord(value)) return null;
+  return {
+    displayName: text(value.display_name),
+    givenName: text(value.given_name),
+    familyName: text(value.family_name),
+    emails: strings(value.emails),
+    phones: strings(value.phones),
+    organization: text(value.organization),
+    notes: text(value.notes),
+  };
+}
+
+const EMPTY_CONTACT: ContactFields = {
+  displayName: null,
+  givenName: null,
+  familyName: null,
+  emails: [],
+  phones: [],
+  organization: null,
+  notes: null,
+};
+
+function contactAction(action: string): ContactPreview["action"] {
+  if (action === "contacts_update") return "update";
+  if (action === "contacts_delete") return "delete";
+  return "create";
+}
+
 function eventAction(action: string): EventPreview["action"] {
   if (action === "calendar_update_event") return "update";
   if (action === "calendar_delete_event") return "delete";
@@ -196,6 +250,14 @@ export function readGooglePreview(approval: AgentApprovalSchema): GooglePreview 
       kind: "trash",
       messageId: text(preview.message_id),
       message: readSummary(preview.message),
+    };
+  } else if (action.startsWith("contacts_")) {
+    detail = {
+      kind: "contact",
+      action: contactAction(action),
+      resourceName: text(preview.resource_name),
+      changes: readContact(preview.changes) ?? EMPTY_CONTACT,
+      current: readContact(preview.current),
     };
   } else if (action.startsWith("calendar_")) {
     detail = {
@@ -264,5 +326,61 @@ export function eventRows(preview: EventPreview): EventRow[] {
     // An update leaves a field it does not name as it is.
     const next = preview.action === "update" && proposed === null ? current : proposed;
     return [{ field, current, next, changed }];
+  });
+}
+
+export type ContactField = "name" | "emails" | "phones" | "organization" | "notes";
+
+export interface ContactRow {
+  readonly field: ContactField;
+  readonly current: string | null;
+  readonly next: string | null;
+  readonly changed: boolean;
+}
+
+function fullName(given: string | null, family: string | null): string | null {
+  const name = [given, family].filter((part): part is string => part !== null).join(" ");
+  return name.length > 0 ? name : null;
+}
+
+function listed(values: readonly string[]): string | null {
+  return values.length > 0 ? values.join(", ") : null;
+}
+
+/**
+ * The rows of a contact card, in the same "current vs new" shape as
+ * `eventRows`. An update that sets only one part of the name keeps the other
+ * part as Google holds it, exactly as the backend sends it.
+ */
+export function contactRows(preview: ContactPreview): ContactRow[] {
+  const current = preview.current;
+  const changes = preview.changes;
+  const currentName = current
+    ? (fullName(current.givenName, current.familyName) ?? current.displayName)
+    : null;
+  let proposedName: string | null = null;
+  if (changes.givenName !== null || changes.familyName !== null) {
+    proposedName =
+      preview.action === "update"
+        ? fullName(changes.givenName ?? current?.givenName ?? null, changes.familyName ?? current?.familyName ?? null)
+        : fullName(changes.givenName, changes.familyName);
+  }
+  const values: Record<ContactField, readonly [string | null, string | null]> = {
+    name: [currentName, proposedName],
+    emails: [current ? listed(current.emails) : null, listed(changes.emails)],
+    phones: [current ? listed(current.phones) : null, listed(changes.phones)],
+    organization: [current?.organization ?? null, changes.organization],
+    notes: [current?.notes ?? null, changes.notes],
+  };
+  const order: ContactField[] = ["name", "emails", "phones", "organization", "notes"];
+  return order.flatMap((field) => {
+    const [now, asked] = values[field];
+    const proposed = preview.action === "delete" ? null : asked;
+    if (now === null && proposed === null) {
+      return [];
+    }
+    const changed = preview.action === "update" && proposed !== null && proposed !== now;
+    const next = preview.action === "update" && proposed === null ? now : proposed;
+    return [{ field, current: now, next, changed }];
   });
 }

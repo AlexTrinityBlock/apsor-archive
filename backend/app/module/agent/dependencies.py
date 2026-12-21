@@ -1345,7 +1345,7 @@ def build_agent_service(
         # The account's own "ask before" switches, read when a file change is
         # about to run, so a change in Settings applies to the next call.
         librarian_access=_LibrarianAccessReader(database, user_id=user_id, role=role),
-        # The account's own linked Google account (Gmail and Calendar); it
+        # The account's own linked Google account (Gmail, Calendar, Contacts); it
         # opens its own short owner-scoped sessions like the MCP Library.
         google=build_google_agent_service(state, user_id=user_id, role=role),
     )

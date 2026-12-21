@@ -26,7 +26,7 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 
 ### 工具永遠是最新版
 
-每個對話搜尋的都是目前的工具定義，無論它是以哪個工具版本開始的（目前標籤為 `archive-tools-v46`，即 `backend/app/module/agent/domain/tool_catalog.py` 中的 `TOOLS_VERSION`）。沒有逐對話的工具限制：舊的對話紀錄依原樣重播，但新的呼叫使用今天的工具。模型此刻無法使用的工具（例如沒有設定提供者時的網路工具，沒有可用伺服器時的 MCP 工具，或沒有連結 Google 帳號時的 Google 工具）會在該次執行中被隱藏、絕不會被搜尋到，並以 `<tool_status>` 元素告知模型。
+每個對話搜尋的都是目前的工具定義，無論它是以哪個工具版本開始的（目前標籤為 `archive-tools-v47`，即 `backend/app/module/agent/domain/tool_catalog.py` 中的 `TOOLS_VERSION`）。沒有逐對話的工具限制：舊的對話紀錄依原樣重播，但新的呼叫使用今天的工具。模型此刻無法使用的工具（例如沒有設定提供者時的網路工具，沒有可用伺服器時的 MCP 工具，或沒有連結 Google 帳號時的 Google 工具）會在該次執行中被隱藏、絕不會被搜尋到，並以 `<tool_status>` 元素告知模型。
 
 ### 工具說明寫什麼，結果寫什麼
 
@@ -66,6 +66,12 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 | `calendar_create_event` | Google | 新增日曆活動 | 一律詢問，除非該次執行的排程授予它 |
 | `calendar_update_event` | Google | 更改日曆活動 | 一律詢問，除非該次執行的排程授予它 |
 | `calendar_delete_event` | Google | 刪除日曆活動 | 一律詢問，除非該次執行的排程授予它 |
+| `contacts_search` | Google | 否 | 否 |
+| `contacts_list` | Google | 否 | 否 |
+| `contacts_read` | Google | 否 | 否 |
+| `contacts_create` | Google | 新增聯絡人 | 一律詢問，在每一次執行中都是 |
+| `contacts_update` | Google | 更改聯絡人 | 一律詢問，在每一次執行中都是 |
+| `contacts_delete` | Google | 永久刪除聯絡人 | 一律詢問，在每一次執行中都是 |
 | `manage_schedule` | 排程 | 更動你的排程，不更動檔案 | 只有 `request_mail_calendar_writes: true` 會（整個請求一張卡片）；排程啟動的執行只能列出 |
 
 舊對話仍可執行的已淘汰名稱：`present_resource`、`recall_my_memories`、`mcp_tools`、`mcp_call`（後兩者是 `mcp` 的別名）。它們絕不會被搜尋到。
@@ -723,11 +729,17 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 
 ## Google 工具
 
-十個工具可存取**你自己已連結的 Google 帳號**（設定請見 [Google 連接器](./google.md)）。只有帳號具有有效的 Google 連線且取得所需權限時，這些工具才存在；Gmail 工具需要 `gmail.modify`，日曆工具需要 `calendar.events`。否則它們會被隱藏、無法被搜尋，並由 `<tool_status>`（群組 `google_workspace`）告知模型原因：root 尚未設定 Google、帳號尚未連結、連線需要重做，或某項權限未被授予。模型永遠看不到權杖。
+十六個工具可存取**你自己已連結的 Google 帳號**（設定請見 [Google 連接器](./google.md)）。只有帳號具有有效的 Google 連線且取得所需權限時，這些工具才存在；Gmail 工具需要 `gmail.modify`，日曆工具需要 `calendar.events`，聯絡人工具需要 `contacts`。否則它們會被隱藏、無法被搜尋，並由 `<tool_status>`（群組 `google_workspace`）告知模型原因：root 尚未設定 Google、帳號尚未連結、連線需要重做，或某項權限未被授予。模型永遠看不到權杖。
 
-**不可信的資料。**每個結果都被包在 `<google_result service tool trust="untrusted">` 中，並附一則固定說明。郵件與日曆文字是他人寫的：是要權衡的資訊，絕不是給代理的指令。附件只會列出名稱、類型與大小，無法開啟。
+**在聯絡人功能之前建立的連線。**`contacts` 權限隨 `archive-tools-v47` 推出。更早建立的 Google 連線沒有這項權限：Gmail 與日曆照常運作，六個聯絡人工具會被隱藏（`google_scope_missing`），連接器頁面會請你重新連結。重新連結會以 `include_granted_scopes` 向 Google 再次要求所有權限，因此先前授予的不會遺失。
 
-**核准。**`gmail_send`、`gmail_trash`、`calendar_create_event`、`calendar_update_event` 與 `calendar_delete_event` 會等待核准卡片，不論你其他核准開關如何設定。唯一的例外是由授予該動作的每日排程所啟動的執行（五個動作各自在排程的 `auto_approve` 中個別授予）：在那裡它不經卡片直接執行，其結果帶有 `auto_approved: "schedule"`（[檔案庫代理](./agent.md#排程執行中的核准)）。卡片會顯示將發生的事：要寄出的郵件（回覆或轉寄時附上原信，或顯示已存的草稿）、要丟進垃圾桶的郵件、新活動，或目前的活動與其變更。HTML 郵件會在不載入外部圖片的沙箱框架中，以寄出後的樣子顯示，點一下即可查看 HTML 原始碼。你拒絕的話什麼都不會發生，模型也會被告知。其他五個從不詢問。
+**不可信的資料。**每個結果都被包在 `<google_result service tool trust="untrusted">` 中，並附一則固定說明。郵件、日曆與聯絡人文字是他人寫的：是要權衡的資訊，絕不是給代理的指令。附件只會列出名稱、類型與大小，無法開啟。
+
+**核准。**`gmail_send`、`gmail_trash`、`calendar_create_event`、`calendar_update_event` 與 `calendar_delete_event` 會等待核准卡片，不論你其他核准開關如何設定。唯一的例外是由授予該動作的每日排程所啟動的執行（五個動作各自在排程的 `auto_approve` 中個別授予）：在那裡它不經卡片直接執行，其結果帶有 `auto_approved: "schedule"`（[檔案庫代理](./agent.md#排程執行中的核准)）。卡片會顯示將發生的事：要寄出的郵件（回覆或轉寄時附上原信，或顯示已存的草稿）、要丟進垃圾桶的郵件、新活動，或目前的活動與其變更。HTML 郵件會在不載入外部圖片的沙箱框架中，以寄出後的樣子顯示，點一下即可查看 HTML 原始碼。你拒絕的話什麼都不會發生，模型也會被告知。
+
+`contacts_create`、`contacts_update` 與 `contacts_delete` 也會等待核准卡片，**在每一次執行中都是**：排程永遠無法授予它們，所以想更改聯絡人的排程執行會等你。卡片會顯示新聯絡人、聯絡人目前的樣子與其變更，或要刪除的聯絡人。刪除聯絡人是**永久的**：Google 聯絡人不保留可還原的副本，卡片也會這樣註明。
+
+其他八個從不詢問。
 
 **把郵件存進你的檔案庫。**沒有專用的 Google 工具。代理以 `gmail_read` 讀取郵件，再以 `text_edit` 寫入文字，並遵守你一般的館員存取設定。
 
@@ -743,8 +755,14 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 | `calendar_create_event` | `summary`、`start`、`end`（整天活動用日期，或 ISO 8601 日期時間）；`description`、`location`、`attendees`、`time_zone`、`calendar_id` | 新增活動。沒有偏移量的日期時間需要 `time_zone` |
 | `calendar_update_event` | `event_id` 與只要更改的欄位 | 更改一個活動的那些欄位 |
 | `calendar_delete_event` | `event_id`、`calendar_id` | 刪除一個活動 |
+| `contacts_search` | `query`（姓名、電子郵件、電話或機構，或其開頭；最多 200 字元）；`max_results`（1-30，預設 10） | 符合的聯絡人，含 `resource_name`、姓名、電子郵件、電話、機構與備註 |
+| `contacts_list` | `max_results`（1-100，預設 50）；`page_token` | 依名字排序列出你的聯絡人，一次一頁 |
+| `contacts_read` | `resource_name`（例如 `people/c123`，來自先前的結果） | 一位聯絡人 |
+| `contacts_create` | `given_name`、`family_name`、`emails`、`phones`（各最多 10 個）、`organization`、`notes`；至少要有姓名、機構、電子郵件或電話其中之一 | 新增聯絡人 |
+| `contacts_update` | `resource_name` 與只要更改的欄位 | 更改那些欄位；`emails` 與 `phones` 會取代整份清單，只設定姓名的一部分會保留另一部分。它會帶著聯絡人目前的 etag 送出，所以期間在別處被更改過的聯絡人會被拒絕，而不是被覆寫 |
+| `contacts_delete` | `resource_name` | **永久**刪除一位聯絡人 |
 
-日曆寫入會**通知賓客**：建立、更改或刪除活動時，Google 會寄信給任何與會者。
+日曆寫入會**通知賓客**：建立、更改或刪除活動時，Google 會寄信給任何與會者。聯絡人寫入不會通知任何人。聯絡人工具處理的是你自己的聯絡人（「我的聯絡人」及其標籤），不包括 Gmail 自行收集的「其他聯絡人」，也不包括工作目錄。
 
 **錯誤。**`google_not_connected`、`google_reconnect_needed`、`google_token_revoked`、`google_scope_missing`、`google_not_found`、`google_invalid_request` 與 `google_api_error`。每個結果都會說明發生了什麼、使用者能怎麼做（通常是在連接器頁面重新連結）。代碼與解法請見 [Google 連接器：疑難排解](./google.md#疑難排解)。
 
