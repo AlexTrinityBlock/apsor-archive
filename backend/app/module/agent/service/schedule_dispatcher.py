@@ -17,7 +17,8 @@ a fence token only), then, in the owner's own session:
    reason ``newer_run``: the new firing wins.
 3. **Missed firings** coalesce: one firing stands for every occurrence that
    came while the worker was away (``merged_count``), and ``next_run_at``
-   jumps to the next occurrence strictly after now.
+   jumps to the next occurrence strictly after now. A ``once`` schedule has
+   none, so its firing switches it off.
 4. **Quota.** An account out of chat allowance gets a visible notice and no
    run; the firing is recorded with ``usage_limit_exceeded``.
 5. Otherwise the notification entry, the headless run, and the advanced
@@ -46,6 +47,7 @@ from app.module.agent.domain.agent_domain import (
 from app.module.agent.domain.schedule_domain import (
     EXPIRED_NEWER_RUN,
     NOTICE_SCHEDULE_FAILED,
+    RECURRENCE_ONCE,
     RUN_ORIGIN_SCHEDULE,
     SCHEDULE_DATA_KEY,
     Recurrence,
@@ -108,6 +110,7 @@ def recurrence_of(schedule: AgentScheduleModel) -> Recurrence:
         weekdays=schedule.weekdays,
         interval_minutes=schedule.interval_minutes,
         anchor=schedule.anchor_at,
+        run_date=schedule.run_date,
     )
 
 
@@ -259,7 +262,7 @@ class ScheduleDispatcher:
             merged_count = 0
             if timed:
                 merged_count = count_occurrences(recurrence, scheduled_for, now)
-                next_run_at = next_occurrence(recurrence, now)
+                next_run_at = _after_firing(recurrence, now)
 
             data = schedule_data(
                 schedule_id=schedule.id,
@@ -395,7 +398,7 @@ class ScheduleDispatcher:
                 return ScheduleOutcome(status=STATUS_LOST)
             next_run_at = schedule.next_run_at
             if schedule.enabled and next_run_at is not None and next_run_at <= now:
-                next_run_at = next_occurrence(recurrence_of(schedule), now)
+                next_run_at = _after_firing(recurrence_of(schedule), now)
             await repository.record_firing(
                 schedule,
                 now=now,
@@ -404,6 +407,13 @@ class ScheduleDispatcher:
                 history=None,
             )
         return ScheduleOutcome(status=STATUS_ACCOUNT_DISABLED)
+
+
+def _after_firing(recurrence: Recurrence, now: datetime) -> datetime | None:
+    """The next occurrence once a due one fired or was skipped; a once schedule has none."""
+    if recurrence.kind == RECURRENCE_ONCE:
+        return None
+    return next_occurrence(recurrence, now)
 
 
 async def _first_active(

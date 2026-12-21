@@ -26,7 +26,7 @@
 
 ### 工具永远是最新版
 
-每个对话搜索的都是当前的工具定义，无论它是以哪个工具版本开始的（当前标签为 `archive-tools-v45`，即 `backend/app/module/agent/domain/tool_catalog.py` 中的 `TOOLS_VERSION`）。没有按对话的工具限制：旧的对话记录按原样重放，但新的调用使用今天的工具。模型此刻无法使用的工具（例如没有配置供应商时的网络工具，没有可用服务器时的 MCP 工具，或没有关联 Google 账号时的 Google 工具）会在该次运行中被隐藏、绝不会被搜索到，并以 `<tool_status>` 元素告知模型。
+每个对话搜索的都是当前的工具定义，无论它是以哪个工具版本开始的（当前标签为 `archive-tools-v46`，即 `backend/app/module/agent/domain/tool_catalog.py` 中的 `TOOLS_VERSION`）。没有按对话的工具限制：旧的对话记录按原样重放，但新的调用使用今天的工具。模型此刻无法使用的工具（例如没有配置供应商时的网络工具，没有可用服务器时的 MCP 工具，或没有关联 Google 账号时的 Google 工具）会在该次运行中被隐藏、绝不会被搜索到，并以 `<tool_status>` 元素告知模型。
 
 ### 工具说明写什么，结果写什么
 
@@ -754,7 +754,7 @@
 
 ### `manage_schedule`
 
-**用途。** 你的[每日定时任务](./agent.md#每日定时任务)：代理在设定的时间、各自在自己的对话中自行执行的常驻指令。代理可以在聊天中列出、创建、修改、暂停、恢复与删除它们，例如“每天下午 3 点帮我收集关于 AI、Python 与 TypeScript 的英文新闻”。它们与**定时任务**页面上的是同一批定时任务，规则也相同：只有预设（`daily`、`weekdays`、`weekly`、至少 5 分钟的 `interval`）、一个 IANA 时区、每个账号最多 50 个、名称最多 120 个字符、指令最多 4,000 个字符。这个工具调用的是定时任务 API 本身的服务，所以页面会拒绝的调用在这里也会被拒绝，并附上相同的说明。
+**用途。** 你的[每日定时任务](./agent.md#每日定时任务)：代理在设定的时间、各自在自己的对话中自行执行的常驻指令。代理可以在聊天中列出、创建、修改、暂停、恢复与删除它们，例如“每天下午 3 点帮我收集关于 AI、Python 与 TypeScript 的英文新闻”。它们与**定时任务**页面上的是同一批定时任务，规则也相同：只有预设（`daily`、`weekdays`、`weekly`、至少 5 分钟的 `interval`、`once`）、一个 IANA 时区、每个账号最多 50 个、名称最多 120 个字符、指令最多 4,000 个字符。这个工具调用的是定时任务 API 本身的服务，所以页面会拒绝的调用在这里也会被拒绝，并附上相同的说明。
 
 | 参数 | 类型 | 必填 | 默认／范围 |
 |---|---|---|---|
@@ -762,8 +762,9 @@
 | `schedule_id` | integer | `update` 与 `delete` | `list` 显示的 id |
 | `title` | string | `create` | 定时任务的名称，最多 120 个字符；也是它的对话的标题 |
 | `content` | string | `create` | 每次要做的事，最多 4,000 个字符；要写成完整的请求，因为运行时没有人会回答问题 |
-| `recurrence` | `"daily"`、`"weekdays"`、`"weekly"` 或 `"interval"` | `create` | `daily` 与 `weekdays` 使用 `time_of_day`；`weekly` 使用 `time_of_day` 与 `weekdays`；`interval` 使用 `interval_minutes` |
-| `time_of_day` | string | 日历型预设时 | `time_zone` 中的本地 `HH:MM`（24 小时制） |
+| `recurrence` | `"daily"`、`"weekdays"`、`"weekly"`、`"interval"` 或 `"once"` | `create` | `daily` 与 `weekdays` 使用 `time_of_day`；`weekly` 使用 `time_of_day` 与 `weekdays`；`interval` 使用 `interval_minutes`；`once` 使用 `run_date` 与 `time_of_day`，只运行一次，之后自动关闭 |
+| `time_of_day` | string | 日历型预设或 `once` 时 | `time_zone` 中的本地 `HH:MM`（24 小时制） |
+| `run_date` | string | 仅 `once` | `time_zone` 中的本地 `YYYY-MM-DD`；已经过去的日期与时间会被拒绝 |
 | `weekdays` | integers | 仅 `weekly` | ISO 星期编号，1（星期一）到 7（星期日） |
 | `interval_minutes` | integer | 仅 `interval` | 5 到 1,440，从保存时起算 |
 | `time_zone` | string | 否 | IANA 名称，例如 `Asia/Taipei`。`create` 时省略，则采用本条消息中你的浏览器时区，否则采用服务器的 `APSOR_TIMEZONE` |

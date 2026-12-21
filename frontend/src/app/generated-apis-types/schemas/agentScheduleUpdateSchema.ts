@@ -18,6 +18,7 @@ export interface AgentScheduleUpdateSchema {
   locale?: AgentScheduleUpdateSchemaLocale;
   name?: string | null;
   recurrence?: AgentScheduleUpdateSchemaRecurrence;
+  run_date?: string | null;
   time_of_day?: string | null;
   time_zone?: string | null;
   weekdays?: number[] | null;

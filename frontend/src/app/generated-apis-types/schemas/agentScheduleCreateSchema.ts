@@ -33,7 +33,9 @@ export interface AgentScheduleCreateSchema {
      */
   name: string;
   recurrence: AgentScheduleCreateSchemaRecurrence;
-  /** Local HH:MM in time_zone; daily, weekdays, and weekly only. */
+  /** once only: the local date (YYYY-MM-DD) in time_zone. */
+  run_date?: string | null;
+  /** Local HH:MM in time_zone; daily, weekdays, weekly, and once only. */
   time_of_day?: string | null;
   /**
      * @minLength 1

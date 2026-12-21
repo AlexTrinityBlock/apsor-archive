@@ -3,10 +3,11 @@
 Recurrence presets only, never cron: ``daily`` and ``weekdays`` take
 ``time_of_day``; ``weekly`` takes ``time_of_day`` and ``weekdays`` (ISO day
 numbers, 1 is Monday ... 7 is Sunday); ``interval`` takes
-``interval_minutes`` (5 to 1440). ``time_zone`` is an IANA name.
+``interval_minutes`` (5 to 1440); ``once`` takes ``run_date`` and
+``time_of_day`` and fires a single time. ``time_zone`` is an IANA name.
 """
 
-from datetime import datetime, time
+from datetime import date, datetime, time
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -22,7 +23,7 @@ from app.module.agent.domain.schedule_domain import (
     valid_time_zone,
 )
 
-AgentScheduleRecurrence = Literal["daily", "weekdays", "weekly", "interval"]
+AgentScheduleRecurrence = Literal["daily", "weekdays", "weekly", "interval", "once"]
 AgentScheduleLocale = Literal["en", "zh-TW", "zh-CN"]
 # A Google action a schedule's runs may take without an approval card.
 AgentScheduleGrant = Literal[
@@ -90,7 +91,11 @@ class AgentScheduleCreateSchema(BaseModel):
     instruction: str = Field(min_length=1, max_length=MAX_INSTRUCTION_CHARS)
     recurrence: AgentScheduleRecurrence
     time_of_day: time | None = Field(
-        default=None, description="Local HH:MM in time_zone; daily, weekdays, and weekly only."
+        default=None,
+        description="Local HH:MM in time_zone; daily, weekdays, weekly, and once only.",
+    )
+    run_date: date | None = Field(
+        default=None, description="once only: the local date (YYYY-MM-DD) in time_zone."
     )
     weekdays: list[int] | None = Field(
         default=None,
@@ -134,7 +139,7 @@ class AgentScheduleCreateSchema(BaseModel):
     @model_validator(mode="after")
     def _fields_fit_recurrence(self) -> "AgentScheduleCreateSchema":
         problem = recurrence_problem(
-            self.recurrence, self.time_of_day, self.weekdays, self.interval_minutes
+            self.recurrence, self.time_of_day, self.weekdays, self.interval_minutes, self.run_date
         )
         if problem is not None:
             raise ValueError(problem)
@@ -150,6 +155,7 @@ class AgentScheduleUpdateSchema(BaseModel):
     instruction: str | None = Field(default=None, min_length=1, max_length=MAX_INSTRUCTION_CHARS)
     recurrence: AgentScheduleRecurrence | None = None
     time_of_day: time | None = None
+    run_date: date | None = None
     weekdays: list[int] | None = Field(default=None, max_length=7)
     interval_minutes: int | None = Field(
         default=None, ge=MIN_INTERVAL_MINUTES, le=MAX_INTERVAL_MINUTES
@@ -181,18 +187,27 @@ def recurrence_problem(
     time_of_day: time | None,
     weekdays: list[int] | None,
     interval_minutes: int | None,
+    run_date: date | None = None,
 ) -> str | None:
     """Why the fields do not fit the recurrence, or ``None``."""
     if recurrence == "interval":
         if interval_minutes is None:
             return "An interval schedule needs interval_minutes."
-        if time_of_day is not None or weekdays is not None:
-            return "An interval schedule takes no time_of_day or weekdays."
+        if time_of_day is not None or weekdays is not None or run_date is not None:
+            return "An interval schedule takes no time_of_day, weekdays, or run_date."
         return None
     if time_of_day is None:
         return f"A {recurrence} schedule needs time_of_day."
     if interval_minutes is not None:
         return f"A {recurrence} schedule takes no interval_minutes."
+    if recurrence == "once":
+        if run_date is None:
+            return "A once schedule needs run_date."
+        if weekdays is not None:
+            return "A once schedule takes no weekdays."
+        return None
+    if run_date is not None:
+        return f"A {recurrence} schedule takes no run_date."
     if recurrence == "weekly":
         if not weekdays:
             return "A weekly schedule needs at least one day in weekdays."
@@ -236,6 +251,7 @@ class AgentScheduleSchema(BaseModel):
     time_of_day: time | None
     weekdays: list[int] | None
     interval_minutes: int | None
+    run_date: date | None = Field(description="once only: the local date it runs.")
     time_zone: str
     locale: AgentScheduleLocale
     enabled: bool
@@ -245,7 +261,9 @@ class AgentScheduleSchema(BaseModel):
     conversation_id: int | None = Field(
         description="The schedule's conversation; null until it first runs."
     )
-    next_run_at: datetime | None = Field(description="The next regular run; null while paused.")
+    next_run_at: datetime | None = Field(
+        description="The next regular run; null while paused or after a once schedule ran."
+    )
     run_now_requested_at: datetime | None = Field(
         description="A Run now request the worker has not started yet."
     )

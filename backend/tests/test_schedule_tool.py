@@ -7,7 +7,9 @@ schedule started may only list. Every model call is the fake chat generator.
 """
 
 from collections.abc import Callable
+from datetime import datetime, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import pytest
 from fastapi.testclient import TestClient
@@ -106,6 +108,7 @@ def test_the_tool_never_offers_the_grants() -> None:
         "content",
         "recurrence",
         "time_of_day",
+        "run_date",
         "weekdays",
         "interval_minutes",
         "time_zone",
@@ -456,3 +459,24 @@ def test_false_clears_every_grant_at_once_without_a_card(client: TestClient) -> 
     )
     assert body["pending_approvals"] == [] and body["run"]["status"] == "completed"
     assert _schedules(client)[0]["auto_approve"] == []
+
+
+def test_the_agent_can_create_a_once_schedule(client: TestClient) -> None:
+    run_date = (datetime.now(ZoneInfo("Europe/Berlin")) + timedelta(days=1)).date().isoformat()
+    body = _turn(
+        client,
+        [{**CREATE, "recurrence": "once", "run_date": run_date, "time_of_day": "09:00"}],
+    )
+    [created] = _results(body)
+    assert created["status"] == "ok"
+    [schedule] = _schedules(client)
+    assert schedule["recurrence"] == "once" and schedule["run_date"] == run_date
+    assert f'recurrence="once, on {run_date} at 09:00"' in _text(body)
+
+    past = (datetime.now(ZoneInfo("Europe/Berlin")) - timedelta(days=1)).date().isoformat()
+    body = _turn(
+        client,
+        [{**CREATE, "recurrence": "once", "run_date": past, "time_of_day": "09:00"}],
+    )
+    [refused] = _results(body)
+    assert refused["status"] == "error" and "already past" in _text(body)

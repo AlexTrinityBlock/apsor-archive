@@ -46,6 +46,7 @@ export const schedules = {
     minutesOther: "Every {count} minutes",
     hoursOne: "Every hour",
     hoursOther: "Every {count} hours",
+    once: "Once on {date} at {time}",
     zone: "{summary} ({zone})",
   },
   form: {
@@ -65,7 +66,10 @@ export const schedules = {
     repeatWeekdays: "Every weekday (Mon–Fri)",
     repeatWeekly: "Weekly on chosen days",
     repeatInterval: "Every few minutes or hours",
+    repeatOnce: "Once",
     time: "Time",
+    date: "Date",
+    onceHelp: "It runs one time, then switches itself off.",
     days: "On these days",
     every: "Every",
     unit: "Unit",
@@ -102,6 +106,8 @@ export const schedules = {
     intervalMin: "The shortest interval is 5 minutes.",
     intervalMax: "For longer gaps, choose Every day or Weekly.",
     wholeNumber: "Enter a whole number.",
+    dateRequired: "Choose a date.",
+    datePast: "That time has already passed. Choose a later one.",
   },
   cost: {
     inlineOne: "Runs {count} time a day. Each run uses your AI provider and may cost money.",

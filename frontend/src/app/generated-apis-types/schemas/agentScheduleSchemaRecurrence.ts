@@ -13,4 +13,5 @@ export const AgentScheduleSchemaRecurrence = {
   weekdays: 'weekdays',
   weekly: 'weekly',
   interval: 'interval',
+  once: 'once',
 } as const;

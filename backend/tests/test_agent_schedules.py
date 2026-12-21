@@ -8,8 +8,9 @@ runs it. Every model call is the fake chat generator and Google is
 
 import asyncio
 from collections.abc import Callable
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import pytest
 from fastapi.testclient import TestClient
@@ -796,3 +797,62 @@ def test_a_deleted_schedules_runs_no_longer_auto_approve(
     assert client.delete(f"{SCHEDULES}/{schedule['id']}").status_code == 204
     assert _execute(client)
     assert _row(owner_engine, "agent_run", outcome.run_id)["status"] == "waiting"
+
+
+# --- one-time schedules ----------------------------------------------------------------------
+
+
+def _once(days: int = 1) -> dict[str, Any]:
+    """A one-time schedule ``days`` from today in Taipei, at 09:00."""
+    run_date = (datetime.now(ZoneInfo("Asia/Taipei")) + timedelta(days=days)).date()
+    return {
+        "recurrence": "once",
+        "run_date": run_date.isoformat(),
+        "time_of_day": "09:00",
+    }
+
+
+def test_a_once_schedule_needs_a_future_date_and_time(client: TestClient) -> None:
+    created = _create(client, **_once())
+    assert created["recurrence"] == "once" and created["enabled"] is True
+    assert created["run_date"] == _once()["run_date"] and created["next_run_at"] is not None
+
+    for body in (
+        {**DAILY, "recurrence": "once"},
+        {**DAILY, **_once(), "weekdays": [1]},
+        {**DAILY, "run_date": _once()["run_date"]},
+    ):
+        assert client.post(SCHEDULES, json=body).status_code == 400
+
+    past = client.post(SCHEDULES, json={**DAILY, **_once(days=-1)})
+    assert past.status_code == 400 and "already past" in past.json()["detail"]
+    # Saved switched off, a passed time is fine; switching it on is refused.
+    paused = _create(client, **_once(days=-1), enabled=False)
+    resumed = client.patch(f"{SCHEDULES}/{paused['id']}", json={"enabled": True})
+    assert resumed.status_code == 400
+    moved = client.patch(f"{SCHEDULES}/{paused['id']}", json={**_once(days=2), "enabled": True})
+    assert moved.status_code == 200 and moved.json()["next_run_at"] is not None
+
+
+def test_a_once_schedule_fires_one_time_and_switches_itself_off(
+    client: TestClient, owner_engine: Engine, bus: InMemoryRunEventBus
+) -> None:
+    schedule, outcome, _ = _fired(client, owner_engine, [text_result("Sent.")], **_once())
+    row = _row(owner_engine, "agent_schedule", schedule["id"])
+    assert row["enabled"] is False and row["next_run_at"] is None
+    assert _fire(client) is None
+    assert _execute(client)
+    detail = _get(client, schedule["id"])
+    assert detail["enabled"] is False and detail["last_run"]["status"] == "completed"
+    assert detail["conversation_id"] == outcome.conversation_id
+    # Its other fields stay editable while it is off.
+    renamed = client.patch(f"{SCHEDULES}/{schedule['id']}", json={"name": "Sent brief"})
+    assert renamed.status_code == 200 and renamed.json()["enabled"] is False
+
+
+def test_switching_presets_clears_the_date(client: TestClient) -> None:
+    created = _create(client, **_once())
+    daily = client.patch(
+        f"{SCHEDULES}/{created['id']}", json={"recurrence": "daily", "time_of_day": "07:00"}
+    )
+    assert daily.status_code == 200 and daily.json()["run_date"] is None

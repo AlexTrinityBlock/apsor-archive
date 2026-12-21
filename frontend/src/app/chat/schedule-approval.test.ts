@@ -12,6 +12,7 @@ const SIDE = {
   time_of_day: "15:00",
   weekdays: [1],
   interval_minutes: null,
+  run_date: null,
   time_zone: "Europe/Berlin",
   enabled: true,
   next_run_at: "2026-12-21T14:00:00+00:00",

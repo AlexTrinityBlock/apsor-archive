@@ -25,10 +25,12 @@ export interface AgentScheduleDetailSchema {
   last_run: AgentScheduleRunSchema | null;
   locale: AgentScheduleDetailSchemaLocale;
   name: string;
-  /** The next regular run; null while paused. */
+  /** The next regular run; null while paused or after a once schedule ran. */
   next_run_at: string | null;
   recent_runs: AgentScheduleRunSchema[];
   recurrence: AgentScheduleDetailSchemaRecurrence;
+  /** once only: the local date it runs. */
+  run_date: string | null;
   /** A Run now request the worker has not started yet. */
   run_now_requested_at: string | null;
   time_of_day: string | null;

@@ -4,6 +4,7 @@ import { useToast } from "../../component/Toast";
 import { useUpdateAgentSchedule } from "../../generated-apis-types/agent/agent";
 import type { AgentScheduleSchema } from "../../generated-apis-types/schemas";
 import { translateApiError } from "../../i18n";
+import { nextRunPreview, scheduleTiming } from "../schedule-rules";
 import { formatRunTime } from "../schedule-text";
 import { useScheduleCopy } from "./useScheduleCopy";
 import { useStoreSchedule } from "./useStoreSchedule";
@@ -21,6 +22,16 @@ export function useScheduleToggle() {
 
   const toggle = useCallback(
     async (schedule: AgentScheduleSchema, enabled: boolean) => {
+      // A one-time run whose time has passed cannot be switched on; say so
+      // instead of sending a request the server refuses.
+      if (
+        enabled &&
+        schedule.recurrence === "once" &&
+        nextRunPreview(scheduleTiming(schedule), new Date()) === null
+      ) {
+        toast.error(t("schedules.error.datePast"));
+        return;
+      }
       try {
         const updated = await update.mutateAsync({ scheduleId: schedule.id, data: { enabled } });
         await store(updated);
