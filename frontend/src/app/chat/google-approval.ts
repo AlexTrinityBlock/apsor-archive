@@ -10,7 +10,15 @@
  * `original` message of a reply or forward, the `message` to trash, or the
  * `current` event or contact. Every value is mail, calendar, or contact
  * content written by people and is shown verbatim, never translated.
+ *
+ * A send's `inline_images` (archive-tools-v48) list the pictures its HTML
+ * embeds, as ids and metadata only: a library file (shown through its owner
+ * thumbnail) or the speaker's avatar (a preset librarian's portrait, a custom
+ * companion's frame, or the archive's default avatar), each with the size it
+ * has after compression.
  */
+import { getGetCompanionFrameUrl } from "../generated-apis-types/companions/companions";
+import { getGetFileThumbnailUrl } from "../generated-apis-types/files/files";
 import type { AgentApprovalSchema } from "../generated-apis-types/schemas";
 import { isRecord, numberValue, stringValue, type JsonRecord } from "./types";
 
@@ -54,6 +62,21 @@ export interface EventFields {
   readonly timeZone: string | null;
 }
 
+/** The archive's default avatar, as the SPA serves it. */
+export const DEFAULT_AVATAR_URL = "/icon-512.png";
+
+export interface InlineImage {
+  readonly kind: "file" | "avatar";
+  /** The file name, or the speaking librarian's name ("" for the default avatar). */
+  readonly name: string;
+  /** Where the card loads a preview of the picture; null when none can be shown. */
+  readonly previewUrl: string | null;
+  readonly mimeType: string;
+  readonly width: number | null;
+  readonly height: number | null;
+  readonly sizeBytes: number;
+}
+
 export interface SendPreview {
   readonly kind: "send";
   readonly mode: SendMode;
@@ -67,6 +90,10 @@ export interface SendPreview {
   readonly bodyTruncated: boolean;
   readonly draft: MailDraft | null;
   readonly original: MailSummary | null;
+  /** The pictures the HTML embeds, in order of first use. */
+  readonly inlineImages: readonly InlineImage[];
+  /** Their total size after compression. */
+  readonly inlineBytes: number;
 }
 
 export interface TrashPreview {
@@ -165,6 +192,53 @@ function readDraft(value: unknown): MailDraft | null {
   };
 }
 
+function avatarUrl(value: JsonRecord): string | null {
+  const source = stringValue(value.source);
+  if (source === "preset") {
+    const preset = stringValue(value.preset_id);
+    return preset && /^[a-z0-9][a-z0-9-]*$/.test(preset)
+      ? `/companions/${preset}/portrait.avif`
+      : null;
+  }
+  if (source === "custom") {
+    const companionId = numberValue(value.companion_id);
+    const frameId = numberValue(value.frame_id);
+    if (companionId === null || frameId === null) return null;
+    return getGetCompanionFrameUrl(companionId, frameId, { v: stringValue(value.version) });
+  }
+  return DEFAULT_AVATAR_URL;
+}
+
+function readInlineImage(value: unknown): InlineImage | null {
+  if (!isRecord(value) || (value.kind !== "avatar" && value.kind !== "file")) return null;
+  const kind = value.kind;
+  let previewUrl: string | null = null;
+  if (kind === "avatar") {
+    previewUrl = avatarUrl(value);
+  } else {
+    const fileId = numberValue(value.file_id);
+    previewUrl = fileId === null ? null : getGetFileThumbnailUrl(fileId);
+  }
+  return {
+    kind,
+    name: (kind === "file" ? text(value.file_name) : text(value.name)) ?? "",
+    previewUrl,
+    mimeType: text(value.mime_type) ?? "",
+    width: numberValue(value.width),
+    height: numberValue(value.height),
+    sizeBytes: numberValue(value.size_bytes) ?? 0,
+  };
+}
+
+function readInlineImages(value: unknown): InlineImage[] {
+  return Array.isArray(value)
+    ? value.flatMap((item) => {
+        const image = readInlineImage(item);
+        return image ? [image] : [];
+      })
+    : [];
+}
+
 function readEvent(value: unknown): EventFields | null {
   if (!isRecord(value)) return null;
   return {
@@ -232,6 +306,7 @@ export function readGooglePreview(approval: AgentApprovalSchema): GooglePreview 
   let detail: GooglePreview["detail"] = null;
   if (action === "gmail_send") {
     const body = typeof preview.body === "string" ? preview.body : "";
+    const inlineImages = readInlineImages(preview.inline_images);
     detail = {
       kind: "send",
       mode: readSendMode(preview.send_mode),
@@ -244,6 +319,10 @@ export function readGooglePreview(approval: AgentApprovalSchema): GooglePreview 
       bodyTruncated: preview.body_truncated === true,
       draft: readDraft(preview.draft),
       original: readSummary(preview.original),
+      inlineImages,
+      inlineBytes:
+        numberValue(preview.inline_bytes) ??
+        inlineImages.reduce((total, image) => total + image.sizeBytes, 0),
     };
   } else if (action === "gmail_trash") {
     detail = {

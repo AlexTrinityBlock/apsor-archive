@@ -433,7 +433,13 @@ _PROMPT_VERSION_PREFIX = "archive-agent-v"
 # Gmail and Calendar keep working and the contacts tools are withheld
 # (<tool_status> group google_workspace, google_scope_missing) until the
 # person reconnects Google.
-TOOLS_VERSION = "archive-tools-v47"
+# v48 (inline mail images): an HTML body of gmail_send or gmail_draft may
+# embed pictures with an img src of archive:file/<file_id> (the person's own
+# library image) or archive:avatar (the speaker's own portrait: the speaking
+# librarian's, or the archive's default for the plain assistant). The backend
+# compresses them, attaches them inline by Content-ID, and the send card lists
+# them; a cid: or data: source is refused. One sentence on body.
+TOOLS_VERSION = "archive-tools-v48"
 # The first tools version whose conversations replay strict, well-formed XML
 # context wrappers. Earlier conversations keep their legacy rendering so their
 # replayed history, and the provider prompt cache, stay byte-identical.

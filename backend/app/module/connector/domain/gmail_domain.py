@@ -17,7 +17,9 @@ from email.headerregistry import Address
 from email.message import EmailMessage
 from email.utils import getaddresses
 from html.parser import HTMLParser
-from typing import Any
+from typing import Any, cast
+
+from app.module.connector.schema.google_agent_schema import GmailInlineImage
 
 # The body text returned to the agent is cut here.
 BODY_MAX_CHARS = 20_000
@@ -255,11 +257,14 @@ def build_raw_message(
     in_reply_to: str | None = None,
     references: str | None = None,
     html: bool = False,
+    inline_images: Sequence[GmailInlineImage] = (),
 ) -> str:
     """The base64url RFC 5322 message the Gmail API's ``raw`` field takes.
 
     An HTML body goes out as ``multipart/alternative``: a plain-text copy
-    converted from it, then the HTML itself.
+    converted from it, then the HTML itself. With inline images the HTML
+    part becomes ``multipart/related``: the HTML, then each image with its
+    ``Content-ID`` and ``Content-Disposition: inline``.
     """
     to_addresses = _addresses(to)
     if not to_addresses:
@@ -277,9 +282,25 @@ def build_raw_message(
             if "\r" in value or "\n" in value:
                 raise MessageInputError("A threading header must be one line.")
             message[name] = value
+    if inline_images and not html:
+        raise MessageInputError("Inline images need an HTML body.")
     if html:
         message.set_content(html_to_text(body))
         message.add_alternative(body, subtype="html")
+        html_part = cast(
+            EmailMessage,
+            next(part for part in message.iter_parts() if part.get_content_type() == "text/html"),
+        )
+        for image in inline_images:
+            maintype, _, subtype = image.mime_type.partition("/")
+            html_part.add_related(
+                image.data,
+                maintype=maintype,
+                subtype=subtype,
+                cid=f"<{image.content_id}>",
+                disposition="inline",
+                filename=image.filename,
+            )
     else:
         message.set_content(body)
     return base64.urlsafe_b64encode(message.as_bytes()).decode("ascii")

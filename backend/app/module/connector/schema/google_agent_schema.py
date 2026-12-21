@@ -32,6 +32,21 @@ class GmailAttachmentView(BaseModel):
     size: int
 
 
+class GmailInlineImage(BaseModel):
+    """One picture an HTML mail embeds, already compressed by the caller.
+
+    ``content_id`` is the Content-ID without angle brackets; the HTML refers
+    to it as ``cid:<content_id>``.
+    """
+
+    model_config = ConfigDict(frozen=True)
+
+    content_id: str
+    data: bytes
+    mime_type: str
+    filename: str
+
+
 class GmailMessageSummary(BaseModel):
     model_config = ConfigDict(frozen=True)
 
@@ -207,6 +222,7 @@ __all__ = [
     "GmailAttachmentView",
     "GmailDraftPreview",
     "GmailDraftView",
+    "GmailInlineImage",
     "GmailLabelsView",
     "GmailMessageSummary",
     "GmailMessageView",

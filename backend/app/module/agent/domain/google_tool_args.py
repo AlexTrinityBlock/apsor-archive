@@ -91,7 +91,14 @@ class _ComposeArgs(_GoogleArgs):
         max_length=500,
         description="A reply or forward defaults to the original's, with Re: or Fwd:.",
     )
-    body: str = Field(default="", max_length=MAIL_BODY_MAX_CHARS, description="Plain text or HTML.")
+    body: str = Field(
+        default="",
+        max_length=MAIL_BODY_MAX_CHARS,
+        description=(
+            "Plain text or HTML. In HTML, an img whose src is archive:file/ID embeds that "
+            "library image, and archive:avatar your own portrait, if you wish."
+        ),
+    )
     html: bool = Field(default=False, description="body is HTML; a plain-text copy is added.")
     reply_to_message_id: str = Field(default="", description="Reply in this message's thread.")
 

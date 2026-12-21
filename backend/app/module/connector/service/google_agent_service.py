@@ -75,6 +75,7 @@ from app.module.connector.schema.google_agent_schema import (
     GmailAttachmentView,
     GmailDraftPreview,
     GmailDraftView,
+    GmailInlineImage,
     GmailLabelsView,
     GmailMessageSummary,
     GmailMessageView,
@@ -283,6 +284,7 @@ class GoogleAgentService:
         cc: Sequence[str] | None,
         reply_to_message_id: str | None,
         forward_message_id: str | None,
+        inline_images: Sequence[GmailInlineImage] = (),
     ) -> tuple[str, str | None, list[str], str, int]:
         """``(raw, thread_id, recipients, subject, attachments not forwarded)``."""
         thread_id: str | None = None
@@ -318,6 +320,7 @@ class GoogleAgentService:
                 in_reply_to=in_reply_to,
                 references=references,
                 html=html,
+                inline_images=inline_images,
             )
         except MessageInputError as exc:
             raise GoogleInvalidRequestError(str(exc)) from None
@@ -333,6 +336,7 @@ class GoogleAgentService:
         cc: Sequence[str] | None,
         reply_to_message_id: str | None,
         draft_id: str | None,
+        inline_images: Sequence[GmailInlineImage] = (),
     ) -> GmailDraftView:
         async def call(credentials: GoogleCredentials) -> GmailDraftView:
             raw, thread_id, addresses, final_subject, _ = await self._compose(
@@ -344,6 +348,7 @@ class GoogleAgentService:
                 cc=cc,
                 reply_to_message_id=reply_to_message_id,
                 forward_message_id=None,
+                inline_images=inline_images,
             )
             saved = await self.workspace.gmail_save_draft(
                 credentials, raw=raw, thread_id=thread_id, draft_id=draft_id
@@ -371,6 +376,7 @@ class GoogleAgentService:
         reply_to_message_id: str | None,
         forward_message_id: str | None,
         draft_id: str | None,
+        inline_images: Sequence[GmailInlineImage] = (),
     ) -> GmailSendView:
         async def call(credentials: GoogleCredentials) -> GmailSendView:
             if draft_id:
@@ -389,6 +395,7 @@ class GoogleAgentService:
                 cc=cc,
                 reply_to_message_id=reply_to_message_id,
                 forward_message_id=forward_message_id,
+                inline_images=inline_images,
             )
             sent = await self.workspace.gmail_send(credentials, raw=raw, thread_id=thread_id)
             mode: Literal["new", "reply", "forward"] = (
