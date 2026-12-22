@@ -796,7 +796,9 @@ re-encoded before it is sent: EXIF orientation is applied, all metadata (EXIF,
 GPS, colour profile, comments) is dropped after converting to sRGB, the long
 edge is cut to at most 1,600 px (never enlarged), and it is saved as a
 progressive JPEG at quality 82, or as an optimized PNG when it has real
-transparency. A picture over 1.5 MB is tried once more at 1,200 px and quality
+transparency. The `archive:avatar` portrait is made smaller still: its long
+edge is at most 192 px, and a transparent portrait becomes a 256-colour PNG
+(about 15 KB). A picture over 1.5 MB is tried once more at 1,200 px and quality
 70 and refused if still too large; at most 10 pictures and 5 MB in total fit
 in one message. An SVG drawing is rasterized by the same sandboxed renderer
 `read_file` uses. The message goes out as `multipart/alternative` (a plain-text

@@ -23,10 +23,12 @@ from sqlalchemy import Engine
 from app.infrastructure.cache.agent_run_bus import InMemoryRunEventBus
 from app.infrastructure.config.settings import REPOSITORY_ROOT
 from app.module.agent.domain.mail_image_domain import (
+    AVATAR_EDGE,
     MAX_EDGE,
     MAX_INLINE_IMAGES,
     ImageRef,
     MailImageError,
+    compress_avatar,
     compress_image,
     find_placeholders,
     rewrite_sources,
@@ -227,6 +229,21 @@ def test_real_transparency_stays_png_and_opaque_alpha_becomes_jpeg() -> None:
     assert opaque.mime_type == "image/jpeg"
 
 
+def test_the_portrait_is_a_small_palette_png_with_its_transparency() -> None:
+    source = (PUBLIC / "companions/quill/portrait.avif").read_bytes()
+    avatar = compress_avatar(source)
+    assert avatar.mime_type == "image/png"
+    assert max(avatar.width, avatar.height) <= AVATAR_EDGE
+    assert len(avatar.data) < len(compress_image(source).data) / 2
+    with Image.open(BytesIO(avatar.data)) as decoded:
+        assert decoded.mode == "P"
+        assert decoded.convert("RGBA").getextrema()[3][0] == 0
+    big = compress_avatar((PUBLIC / "icon-512.png").read_bytes())
+    assert max(big.width, big.height) == AVATAR_EDGE
+    opaque = compress_avatar(_png(600, 400))
+    assert (opaque.mime_type, opaque.width) == ("image/jpeg", AVATAR_EDGE)
+
+
 def test_a_file_that_is_not_a_picture_is_refused() -> None:
     with pytest.raises(MailImageError, match="could not be read"):
         compress_image(b"%PDF-1.7 not a picture")
@@ -349,9 +366,9 @@ def test_each_librarian_embeds_her_own_portrait_and_the_plain_assistant_the_defa
 ) -> None:
     workspace = connect(client)
     expected = {
-        "quill": compress_image((PUBLIC / "companions/quill/portrait.avif").read_bytes()).data,
-        "atlas": compress_image((PUBLIC / "companions/atlas/portrait.avif").read_bytes()).data,
-        "default": compress_image((PUBLIC / "icon-512.png").read_bytes()).data,
+        "quill": compress_avatar((PUBLIC / "companions/quill/portrait.avif").read_bytes()).data,
+        "atlas": compress_avatar((PUBLIC / "companions/atlas/portrait.avif").read_bytes()).data,
+        "default": compress_avatar((PUBLIC / "icon-512.png").read_bytes()).data,
     }
     assert len(set(expected.values())) == 3
     for preset in ("quill", "atlas"):

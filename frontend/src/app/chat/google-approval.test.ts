@@ -8,6 +8,7 @@ import {
   isGoogleApproval,
   readGooglePreview,
   type ContactPreview,
+  withInlineSources,
 } from "./google-approval";
 
 function approval(toolName: string, preview: Record<string, unknown>): AgentApprovalSchema {
@@ -40,7 +41,7 @@ describe("readGooglePreview", () => {
         html: true,
         inline_bytes: 1500,
         inline_images: [
-          { kind: "file", file_id: 12, file_name: "harbour.png", mime_type: "image/jpeg", width: 1600, height: 1067, size_bytes: 1000 },
+          { kind: "file", file_id: 12, placeholder: "archive:file/12", file_name: "harbour.png", mime_type: "image/jpeg", width: 1600, height: 1067, size_bytes: 1000 },
           { kind: "avatar", source: "preset", preset_id: "quill", name: "Quill", mime_type: "image/png", width: 192, height: 192, size_bytes: 400 },
           { kind: "avatar", source: "custom", companion_id: 3, frame_id: 9, version: "abc", name: "Mo", mime_type: "image/png", width: 96, height: 144, size_bytes: 80 },
           { kind: "avatar", source: "default", name: "", mime_type: "image/png", width: 512, height: 512, size_bytes: 20 },
@@ -57,7 +58,12 @@ describe("readGooglePreview", () => {
       "/api/v1/companions/3/frames/9/image?v=abc",
       "/icon-512.png",
     ]);
-    expect(preview.detail.inlineImages[0]).toMatchObject({ name: "harbour.png", sizeBytes: 1000 });
+    expect(preview.detail.inlineImages[0]).toMatchObject({
+      name: "harbour.png",
+      placeholder: "archive:file/12",
+      sizeBytes: 1000,
+    });
+    expect(preview.detail.inlineImages[1]?.placeholder).toBeNull();
     expect(preview.detail.inlineImages[1]).toMatchObject({ kind: "avatar", name: "Quill" });
   });
 
@@ -224,5 +230,29 @@ describe("contact previews", () => {
       { field: "name", current: null, next: "Bo", changed: false },
       { field: "emails", current: null, next: "bo@example.com", changed: false },
     ]);
+  });
+});
+
+describe("withInlineSources", () => {
+  const sources = new Map([
+    ["archive:file/12", "data:image/jpeg;base64,AAA"],
+    ["archive:avatar", "data:image/png;base64,BBB"],
+  ]);
+
+  test("swaps each placeholder src, however it is quoted, for its loaded picture", () => {
+    const html =
+      '<img src="archive:file/12"><img SRC = \'archive:avatar\' alt="me"><img src=archive:file/12>' +
+      '<img src=archive:avatar/>';
+    expect(withInlineSources(html, sources)).toBe(
+      '<img src="data:image/jpeg;base64,AAA"><img SRC = "data:image/png;base64,BBB" alt="me">' +
+        '<img src="data:image/jpeg;base64,AAA"><img src="data:image/png;base64,BBB"/>',
+    );
+  });
+
+  test("leaves other sources, longer ids, and unknown placeholders alone", () => {
+    const html =
+      '<img src="archive:file/123"><img src="https://example.com/a.png"><img src="archive:file/7">' +
+      "<p>archive:avatar</p>";
+    expect(withInlineSources(html, sources)).toBe(html);
   });
 });

@@ -67,6 +67,8 @@ export const DEFAULT_AVATAR_URL = "/icon-512.png";
 
 export interface InlineImage {
   readonly kind: "file" | "avatar";
+  /** The `archive:` source the HTML names it by, when the preview carries it. */
+  readonly placeholder: string | null;
   /** The file name, or the speaking librarian's name ("" for the default avatar). */
   readonly name: string;
   /** Where the card loads a preview of the picture; null when none can be shown. */
@@ -221,6 +223,7 @@ function readInlineImage(value: unknown): InlineImage | null {
   }
   return {
     kind,
+    placeholder: text(value.placeholder),
     name: (kind === "file" ? text(value.file_name) : text(value.name)) ?? "",
     previewUrl,
     mimeType: text(value.mime_type) ?? "",
@@ -228,6 +231,30 @@ function readInlineImage(value: unknown): InlineImage | null {
     height: numberValue(value.height),
     sizeBytes: numberValue(value.size_bytes) ?? 0,
   };
+}
+
+/** Every `src` attribute: its prefix, then its value with any quotes. */
+const SRC_ATTRIBUTE = /(\bsrc\s*=\s*)("[^"]*"|'[^']*'|[^\s"'>]+)/gi;
+
+function unquoted(value: string): string {
+  const first = value.charAt(0);
+  return (first === '"' || first === "'") && value.endsWith(first) ? value.slice(1, -1) : value;
+}
+
+/**
+ * The HTML body with each `src` that is exactly a known placeholder replaced
+ * by its loaded picture (a `data:` URL, the only image source the sandboxed
+ * preview frame admits). Unknown placeholders and every other source are left
+ * as they are; an unquoted value keeps a self-closing slash after it.
+ */
+export function withInlineSources(html: string, sources: ReadonlyMap<string, string>): string {
+  if (sources.size === 0) return html;
+  return html.replace(SRC_ATTRIBUTE, (match, prefix: string, value: string) => {
+    const name = unquoted(value);
+    const closing = name === value && name.endsWith("/") ? "/" : "";
+    const source = sources.get(closing ? name.slice(0, -1) : name);
+    return source === undefined ? match : `${prefix}"${source}"${closing}`;
+  });
 }
 
 function readInlineImages(value: unknown): InlineImage[] {
