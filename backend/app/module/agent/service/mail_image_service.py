@@ -1,4 +1,4 @@
-"""Resolve the inline-image placeholders of the agent's HTML mail (archive-tools-v48).
+"""Resolve the inline-image placeholders of the agent's HTML mail (archive-tools-v48, v49).
 
 ``prepare`` lists the placeholders of a body (``mail_image_domain``), reads
 each distinct picture once through ``MailImageSourceProtocol`` (short owner
@@ -6,10 +6,14 @@ sessions, closed before any CPU work), rasterizes an SVG drawing with the
 knowledge slice's sandboxed renderer, compresses every picture in a worker
 thread, enforces the per-message caps, and rewrites the placeholders to
 ``cid:`` references with fresh Content-IDs. The approval card gets only the
-metadata of each picture (``cards``), never its bytes.
+metadata of each picture (``cards``), never its bytes. An account without a
+profile picture gets its name as bold, escaped text in place of the
+``archive:user-avatar`` img (archive-tools-v49): nothing is attached for it,
+and it does not count toward the image caps.
 """
 
 import asyncio
+import uuid
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -19,10 +23,13 @@ from app.module.agent.domain.mail_image_domain import (
     ImageRef,
     MailImageError,
     attachment_name,
+    check_image_count,
     compress_avatar,
     compress_image,
     find_placeholders,
+    name_fallback,
     new_content_id,
+    replace_image_elements,
     rewrite_sources,
 )
 from app.module.agent.protocol.mail_image_protocol import (
@@ -66,11 +73,27 @@ class MailImageService:
         images: list[GmailInlineImage] = []
         cards: list[Mapping[str, Any]] = []
         content_ids: dict[str, str] = {}
+        names: dict[str, str] = {}
         total = 0
         for ref in refs:
             source = await self._read(ref, conversation_id)
+            if source.fallback_name is not None:
+                # A marker with no "archive:" in it, swapped for the escaped
+                # name only after every placeholder has been checked.
+                marker = f"<!--{uuid.uuid4().hex}-->"
+                body = replace_image_elements(body, ref.placeholder, marker)
+                names[marker] = name_fallback(source.fallback_name)
+                cards.append(
+                    {
+                        **source.card,
+                        "placeholder": ref.placeholder,
+                        "fallback": "name",
+                        "name": source.fallback_name,
+                    }
+                )
+                continue
             data = await self._rasterized(source) if source.svg else source.data
-            compress = compress_avatar if ref.kind == "avatar" else compress_image
+            compress = compress_avatar if ref.is_avatar else compress_image
             compressed = await asyncio.to_thread(compress, data)
             total += len(compressed.data)
             if total > MAX_TOTAL_BYTES:
@@ -98,13 +121,19 @@ class MailImageService:
                     "size_bytes": len(compressed.data),
                 }
             )
+        check_image_count(len(images))
+        body = rewrite_sources(body, content_ids)
+        for marker, text in names.items():
+            body = body.replace(marker, text)
         return PreparedMail(
-            body=rewrite_sources(body, content_ids),
+            body=body,
             images=tuple(images),
             cards=tuple(cards),
         )
 
     async def _read(self, ref: ImageRef, conversation_id: int | None) -> MailImageSource:
+        if ref.kind == "user_avatar":
+            return await self.source.user_avatar()
         if ref.kind == "avatar" or ref.file_id is None:
             return await self.source.avatar(conversation_id)
         return await self.source.library_image(ref.file_id)

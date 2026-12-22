@@ -135,8 +135,8 @@ class ReadFileArgs(_ToolArgs):
         default=False,
         description=(
             "Image file (.jpg, .jpeg, .png, .webp): true attaches the picture "
-            "itself instead of a small thumbnail. SVG: true also attaches a "
-            "rendering. Each attached picture adds to the context."
+            "itself instead of a small thumbnail; SVG: also a rendering. Each "
+            "attached picture adds to the context."
         ),
     )
     page: int | None = Field(
@@ -288,8 +288,8 @@ class ReadMemoryArgs(_ToolArgs):
         le=MEMORY_WALK_MAX,
         description=(
             f"Neighbours in time order, -{MEMORY_WALK_MAX} to {MEMORY_WALK_MAX}: "
-            "negative reads that many earlier memories, positive that many newer, "
-            "0 none. Both sides take two calls."
+            "negative that many earlier, positive that many newer, 0 none; both "
+            "sides take two calls."
         ),
     )
     trace_history: bool = Field(
@@ -556,9 +556,8 @@ class DownloadUrlArgs(_ToolArgs):
         min_length=1,
         max_length=240,
         description=(
-            "Name to save it under, with its extension, such as report.pdf. Default: "
-            "the name the server gives, else the URL's last segment. A taken name "
-            "gets a number."
+            "Name with its extension, such as report.pdf. Default: the server's name, "
+            "else the URL's last segment; a taken name gets a number."
         ),
     )
 
@@ -1156,8 +1155,8 @@ class ManageScheduleArgs(_ToolArgs):
         default=None,
         description=(
             "true asks the person, on one card for the whole request, to let its runs "
-            "send or trash mail and change calendar events without asking; nothing is "
-            "saved until they decide. false removes those permissions. Ask only when "
+            "send or trash mail and change calendar events without asking (nothing is "
+            "saved until they decide); false removes those permissions. Ask only when "
             "the task needs them unattended."
         ),
     )

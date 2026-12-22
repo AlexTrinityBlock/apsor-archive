@@ -34,6 +34,8 @@ def _uncached_parameters(spec: tool_catalog.ToolSpec, *, companion: bool) -> dic
     if not companion and spec.plain_args_model is not None:
         model = spec.plain_args_model
     schema = _inline_refs(_clean_schema(model.model_json_schema()))
+    # archive-tools-v49: the arguments model's docstring is not sent.
+    schema.pop("description", None)
     if spec.required_fields:
         required = list(schema.get("required", []))
         for field_name in spec.required_fields:

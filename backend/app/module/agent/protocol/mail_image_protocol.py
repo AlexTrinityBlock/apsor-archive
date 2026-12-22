@@ -16,12 +16,15 @@ class MailImageSource:
 
     ``svg`` marks a drawing to rasterize first. ``card`` names the source for
     the approval card (file id and name, or which avatar); it never holds bytes.
+    ``fallback_name`` set (with empty ``data``) means there is no picture: the
+    img element is replaced by that name as text (archive-tools-v49).
     """
 
     data: bytes
     file_name: str
     svg: bool = False
     card: Mapping[str, object] = field(default_factory=dict)
+    fallback_name: str | None = None
 
 
 class MailImageSourceProtocol(Protocol):
@@ -39,6 +42,14 @@ class MailImageSourceProtocol(Protocol):
 
         The speaking librarian's own portrait; the archive's default avatar
         for the plain assistant (or without a conversation).
+        """
+        ...
+
+    async def user_avatar(self) -> MailImageSource:
+        """The person's own profile picture (archive-tools-v49).
+
+        Only the run owner's own avatar is read. An account without one
+        returns its display name (else its username) as ``fallback_name``.
         """
         ...
 
