@@ -1430,9 +1430,11 @@ and `web_fetch_provider_config` store one saved provider per row.
 
 - **Purpose:** the singleton (`id = 1`) of worker settings: `poll_seconds`
   (0.25 to 30), `extract_workers` (1 to 8), `max_inflight_jobs` (1 to 4),
-  `embedding_concurrency` (1 to 32), `vision_description_language`, and the
-  optional `vision_image_prompt` and `vision_document_prompt` templates (NULL
-  means the built-in default).
+  `embedding_concurrency` (1 to 32), `vision_description_language`,
+  `max_upload_bytes` (the per-file upload limit, 1 MiB to 1 GiB, default
+  100 MiB; every upload, share copy, and URL download reads it when it starts),
+  and the optional `vision_image_prompt` and `vision_document_prompt` templates
+  (NULL means the built-in default).
 
 ### `file_index_config`
 

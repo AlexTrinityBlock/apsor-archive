@@ -28,6 +28,11 @@ export interface IngestSettingsValuesSchema {
      */
   max_inflight_jobs: number;
   /**
+     * @minimum 1048576
+     * @maximum 1073741824
+     */
+  max_upload_bytes: number;
+  /**
      * @minimum 0.25
      * @maximum 30
      */

@@ -1026,10 +1026,24 @@ updated_at}` 以及“数据库／默认”标签。worker 可以跨账户认领
 | `max_inflight_jobs` | 2 | 1–4 |
 | `embedding_concurrency` | 6 | 1–32 |
 | `vision_description_language` | `English` | 1–80 个字符；自由文本 |
+| `max_upload_bytes` | 104857600（100 MiB） | 1 MiB–1 GiB；在设置中以整数 MB 输入 |
 
 worker 会在每次循环和每个任务读取最新的数据库快照，因此已保存的 worker 更改
 无需重启即可应用；已在运行的任务保留其快照。环境值为全新安装提供初始值，并
-持续作为回退。分块形状是固定的（256 字符窗口，见下文）。`vision_description_language`
+持续作为回退。
+
+`max_upload_bytes` 是每个账号共用的单个文件上传上限，适用于文件库与聊天上传、
+从分享复制，以及网址下载。API 与 worker 会在每次上传、复制或下载开始时读取
+存储的值，因此更改无需重启即可应用到下一次，被拒绝的上传会以
+`413 file_too_large` 响应并附上当时生效的上限。`APSOR_MAX_UPLOAD_BYTES`
+（默认 100 MiB，1 MiB–1 GiB）只为全新的数据行提供初始值，并在数据行不存在时
+作为回退。每个已登录的账号都能通过 `GET /api/v1/files/upload-limit`
+（`getUploadLimit`）读取此上限，供文件库的预先检查与界面文字使用。服务器前方的
+反向代理或隧道可能自行拒绝过大的请求内容：例如 Cloudflare 免费方案会拒绝超过
+100 MB 的请求内容，因此更高的上限需要允许它们的方案或路由。头像（10 MB）与
+文本创建（2 MB）的上限是固定的。
+
+分块形状是固定的（256 字符窗口，见下文）。`vision_description_language`
 只控制视觉描述、说明文字、标题、摘要和标签；OCR 文本和表格单元格文本会逐字
 保持原文语言。更改此设置只影响以后的摄取，现有文件保留当前的提取结果。后端
 契约描述于 `backend/README.md`。
@@ -1139,7 +1153,7 @@ GitHub-Flavored Markdown 措辞，响应也会带回警告。
 
 | 变量 | 默认 | 含义 |
 |---|---|---|
-| `APSOR_URL_DOWNLOAD_MAX_BYTES` | `1073741824`（1 GiB） | 最大的下载量。实际上限绝不超过 `APSOR_MAX_UPLOAD_BYTES`，因为摄取任务会拒绝更大的文件。 |
+| `APSOR_URL_DOWNLOAD_MAX_BYTES` | `1073741824`（1 GiB） | 最大的下载量。实际上限绝不超过上传上限（`ingest_config.max_upload_bytes`，在每次尝试开始时读取），因为摄取任务会拒绝更大的文件。 |
 | `APSOR_URL_DOWNLOAD_CONNECT_TIMEOUT_SECONDS` | `15` | 连接到服务器（每一跳重定向）。 |
 | `APSOR_URL_DOWNLOAD_READ_TIMEOUT_SECONDS` | `60` | 两次收到数据之间最长的静默时间。 |
 | `APSOR_URL_DOWNLOAD_TOTAL_TIMEOUT_SECONDS` | `3600` | 整个下载，包含重定向与内容。 |

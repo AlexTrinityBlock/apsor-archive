@@ -8386,6 +8386,12 @@
             "title": "Max Inflight Jobs",
             "type": "integer"
           },
+          "max_upload_bytes": {
+            "maximum": 1073741824.0,
+            "minimum": 1048576.0,
+            "title": "Max Upload Bytes",
+            "type": "integer"
+          },
           "poll_seconds": {
             "maximum": 30.0,
             "minimum": 0.25,
@@ -8404,7 +8410,8 @@
           "extract_workers",
           "max_inflight_jobs",
           "embedding_concurrency",
-          "vision_description_language"
+          "vision_description_language",
+          "max_upload_bytes"
         ],
         "title": "IngestSettingsUpdateSchema",
         "type": "object"
@@ -8431,6 +8438,12 @@
             "title": "Max Inflight Jobs",
             "type": "integer"
           },
+          "max_upload_bytes": {
+            "maximum": 1073741824.0,
+            "minimum": 1048576.0,
+            "title": "Max Upload Bytes",
+            "type": "integer"
+          },
           "poll_seconds": {
             "maximum": 30.0,
             "minimum": 0.25,
@@ -8449,7 +8462,8 @@
           "extract_workers",
           "max_inflight_jobs",
           "embedding_concurrency",
-          "vision_description_language"
+          "vision_description_language",
+          "max_upload_bytes"
         ],
         "title": "IngestSettingsValuesSchema",
         "type": "object"
@@ -15160,6 +15174,20 @@
           "by_agent"
         ],
         "title": "TrashTotalsSchema",
+        "type": "object"
+      },
+      "UploadLimitSchema": {
+        "description": "The per-file upload limit every signed-in account uploads under.",
+        "properties": {
+          "max_upload_bytes": {
+            "title": "Max Upload Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "max_upload_bytes"
+        ],
+        "title": "UploadLimitSchema",
         "type": "object"
       },
       "UrlDownloadIngestSchema": {
@@ -23278,6 +23306,28 @@
           }
         },
         "summary": "Create Text File Async",
+        "tags": [
+          "files"
+        ]
+      }
+    },
+    "/api/v1/files/upload-limit": {
+      "get": {
+        "description": "Return the per-file upload limit, for the client's pre-check and copy.\n\nRoot sets it in Settings; every signed-in account uploads under it.",
+        "operationId": "getUploadLimit",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UploadLimitSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Upload Limit Route",
         "tags": [
           "files"
         ]

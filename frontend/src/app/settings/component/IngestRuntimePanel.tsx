@@ -26,6 +26,8 @@ export interface IngestRuntimeValues {
   readonly max_inflight_jobs: number;
   readonly embedding_concurrency: number;
   readonly vision_description_language: string;
+  /** The per-file upload limit in bytes; the editor shows whole MB. */
+  readonly max_upload_bytes: number;
 }
 
 /** Props for the presentational panel; persistence stays with the page. */
@@ -42,12 +44,15 @@ export interface IngestRuntimePanelProps {
 }
 
 type ValueField = keyof IngestRuntimeValues;
-type NumericField = Exclude<ValueField, "vision_description_language">;
+type NumericField = Exclude<
+  ValueField,
+  "vision_description_language" | "max_upload_bytes"
+>;
 type DraftValues = { readonly [Key in ValueField]: string };
 
 interface NumericFieldSpec
   extends Omit<RuntimeNumberSpec, "label" | "unit" | "hint"> {
-  readonly key: NumericField;
+  readonly key: NumericField | "max_upload_bytes";
   readonly labelKey: TranslationKey;
   readonly unitKey: TranslationKey;
   readonly hintKey: TranslationKey;
@@ -96,6 +101,24 @@ const WORKER_FIELDS: readonly NumericFieldSpec[] = [
   },
 ];
 
+/** The upload limit is stored in bytes and edited in whole MB (MiB). */
+const BYTES_PER_MB = 1024 * 1024;
+
+const UPLOAD_LIMIT_FIELD: NumericFieldSpec = {
+  key: "max_upload_bytes",
+  labelKey: "settings.ingest.fieldUploadLimitLabel",
+  unitKey: "settings.ingest.fieldUploadLimitUnit",
+  min: 1,
+  max: 1024,
+  step: 1,
+  integer: true,
+  hintKey: "settings.ingest.fieldUploadLimitHint",
+};
+
+function bytesToMb(bytes: number): number {
+  return Math.round(bytes / BYTES_PER_MB);
+}
+
 const VISION_LANGUAGE_MAX_CHARS = 80;
 
 /**
@@ -125,7 +148,16 @@ function localizeSpec(
   };
 }
 
-const ALL_FIELD_SPECS: readonly NumericFieldSpec[] = WORKER_FIELDS;
+/** Every numeric field; the upload limit's draft is in MB, the others' as stored. */
+const ALL_FIELD_SPECS: readonly NumericFieldSpec[] = [
+  ...WORKER_FIELDS,
+  UPLOAD_LIMIT_FIELD,
+];
+
+/** A numeric field's stored value in the unit its draft is typed in. */
+function draftUnitValue(values: IngestRuntimeValues, key: NumericFieldSpec["key"]): number {
+  return key === "max_upload_bytes" ? bytesToMb(values.max_upload_bytes) : values[key];
+}
 
 const VALUE_KEYS: readonly ValueField[] = [
   "poll_seconds",
@@ -133,6 +165,7 @@ const VALUE_KEYS: readonly ValueField[] = [
   "max_inflight_jobs",
   "embedding_concurrency",
   "vision_description_language",
+  "max_upload_bytes",
 ];
 
 function toDraft(values: IngestRuntimeValues): DraftValues {
@@ -142,6 +175,7 @@ function toDraft(values: IngestRuntimeValues): DraftValues {
     max_inflight_jobs: String(values.max_inflight_jobs),
     embedding_concurrency: String(values.embedding_concurrency),
     vision_description_language: values.vision_description_language,
+    max_upload_bytes: String(bytesToMb(values.max_upload_bytes)),
   };
 }
 
@@ -152,6 +186,7 @@ function fromDraft(draft: DraftValues): IngestRuntimeValues {
     max_inflight_jobs: Number(draft.max_inflight_jobs),
     embedding_concurrency: Number(draft.embedding_concurrency),
     vision_description_language: draft.vision_description_language.trim(),
+    max_upload_bytes: Number(draft.max_upload_bytes) * BYTES_PER_MB,
   };
 }
 
@@ -165,7 +200,7 @@ function draftMatchesValues(
 ): boolean {
   const numbersMatch = ALL_FIELD_SPECS.every((spec) => {
     const raw = draft[spec.key].trim();
-    return raw.length > 0 && Number(raw) === values[spec.key];
+    return raw.length > 0 && Number(raw) === draftUnitValue(values, spec.key);
   });
   if (!numbersMatch) {
     return false;
@@ -269,6 +304,7 @@ export function IngestRuntimePanel({
   const canSave = isDirty && !isInvalid && !saving;
 
   const workerFields = WORKER_FIELDS.map((spec) => localizeSpec(spec, t));
+  const uploadField = localizeSpec(UPLOAD_LIMIT_FIELD, t);
 
   const updateField = (field: ValueField, next: string) => {
     setDraft((current) => ({ ...current, [field]: next }));
@@ -347,7 +383,7 @@ export function IngestRuntimePanel({
                 key={spec.key}
                 spec={spec}
                 value={draft[spec.key]}
-                defaultValue={defaults[spec.key]}
+                defaultValue={draftUnitValue(defaults, spec.key)}
                 disabled={saving}
                 error={validation.fieldErrors[spec.key]}
                 onValueChange={(next) => updateField(spec.key, next)}
@@ -374,6 +410,21 @@ export function IngestRuntimePanel({
               onValueChange={(next) =>
                 updateField("vision_description_language", next)
               }
+            />
+          </RuntimeGroup>
+
+          <RuntimeGroup
+            slot={t("settings.ingest.groupUploadSlot")}
+            title={t("settings.ingest.groupUploadTitle")}
+            description={t("settings.ingest.groupUploadDescription")}
+          >
+            <RuntimeNumberField
+              spec={uploadField}
+              value={draft.max_upload_bytes}
+              defaultValue={draftUnitValue(defaults, "max_upload_bytes")}
+              disabled={saving}
+              error={validation.fieldErrors.max_upload_bytes}
+              onValueChange={(next) => updateField("max_upload_bytes", next)}
             />
           </RuntimeGroup>
         </div>

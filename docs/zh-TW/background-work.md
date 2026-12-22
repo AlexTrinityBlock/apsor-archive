@@ -85,7 +85,7 @@ worker 用 `SELECT ... FOR UPDATE SKIP LOCKED` 領取最舊的排隊工作：已
 - **過期恢復。** worker 啟動時（`IngestWorker.startup`），以及 RabbitMQ 訊息指向已過期租約時，`requeue_stale` / `requeue_one` 會把被遺棄的工作放回 `queued` 並清除權杖。恢復不會多消耗一次嘗試。`attempts` 已達 `APSOR_INGEST_JOB_MAX_ATTEMPTS`（預設 3）的工作會變成 `failed`，`error_code = ingest_worker_lost`，其暫存內容也會被刪除。被中斷那次嘗試留下的半成品檔案版本，會先在擁有者的連線內丟棄。
 - **重試。** 擁有者可透過 API 重試失敗的工作；嘗試次數不會歸零，所以重試是有上限的。以 `ingest_target_changed` 失敗的工作永遠不能重試（見第 3 節）。
 
-由環境變數提供初始值、並可在執行期於 `ingest_config` 修改的限制：輪詢間隔（`APSOR_INGEST_POLL_SECONDS`，1 秒）、同時執行的工作數（`APSOR_INGEST_MAX_INFLIGHT_JOBS`，2）、擷取執行緒（`APSOR_INGEST_EXTRACT_WORKERS`，2，供解析與切塊共用的 `ThreadPoolExecutor`）、嵌入並行數（`APSOR_INGEST_EMBEDDING_CONCURRENCY`，6，共用的 semaphore）、嵌入批次大小（16）。見 [configuration](./configuration.md)。
+由環境變數提供初始值、並可在執行期於 `ingest_config` 修改的限制：輪詢間隔（`APSOR_INGEST_POLL_SECONDS`，1 秒）、同時執行的工作數（`APSOR_INGEST_MAX_INFLIGHT_JOBS`，2）、擷取執行緒（`APSOR_INGEST_EXTRACT_WORKERS`，2，供解析與切塊共用的 `ThreadPoolExecutor`）、嵌入並行數（`APSOR_INGEST_EMBEDDING_CONCURRENCY`，6，共用的 semaphore）、嵌入批次大小（16），以及單一檔案上傳上限（`APSOR_MAX_UPLOAD_BYTES`，100 MiB，在每次上傳開始時讀取）。見 [configuration](./configuration.md)。
 
 迴圈（`IngestWorker.run_forever`）在佇列有工作時不休眠地持續領取，只在佇列為空時等待 `poll_seconds`。收到 SIGINT/SIGTERM 時停止領取，並讓已領取的工作做完。供應商設定只在批次之間重新載入，所以修改金鑰絕不會在執行中的工作底下更換用戶端。
 

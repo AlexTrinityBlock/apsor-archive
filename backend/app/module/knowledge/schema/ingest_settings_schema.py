@@ -6,6 +6,8 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from app.module.knowledge.domain.ingest_config_domain import (
+    UPLOAD_LIMIT_MAX_BYTES,
+    UPLOAD_LIMIT_MIN_BYTES,
     normalize_vision_description_language,
 )
 
@@ -26,6 +28,8 @@ class IngestSettingsValuesSchema(BaseModel):
     max_inflight_jobs: int = Field(ge=1, le=4)
     embedding_concurrency: int = Field(ge=1, le=32)
     vision_description_language: str = Field(min_length=1, max_length=80)
+    # The per-file upload limit in bytes (1 MiB to 1 GiB).
+    max_upload_bytes: int = Field(ge=UPLOAD_LIMIT_MIN_BYTES, le=UPLOAD_LIMIT_MAX_BYTES)
 
     @field_validator("vision_description_language")
     @classmethod
@@ -49,9 +53,18 @@ class IngestSettingsReadSchema(BaseModel):
     updated_at: datetime | None
 
 
+class UploadLimitSchema(BaseModel):
+    """The per-file upload limit every signed-in account uploads under."""
+
+    model_config = ConfigDict(frozen=True)
+
+    max_upload_bytes: int
+
+
 __all__ = [
     "IngestSettingsReadSchema",
     "IngestSettingsSource",
     "IngestSettingsUpdateSchema",
     "IngestSettingsValuesSchema",
+    "UploadLimitSchema",
 ]

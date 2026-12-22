@@ -165,6 +165,14 @@ export const settings = {
     groupVisionTitle: "视觉提取",
     groupVisionDescription:
       "独立图像与内嵌图像会使用下列语言生成视觉描述；扫描页面则保留简要的版面说明。",
+    groupUploadSlot: "分组 03",
+    groupUploadTitle: "上传",
+    groupUploadDescription:
+      "每个账户单次上传的最大文件大小，适用于文件库与聊天上传、从分享复制，以及网址下载。更改会应用于下一次上传。",
+    fieldUploadLimitLabel: "每个文件的上传上限",
+    fieldUploadLimitUnit: "MB",
+    fieldUploadLimitHint:
+      "以整数 MB 为单位，1 到 1,024。服务器前方的反向代理或隧道可能自行拒绝过大的请求内容；例如 Cloudflare 免费方案会拒绝超过 100 MB 的请求内容。",
     fieldPollSecondsLabel: "轮询秒数",
     fieldPollSecondsUnit: "秒",
     fieldPollSecondsHint: "两次领取数据库作业之间的空闲等待时间。",

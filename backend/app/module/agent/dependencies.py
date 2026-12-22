@@ -592,7 +592,11 @@ class _ToolServiceScope:
                 ),
                 url_downloads=_AgentUrlDownloads(
                     build_url_download_service(
-                        state, self.database, user_id=self.user_id, role=self.role
+                        state,
+                        self.database,
+                        user_id=self.user_id,
+                        role=self.role,
+                        upload_limit=file_service.max_upload_bytes,
                     ),
                     conversation_id=conversation_id,
                     wakes_agent=cast(Settings, state.settings).agent_wakeup_enabled,
