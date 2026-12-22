@@ -801,8 +801,9 @@ GPS, colour profile, comments) is dropped after converting to sRGB, the long
 edge is cut to at most 1,600 px (never enlarged), and it is saved as a
 progressive JPEG at quality 82, or as an optimized PNG when it has real
 transparency. Both avatars (`archive:avatar` and `archive:user-avatar`) are
-made smaller still: their long edge is at most 128 px, and a transparent
-portrait stays a full-colour PNG with its transparency (about 30 KB). A picture over 1.5 MB is tried once more at 1,200 px and quality
+made smaller still: their long edge is at most 128 px, and they are always
+sent as a JPEG; a transparent portrait is flattened onto white first, because
+mobile mail clients mishandle a transparent PNG (about 5 KB). A picture over 1.5 MB is tried once more at 1,200 px and quality
 70 and refused if still too large; at most 10 pictures and 5 MB in total fit
 in one message. An SVG drawing is rasterized by the same sandboxed renderer
 `read_file` uses. The message goes out as `multipart/alternative` (a plain-text

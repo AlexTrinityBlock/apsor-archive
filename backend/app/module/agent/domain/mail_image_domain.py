@@ -324,12 +324,17 @@ def compress_image(source: BinarySource) -> CompressedImage:
 def compress_avatar(source: BinarySource) -> CompressedImage:
     """Re-encode an avatar small; blocking (run it in a worker thread).
 
-    The long edge is at most ``AVATAR_EDGE`` pixels. A transparent portrait
-    stays a full-colour RGBA PNG with its alpha (never a palette PNG, which
-    some mail clients show colour-inverted); an opaque one a JPEG as usual.
+    The long edge is at most ``AVATAR_EDGE`` pixels and the result is always
+    an opaque JPEG: a transparent portrait is flattened onto white first,
+    because mobile mail clients (dark mode especially) mishandle the alpha of
+    a transparent PNG and show the portrait as if colour-inverted.
     """
     picture, transparent = _decode(source)
-    return _encode(picture, transparent, AVATAR_EDGE, JPEG_QUALITY)
+    if transparent:
+        flattened = Image.new("RGB", picture.size, (255, 255, 255))
+        flattened.paste(picture, mask=picture.getchannel("A"))
+        picture = flattened
+    return _encode(picture, False, AVATAR_EDGE, JPEG_QUALITY)
 
 
 def attachment_name(file_name: str, extension: str) -> str:
