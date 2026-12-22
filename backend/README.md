@@ -1673,7 +1673,7 @@ persisting the new bytes delete the newly written storage object.
 | `file_not_found` | 404 | File id is missing, deleted, or not current |
 | `folder_copy_too_large` | 422 | Folder copy exceeds 300 files or 256 MiB |
 | `unsupported_file_type` | 422 | Upload extension is outside the allowlist |
-| `file_too_large` | 413 | Upload exceeds 10 MB, or text creation exceeds 2 MB |
+| `file_too_large` | 413 | Upload exceeds 100 MB, or text creation exceeds 2 MB |
 | `empty_content` | 422 | Text-only copy has no reconstructable content |
 
 ## Viewer content

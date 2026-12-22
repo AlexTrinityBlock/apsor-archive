@@ -364,7 +364,7 @@ Agent 用 `read_memory` 读取整条记忆。Agent 的工具架构会选择自�
   幂等的：重复执行会返回同一个文件夹，状态码 `201`。
 - **拖放上传** 接受从桌面拖放到文件夹卡片或当前文件夹表面的文件。
   上传使用与上传对话框相同的摄取路径、扩展名允许列表和服务器限制：
-  每个上传文件 10 MB，以及 `.md`、`.markdown`、`.txt`、`.csv`、
+  每个上传文件 100 MB，以及 `.md`、`.markdown`、`.txt`、`.csv`、
   `.json`、`.jsonl`、`.toml`、`.ini`、`.env`、`.log`、`.html`、`.htm`、
   `.svg`、`.xml`、`.css`、`.js`、`.yaml`、`.yml`、`.pdf`、`.docx`、
   `.pptx`、`.xlsx`、`.xls`、`.xlsm`、`.ods`、`.jpg`、`.jpeg`、`.png` 或

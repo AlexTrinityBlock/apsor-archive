@@ -134,7 +134,7 @@ class Settings(BaseSettings):
     s3_addressing_style: Literal["path", "virtual"] = "path"
     s3_create_bucket: bool = False
 
-    max_upload_bytes: int = 10 * 1024 * 1024
+    max_upload_bytes: int = 100 * 1024 * 1024
     max_text_bytes: int = 2 * 1024 * 1024
     # Every text is cut into 256-character windows (stride 224), so the ceiling
     # must admit the largest text upload: a 2 MiB text file is about 9,400

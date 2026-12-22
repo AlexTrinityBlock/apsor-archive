@@ -365,7 +365,7 @@ XML；常駐代理則透過自己的登錄直接呼叫這些服務。
   冪等的：重複執行會傳回相同的資料夾與 `201`。
 - **拖放上傳** 接受從桌面拖放到資料夾卡片或目前資料夾介面的檔案。上傳
   使用與上傳對話框相同的匯入路徑、副檔名允許清單與伺服器限制：每個上傳
-  檔案 10 MB，以及 `.md`、`.markdown`、`.txt`、`.csv`、`.json`、`.jsonl`、
+  檔案 100 MB，以及 `.md`、`.markdown`、`.txt`、`.csv`、`.json`、`.jsonl`、
   `.toml`、`.ini`、`.env`、`.log`、`.html`、`.htm`、`.svg`、`.xml`、`.css`、
   `.js`、`.yaml`、`.yml`、`.pdf`、`.docx`、`.pptx`、`.xlsx`、
   `.xls`、`.xlsm`、`.ods`、`.jpg`、`.jpeg`、`.png` 或 `.webp`。對話框也
