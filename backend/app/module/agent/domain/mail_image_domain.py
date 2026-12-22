@@ -26,6 +26,7 @@ palette PNG), so a signature-sized portrait stays about 30 KB.
 import html as html_lib
 import re
 import uuid
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from html.parser import HTMLParser
 from io import BytesIO
@@ -214,19 +215,45 @@ def new_content_id() -> str:
     return f"{uuid.uuid4().hex}{CID_SUFFIX}"
 
 
-def rewrite_sources(body: str, content_ids: dict[str, str]) -> str:
-    """Replace every placeholder source with ``cid:`` and its Content-ID.
+def _source_pattern(placeholder: str) -> re.Pattern[str]:
+    """An attribute value that is exactly ``placeholder``: quoted or unquoted."""
+    escaped = re.escape(placeholder)
+    return re.compile(
+        r"""(?P<quote>["'])\s*""" + escaped + r"""\s*(?P=quote)"""
+        r"|(?P<equals>=\s*)" + escaped + r"(?=[\s/>])"
+    )
 
-    Only an attribute value that is exactly a placeholder (quoted with ``"``
-    or ``'``, or unquoted) is replaced; ``find_placeholders`` already refused
-    any other mention, so none may be left afterwards.
+
+def count_sources(body: str, placeholder: str) -> int:
+    """How many attribute values in ``body`` are exactly ``placeholder``."""
+    return sum(1 for _ in _source_pattern(placeholder).finditer(body))
+
+
+def rewrite_sources(body: str, content_ids: Mapping[str, Sequence[str]]) -> str:
+    """Replace each placeholder source with ``cid:`` and a Content-ID of its own.
+
+    ``content_ids`` gives, per placeholder, one Content-ID for each of its uses
+    in document order (``count_sources``): an image used twice is attached
+    twice, because the Gmail app leaves the second reference to one inline
+    part as a broken image until the message is reopened. Only an attribute
+    value that is exactly a placeholder (quoted with ``"`` or ``'``, or
+    unquoted) is replaced; ``find_placeholders`` already refused any other
+    mention, so none may be left afterwards.
     """
-    for placeholder, content_id in content_ids.items():
-        escaped = re.escape(placeholder)
-        quoted = re.compile(r"""(["'])\s*""" + escaped + r"""\s*\1""")
-        body = quoted.sub(r"\g<1>cid:" + content_id + r"\g<1>", body)
-        unquoted = re.compile(r"(=\s*)" + escaped + r"(?=[\s/>])")
-        body = unquoted.sub(r'\g<1>"cid:' + content_id + '"', body)
+    for placeholder, ids in content_ids.items():
+        remaining = iter(ids)
+        last = ids[-1] if ids else ""
+
+        def swap(
+            match: re.Match[str], remaining: Iterator[str] = remaining, last: str = last
+        ) -> str:
+            content_id = next(remaining, last)
+            if match.group("quote") is not None:
+                quote = match.group("quote")
+                return f"{quote}cid:{content_id}{quote}"
+            return f'{match.group("equals")}"cid:{content_id}"'
+
+        body = _source_pattern(placeholder).sub(swap, body)
     if PLACEHOLDER_PREFIX in body.lower():
         raise MailImageError(
             "A placeholder could not be replaced; write each img src as "
@@ -436,6 +463,7 @@ __all__ = [
     "check_image_count",
     "compress_avatar",
     "compress_image",
+    "count_sources",
     "find_placeholders",
     "light_color_scheme",
     "name_fallback",
