@@ -795,7 +795,10 @@ whether to add one; nothing is added on its own. Only your own current, non-dele
 account's file, a file shared with you, a file in the paper basket, and a file
 that is not an image are refused, and so is a placeholder outside an `<img>`
 source, a plain-text body, and any `cid:` or `data:` source the model writes
-itself. The same picture used twice is attached once. Every picture is
+itself. A picture used more than once is attached once per use, each part with
+its own Content-ID, because the Gmail app shows a second reference to one inline
+part as a broken image until the mail is reopened; the 10-picture limit counts
+distinct pictures, the 5 MB limit every attached part. Every picture is
 re-encoded before it is sent: EXIF orientation is applied, all metadata (EXIF,
 GPS, colour profile, comments) is dropped after converting to sRGB, the long
 edge is cut to at most 1,600 px (never enlarged), and it is saved as a
