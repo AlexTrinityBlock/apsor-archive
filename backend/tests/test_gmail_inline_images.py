@@ -234,16 +234,17 @@ def test_real_transparency_stays_png_and_opaque_alpha_becomes_jpeg() -> None:
     assert opaque.mime_type == "image/jpeg"
 
 
-def test_the_portrait_is_a_small_full_colour_png_with_its_transparency() -> None:
+def test_the_portrait_is_a_small_opaque_jpeg_on_white() -> None:
     source = (PUBLIC / "companions/quill/portrait.avif").read_bytes()
     avatar = compress_avatar(source)
-    assert avatar.mime_type == "image/png"
+    assert avatar.mime_type == "image/jpeg"
     assert max(avatar.width, avatar.height) <= AVATAR_EDGE
     assert len(avatar.data) < len(compress_image(source).data)
     with Image.open(BytesIO(avatar.data)) as decoded:
-        # Never a palette PNG: some mail clients show those colour-inverted.
-        assert decoded.mode == "RGBA"
-        assert decoded.getextrema()[3][0] == 0
+        # No alpha at all: mobile clients show a transparent PNG colour-inverted.
+        assert decoded.mode == "RGB"
+        # The transparent corner became white, not black.
+        assert min(decoded.getpixel((0, 0))) > 240
     big = compress_avatar((PUBLIC / "icon-512.png").read_bytes())
     assert max(big.width, big.height) == AVATAR_EDGE
     opaque = compress_avatar(_png(600, 400))

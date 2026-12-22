@@ -483,8 +483,9 @@ browsing, selected explicitly with `view=list`.
   operation is idempotent: repeating it returns the same folder with `201`.
 - **Drag upload** accepts files dropped from the desktop onto a folder card or
   the current folder surface. The upload uses the same intake path, extension
-  allowlist, and server limits as the upload dialog: 100 MB per uploaded file
-  and `.md`, `.markdown`, `.txt`, `.csv`, `.json`, `.jsonl`, `.toml`, `.ini`,
+  allowlist, and server limits as the upload dialog: the per-file upload limit
+  root sets in Settings (100 MB by default, shown in the dialog and the drop
+  zone) and `.md`, `.markdown`, `.txt`, `.csv`, `.json`, `.jsonl`, `.toml`, `.ini`,
   `.env`, `.log`, `.html`, `.htm`, `.svg`, `.xml`, `.css`, `.js`, `.yaml`,
   `.yml`, `.pdf`, `.docx`, `.pptx`, `.xlsx`, `.xls`, `.xlsm`, `.ods`,
   `.jpg`, `.jpeg`, `.png`, or `.webp`. The dialog also supports a 2 MB

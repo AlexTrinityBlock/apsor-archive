@@ -399,7 +399,11 @@ def test_local_open_stream_reads_chunks_and_ranges(tmp_path: Path) -> None:
 
 @pytest.fixture
 def settings(settings: Settings) -> Settings:
-    """A small upload limit so the limit is crossed across several chunks."""
+    """A small upload limit so the limit is crossed across several chunks.
+
+    The fresh test database has no ``ingest_config`` row, so this environment
+    value is the effective upload limit.
+    """
     return settings.model_copy(update={"max_upload_bytes": 3 * 1024 * 1024})
 
 

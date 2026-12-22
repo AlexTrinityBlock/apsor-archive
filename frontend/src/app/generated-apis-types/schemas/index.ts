@@ -533,6 +533,7 @@ export * from './updateCompanionWorldDocAdminLocale';
 export * from './updateCompanionWorldDocAdminParams';
 export * from './updateMemoryParams';
 export * from './updateMemorySubject';
+export * from './uploadLimitSchema';
 export * from './urlDownloadIngestSchema';
 export * from './urlDownloadIngestSchemaStage';
 export * from './urlDownloadListSchema';

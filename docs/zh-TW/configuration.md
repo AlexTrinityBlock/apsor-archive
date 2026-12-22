@@ -1030,10 +1030,24 @@ Compose 堆疊也會執行 `rabbitmq:4-management-alpine`，作為可持久化�
 | `max_inflight_jobs` | 2 | 1–4 |
 | `embedding_concurrency` | 6 | 1–32 |
 | `vision_description_language` | `English` | 1–80 個字元；自由文字 |
+| `max_upload_bytes` | 104857600（100 MiB） | 1 MiB–1 GiB；在設定中以整數 MB 輸入 |
 
 worker 會在每次迴圈與每個工作讀取最新的資料庫快照，因此已儲存的 worker
 變更無需重新啟動即可套用；已在執行中的工作則保留其快照。環境值會為全新
-安裝提供初始值，並持續作為備援。分段形狀是固定的（256 字元視窗，見下文）。
+安裝提供初始值，並持續作為備援。
+
+`max_upload_bytes` 是每個帳號共用的單一檔案上傳上限，適用於檔案庫與聊天上傳、
+從分享複製，以及網址下載。API 與 worker 會在每次上傳、複製或下載開始時讀取
+儲存的值，因此變更無需重新啟動即可套用到下一次，被拒絕的上傳會以
+`413 file_too_large` 回應並附上當時生效的上限。`APSOR_MAX_UPLOAD_BYTES`
+（預設 100 MiB，1 MiB–1 GiB）只為全新的資料列提供初始值，並在資料列不存在時
+作為備援。每個已登入的帳號都能透過 `GET /api/v1/files/upload-limit`
+（`getUploadLimit`）讀取此上限，供檔案庫的預先檢查與介面文字使用。伺服器前方的
+反向代理或通道可能自行拒絕過大的請求內容：例如 Cloudflare 免費方案會拒絕超過
+100 MB 的請求內容，因此更高的上限需要允許它們的方案或路由。頭像（10 MB）與
+文字建立（2 MB）的上限是固定的。
+
+分段形狀是固定的（256 字元視窗，見下文）。
 `vision_description_language` 只控制視覺描述、圖說、標題、摘要與標籤；
 OCR 文字與表格儲存格文字會逐字維持原文語言。變更此設定只會影響未來的
 匯入，既有檔案會保留目前的擷取結果。後端契約描述於 `backend/README.md`。
@@ -1145,7 +1159,7 @@ agent 的 `download_url` 工具會把下載排入佇列；專用的 worker 負�
 
 | 變數 | 預設 | 意義 |
 |---|---|---|
-| `APSOR_URL_DOWNLOAD_MAX_BYTES` | `1073741824`（1 GiB） | 最大的下載量。實際上限絕不超過 `APSOR_MAX_UPLOAD_BYTES`，因為匯入工作會拒絕更大的檔案。 |
+| `APSOR_URL_DOWNLOAD_MAX_BYTES` | `1073741824`（1 GiB） | 最大的下載量。實際上限絕不超過上傳上限（`ingest_config.max_upload_bytes`，在每次嘗試開始時讀取），因為匯入工作會拒絕更大的檔案。 |
 | `APSOR_URL_DOWNLOAD_CONNECT_TIMEOUT_SECONDS` | `15` | 連線到伺服器（每一跳重新導向）。 |
 | `APSOR_URL_DOWNLOAD_READ_TIMEOUT_SECONDS` | `60` | 兩次收到資料之間最長的靜默時間。 |
 | `APSOR_URL_DOWNLOAD_TOTAL_TIMEOUT_SECONDS` | `3600` | 整個下載，包含重新導向與內容。 |

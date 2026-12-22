@@ -508,6 +508,7 @@ def test_file_ingest_path_read_and_soft_delete(client: TestClient) -> None:
         "max_inflight_jobs": 2,
         "embedding_concurrency": 6,
         "vision_description_language": "English",
+        "max_upload_bytes": 100 * 1024 * 1024,
     }
     assert ingest_body["config"] == ingest_defaults
     assert ingest_body["updated_at"] is not None
@@ -527,6 +528,7 @@ def test_file_ingest_path_read_and_soft_delete(client: TestClient) -> None:
         "max_inflight_jobs": 3,
         "embedding_concurrency": 12,
         "vision_description_language": "Traditional Chinese",
+        "max_upload_bytes": 50 * 1024 * 1024,
     }
     stored_ingest = client.put(
         "/api/v1/settings/ingest",

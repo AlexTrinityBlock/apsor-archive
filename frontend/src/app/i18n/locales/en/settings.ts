@@ -167,6 +167,14 @@ export const settings = {
     groupVisionTitle: "Vision extraction",
     groupVisionDescription:
       "Standalone images and embedded images are described in the language below; scanned pages keep a brief layout note.",
+    groupUploadSlot: "Group 03",
+    groupUploadTitle: "Uploads",
+    groupUploadDescription:
+      "The largest file one upload may be, for every account: Library and chat uploads, copies from a share, and URL downloads. A change applies to the next upload.",
+    fieldUploadLimitLabel: "Upload limit per file",
+    fieldUploadLimitUnit: "MB",
+    fieldUploadLimitHint:
+      "Whole megabytes, 1 to 1,024. A reverse proxy or tunnel in front of the server may refuse large request bodies on its own; Cloudflare's free plan, for example, rejects request bodies over 100 MB.",
     fieldPollSecondsLabel: "Poll seconds",
     fieldPollSecondsUnit: "seconds",
     fieldPollSecondsHint: "Idle wait between database claims.",

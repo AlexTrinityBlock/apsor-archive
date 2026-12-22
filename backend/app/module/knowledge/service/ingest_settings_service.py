@@ -66,7 +66,8 @@ class IngestSettingsService:
         """Return the stored snapshot without creating or repairing the row.
 
         Uploads use this read-only view so an absent ``ingest_config`` row is
-        left for the settings API to create on its first read.
+        left for the settings API to create on its first read; every upload
+        path reads its ``max_upload_bytes`` here.
         """
         row = await self.repository.get_singleton()
         if row is None:
@@ -176,6 +177,7 @@ def _config_from_model(row: IngestConfigModel) -> IngestRuntimeConfig:
         max_inflight_jobs=row.max_inflight_jobs,
         embedding_concurrency=row.embedding_concurrency,
         vision_description_language=row.vision_description_language,
+        max_upload_bytes=row.max_upload_bytes,
         vision_image_prompt=_normalized_prompt_or_default(
             row.vision_image_prompt,
             DEFAULT_VISION_IMAGE_PROMPT,
@@ -198,6 +200,7 @@ def _apply_config(
     row.max_inflight_jobs = config.max_inflight_jobs
     row.embedding_concurrency = config.embedding_concurrency
     row.vision_description_language = config.vision_description_language
+    row.max_upload_bytes = config.max_upload_bytes
     row.updated_at = now
 
 
@@ -220,6 +223,7 @@ def _values_schema(config: IngestRuntimeConfig) -> IngestSettingsValuesSchema:
         max_inflight_jobs=config.max_inflight_jobs,
         embedding_concurrency=config.embedding_concurrency,
         vision_description_language=config.vision_description_language,
+        max_upload_bytes=config.max_upload_bytes,
     )
 
 

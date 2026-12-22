@@ -435,6 +435,11 @@ async def build_file_service(
     dimension underneath a running job. ``progress_tracker`` is also
     worker-only: request-path and agent ingestion stay indeterminate, while a
     durable job shares one tracker between extraction and the progress reporter.
+
+    The upload limit is the ``runtime_config`` snapshot's when one is given
+    (the worker's per-job snapshot, or the upload route's), otherwise the
+    ``ingest_config`` row read fresh in the caller's session, so a change root
+    makes applies to the next service built in either process.
     """
     settings = cast(Settings, state.settings)
     runtime = cast(AiRuntime, state.ai_runtime)
@@ -467,6 +472,11 @@ async def build_file_service(
             if runtime_config is not None
             else DEFAULT_VISION_DOCUMENT_PROMPT
         )
+    )
+    max_upload_bytes = (
+        runtime_config.max_upload_bytes
+        if runtime_config is not None
+        else await load_upload_limit(session, settings)
     )
     chunk_repository = ChunkRepository(session, user_id)
     quota = AccountQuotaService(cast(Database, state.db), user_id)
@@ -515,7 +525,7 @@ async def build_file_service(
             search_limits if search_limits is not None else await load_search_limits(session)
         ),
         max_chunks=settings.max_chunks_per_file,
-        max_upload_bytes=settings.max_upload_bytes,
+        max_upload_bytes=max_upload_bytes,
         max_text_bytes=settings.max_text_bytes,
         vision_max_pages=settings.vision_max_pages,
         pdf_text_threshold=settings.pdf_text_threshold,
@@ -1536,7 +1546,31 @@ def ingest_runtime_defaults(settings: Settings) -> IngestRuntimeConfig:
         max_inflight_jobs=settings.ingest_max_inflight_jobs,
         embedding_concurrency=settings.ingest_embedding_concurrency,
         vision_description_language=settings.vision_description_language,
+        max_upload_bytes=settings.max_upload_bytes,
     )
+
+
+async def load_upload_limit(session: AsyncSession, settings: Settings) -> int:
+    """The effective per-file upload limit, read in the caller's session.
+
+    ``ingest_config`` is read-all, so any account's session may read it. The
+    read never creates the row: while none exists the environment value
+    (``APSOR_MAX_UPLOAD_BYTES``) applies.
+    """
+    service = IngestSettingsService(
+        IngestConfigRepository(session),
+        defaults=ingest_runtime_defaults(settings),
+    )
+    return (await service.peek_runtime_config()).max_upload_bytes
+
+
+async def get_upload_limit(
+    request: Request,
+    session: AsyncSession = Depends(get_db_session),
+    _user: UserSchema = Depends(require_authenticated),
+) -> int:
+    """The upload limit for any signed-in account's client-side pre-check."""
+    return await load_upload_limit(session, get_app_settings(request))
 
 
 def get_ingest_settings_service(
@@ -2001,13 +2035,14 @@ def build_storage_cleanup_worker(state: State, database: Database) -> StorageCle
     )
 
 
-def url_download_limit(settings: Settings) -> int:
+def url_download_limit(settings: Settings, upload_limit: int) -> int:
     """The byte cap of one URL download.
 
-    ``APSOR_URL_DOWNLOAD_MAX_BYTES``, but never more than the upload limit,
-    because the ingest job the download is handed to refuses a larger file.
+    ``APSOR_URL_DOWNLOAD_MAX_BYTES``, but never more than the effective upload
+    limit, because the ingest job the download is handed to refuses a larger
+    file.
     """
-    return max(1, min(settings.url_download_max_bytes, settings.max_upload_bytes))
+    return max(1, min(settings.url_download_max_bytes, upload_limit))
 
 
 def _download_progress_bus(state: State) -> UrlDownloadProgressBusProtocol | None:
@@ -2023,14 +2058,24 @@ def build_url_download_service(
     *,
     user_id: int,
     role: str,
+    upload_limit: int | None = None,
 ) -> UrlDownloadService:
-    """One owner's downloads on short owner sessions (agent tool and API)."""
+    """One owner's downloads on short owner sessions (agent tool and API).
+
+    ``upload_limit`` is the effective upload limit the agent's tool services
+    already read; only a download's plan (its approval card) shows the cap, so
+    the list, read, and probe callers leave it out and get the environment
+    value. The worker enforces the effective cap per attempt either way.
+    """
     settings = cast(Settings, state.settings)
     return UrlDownloadService(
         user_id=user_id,
         session_scope=lambda: database.user_session(user_id, role),
         repository=UrlDownloadRepository,
-        max_bytes=url_download_limit(settings),
+        max_bytes=url_download_limit(
+            settings,
+            upload_limit if upload_limit is not None else settings.max_upload_bytes,
+        ),
         progress_bus=_download_progress_bus(state),
     )
 
@@ -2086,6 +2131,13 @@ def build_url_download_worker(state: State, database: Database) -> UrlDownloadWo
     async def ingest_jobs(session: AsyncSession, user_id: int) -> IngestJobService:
         return await build_ingest_job_service(state, session, user_id=user_id)
 
+    async def upload_limit() -> int:
+        # Read per attempt, so a limit root changes applies to the next download.
+        config = await load_ingest_runtime_peek(
+            database.session_factory, ingest_runtime_defaults(settings)
+        )
+        return config.max_upload_bytes
+
     lease_seconds = max(120.0, settings.url_download_read_timeout_seconds * 2 + 30.0)
     return UrlDownloadWorker(
         maintenance_scope=database.maintenance_session,
@@ -2095,7 +2147,8 @@ def build_url_download_worker(state: State, database: Database) -> UrlDownloadWo
         fetcher=build_url_fetcher(state),
         storage=cast(FileStorageProtocol, state.storage),
         ingest_jobs=ingest_jobs,
-        max_bytes=url_download_limit(settings),
+        max_bytes=settings.url_download_max_bytes,
+        upload_limit=upload_limit,
         total_timeout_seconds=settings.url_download_total_timeout_seconds,
         lease=timedelta(seconds=lease_seconds),
         progress_bus=_download_progress_bus(state),

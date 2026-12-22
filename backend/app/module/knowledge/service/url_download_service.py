@@ -633,6 +633,9 @@ class _Attempt:
     url: str
     folder_path: str
     requested_file_name: str | None
+    # The byte cap of this attempt: the download limit, never above the
+    # upload limit in effect when the attempt started.
+    max_bytes: int
 
 
 class UrlDownloadWorker:
@@ -650,6 +653,7 @@ class UrlDownloadWorker:
         ingest_jobs: IngestJobsFactory,
         max_bytes: int,
         total_timeout_seconds: float,
+        upload_limit: Callable[[], Awaitable[int]] | None = None,
         lease: timedelta,
         progress_bus: UrlDownloadProgressBusProtocol | None = None,
         max_attempts: int = 3,
@@ -666,6 +670,8 @@ class UrlDownloadWorker:
         self.storage = storage
         self.ingest_jobs = ingest_jobs
         self.max_bytes = max_bytes
+        # The effective upload limit, read when each attempt starts.
+        self.upload_limit = upload_limit
         self.total_timeout_seconds = total_timeout_seconds
         self.lease = lease
         self.progress_bus = progress_bus
@@ -854,6 +860,9 @@ class UrlDownloadWorker:
 
     async def _start(self, claimed: ClaimedDownload) -> _Attempt:
         """Read what to download, and drop an earlier attempt's partial object."""
+        max_bytes = self.max_bytes
+        if self.upload_limit is not None:
+            max_bytes = max(1, min(max_bytes, await self.upload_limit()))
         async with self.owner_scope(claimed.user_id, _WORKER_ROLE) as session:
             row = await self.repository(session, claimed.user_id).owned_attempt(
                 claimed.download_id, claimed.token
@@ -876,6 +885,7 @@ class UrlDownloadWorker:
                 url=row.url,
                 folder_path=row.folder_path,
                 requested_file_name=row.requested_file_name,
+                max_bytes=max_bytes,
             )
             event = to_event(row)
         await self._delete_object(*stale)
@@ -904,8 +914,8 @@ class UrlDownloadWorker:
         claimed = attempt.claimed
         async with self.fetcher.open(attempt.url) as body:
             head = body.head
-            if head.content_length is not None and head.content_length > self.max_bytes:
-                raise UrlDownloadTooLargeError(self.max_bytes, head.content_length)
+            if head.content_length is not None and head.content_length > attempt.max_bytes:
+                raise UrlDownloadTooLargeError(attempt.max_bytes, head.content_length)
             name = choose_file_name(
                 requested=attempt.requested_file_name,
                 disposition=head.content_disposition,
@@ -943,7 +953,9 @@ class UrlDownloadWorker:
             meter.last_write = meter.started
             try:
                 saved = await self.storage.save_stream(
-                    key, self._metered(body.chunks(), meter, claimed), backend=backend
+                    key,
+                    self._metered(body.chunks(), meter, claimed, attempt.max_bytes),
+                    backend=backend,
                 )
             except (UrlDownloadError, _LeaseLostError, TimeoutError, asyncio.CancelledError):
                 raise
@@ -956,12 +968,13 @@ class UrlDownloadWorker:
         chunks: AsyncIterator[bytes],
         meter: _Meter,
         claimed: ClaimedDownload,
+        max_bytes: int,
     ) -> AsyncIterator[bytes]:
         """Count, cap, and checkpoint the body as it passes into storage."""
         async for chunk in chunks:
             meter.bytes_done += len(chunk)
-            if meter.bytes_done > self.max_bytes:
-                raise UrlDownloadTooLargeError(self.max_bytes)
+            if meter.bytes_done > max_bytes:
+                raise UrlDownloadTooLargeError(max_bytes)
             yield chunk
             now = self.clock()
             if now - meter.last_write >= self.progress_interval_seconds:

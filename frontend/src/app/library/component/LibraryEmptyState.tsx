@@ -2,6 +2,7 @@ import { Button } from "../../component/Button";
 import { EmptyState } from "../../component/EmptyState";
 import { Icon } from "../../component/Icon";
 import { useI18n } from "../../i18n";
+import { useUploadLimit } from "../hook/useUploadLimit";
 
 interface LibraryEmptyStateProps {
   readonly path: string;
@@ -22,6 +23,7 @@ export function LibraryEmptyState({
   onOpenRoot,
 }: LibraryEmptyStateProps) {
   const { t } = useI18n();
+  const uploadLimit = useUploadLimit();
   if (query) {
     return (
       <EmptyState
@@ -56,7 +58,7 @@ export function LibraryEmptyState({
       aside={
         <span className="library-dropzone__hint">
           <Icon name="arrow-down" size={14} />
-          {t("library.empty.dropZone")}
+          {t("library.empty.dropZone", { limit: uploadLimit.label })}
         </span>
       }
       action={

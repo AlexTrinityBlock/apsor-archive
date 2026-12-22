@@ -11,7 +11,6 @@ import { useI18n } from "../../i18n";
 import { parentPath } from "../../../lib/format";
 import {
   ACCEPTED_FILE_HINT,
-  MAX_UPLOAD_BYTES,
   describeError,
   ingestJobFailureMessage,
   invalidateLibraryQueries,
@@ -24,6 +23,7 @@ import {
   watchIngestJob,
   type LibraryUploadTask,
 } from "../component/library-utils";
+import { isOverUploadLimit, useUploadLimit } from "./useUploadLimit";
 
 /** Options that change how one upload batch resolves its archive names. */
 export interface LibraryEnqueueOptions {
@@ -55,6 +55,7 @@ export function useLibraryUploads(): LibraryUploadsState {
   const queryClient = useQueryClient();
   const toast = useToast();
   const { t, tp } = useI18n();
+  const uploadLimit = useUploadLimit();
   const nextUploadId = useRef(1);
   const controllers = useRef<Map<number, AbortController>>(new Map());
   // Names chosen by earlier batches in this page session. React state is not
@@ -251,14 +252,14 @@ export function useLibraryUploads(): LibraryUploadsState {
           });
           continue;
         }
-        if (file.size > MAX_UPLOAD_BYTES) {
+        if (isOverUploadLimit(file.size, uploadLimit.bytes)) {
           rejected.push({
             id,
             name: displayName,
             targetPath,
             status: "error",
             rejected: true,
-            message: t("library.tray.tooLarge"),
+            message: t("library.tray.tooLarge", { limit: uploadLimit.label }),
           });
           continue;
         }
@@ -301,7 +302,7 @@ export function useLibraryUploads(): LibraryUploadsState {
         );
       }
     },
-    [runUpload, t, toast, tp],
+    [runUpload, t, toast, tp, uploadLimit.bytes, uploadLimit.label],
   );
 
   const retryTask = useCallback(

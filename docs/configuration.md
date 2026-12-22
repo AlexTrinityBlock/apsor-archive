@@ -1258,10 +1258,26 @@ publish step runs in the job owner's row-level-security context.
 | `max_inflight_jobs` | 2 | 1–4 |
 | `embedding_concurrency` | 6 | 1–32 |
 | `vision_description_language` | `English` | 1–80 characters; free text |
+| `max_upload_bytes` | 104857600 (100 MiB) | 1 MiB–1 GiB; entered in whole MB in Settings |
 
 The worker reads a fresh database snapshot each loop and job, so saved worker
 changes apply without a restart; a job already running keeps its snapshot.
-Environment values seed a fresh install and remain the fallback. The chunk
+Environment values seed a fresh install and remain the fallback.
+
+`max_upload_bytes` is the per-file upload limit for every account: Library and
+chat uploads, copies from a share, and URL downloads. The API and the worker
+read the stored value when each upload, copy, or download starts, so a change
+applies to the next one without a restart, and a rejected upload answers
+`413 file_too_large` with the limit in effect. `APSOR_MAX_UPLOAD_BYTES`
+(default 100 MiB, 1 MiB–1 GiB) only seeds a fresh row and is the fallback while
+no row exists. Every signed-in account reads the limit at `GET
+/api/v1/files/upload-limit` (`getUploadLimit`) for the Library's pre-check and
+copy. A reverse proxy or tunnel in front of the server may refuse large request
+bodies on its own: Cloudflare's free plan, for example, rejects request bodies
+over 100 MB, so a higher limit needs a plan or a route that admits them. The
+avatar (10 MB) and text creation (2 MB) limits are fixed.
+
+The chunk
 shape is fixed (256-character windows, see below). `vision_description_language` controls only
 the visual description, caption, title, summary, and tags; OCR text and table
 cell text stay verbatim in the source language. Changing it applies only to
@@ -1396,7 +1412,7 @@ environment variables are ignored.
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `APSOR_URL_DOWNLOAD_MAX_BYTES` | `1073741824` (1 GiB) | Largest download. The effective limit is never above `APSOR_MAX_UPLOAD_BYTES`, because the ingest job refuses larger files. |
+| `APSOR_URL_DOWNLOAD_MAX_BYTES` | `1073741824` (1 GiB) | Largest download. The effective limit is never above the upload limit (`ingest_config.max_upload_bytes`, read when each attempt starts), because the ingest job refuses larger files. |
 | `APSOR_URL_DOWNLOAD_CONNECT_TIMEOUT_SECONDS` | `15` | Connecting to the server (each redirect hop). |
 | `APSOR_URL_DOWNLOAD_READ_TIMEOUT_SECONDS` | `60` | The longest silence between two received chunks. |
 | `APSOR_URL_DOWNLOAD_TOTAL_TIMEOUT_SECONDS` | `3600` | The whole download, redirects and body included. |
