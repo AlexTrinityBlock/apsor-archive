@@ -295,6 +295,7 @@ def test_the_message_is_alternative_text_then_related_html_and_images() -> None:
     html, (part,) = _images_of(message)
     assert 'src="cid:1f2e@apsor"' in html
     assert part["Content-ID"] == "<1f2e@apsor>"
+    assert part["X-Attachment-Id"] == "ii_1f2e"
     assert part.get_content_disposition() == "inline"
     assert part.get_filename() == "v.jpg" and part.get_content_type() == "image/jpeg"
     assert part.get_content() == image.data
@@ -351,6 +352,8 @@ def test_send_attaches_each_use_and_the_card_shows_metadata(
     assert len(set(content_ids)) == 3 and all(cid.endswith("@apsor") for cid in content_ids)
     # The Gmail app shows a second reference to one part as a broken image.
     assert all(html.count(f'src="cid:{cid}"') == 1 for cid in content_ids)
+    attachment_ids = [str(part["X-Attachment-Id"]) for part in images]
+    assert len(set(attachment_ids)) == 3 and all(a.startswith("ii_") for a in attachment_ids)
     assert "archive:" not in html
     assert LIGHT_COLOR_SCHEME in html
     assert images[0].get_filename() == "harbour.jpg"
