@@ -307,6 +307,8 @@ export const chat = {
       inlineImageSize: "{width} × {height} · {size}",
       inlineAvatarOf: "{name}'s portrait",
       inlineAvatarDefault: "Apsor Archive default avatar",
+      inlineUserAvatar: "Your avatar",
+      inlineUserAvatarFallback: "No avatar set: your name “{name}” is shown instead",
       inlineImageAlt: "Embedded image: {name}",
       subjectFromOriginal: "Same subject as the original",
       emptyBody: "No text.",

@@ -27,7 +27,7 @@ Tools that change the File Library (`text_edit`, `download_url`, `move_file_dire
 
 ### Tools are always the latest
 
-Every conversation searches the current tool definitions, whatever tools version it started with (the current label is `archive-tools-v48`, `TOOLS_VERSION` in `backend/app/module/agent/domain/tool_catalog.py`). There is no per-conversation tool gating: old transcripts replay exactly as stored, but new calls use today's tools. A tool the model cannot use right now (for example web tools with no provider configured, MCP tools with no usable server, or Google tools with no connected Google account) is withheld for that run, is never searchable, and is reported to the model in a `<tool_status>` element.
+Every conversation searches the current tool definitions, whatever tools version it started with (the current label is `archive-tools-v49`, `TOOLS_VERSION` in `backend/app/module/agent/domain/tool_catalog.py`). There is no per-conversation tool gating: old transcripts replay exactly as stored, but new calls use today's tools. A tool the model cannot use right now (for example web tools with no provider configured, MCP tools with no usable server, or Google tools with no connected Google account) is withheld for that run, is never searchable, and is reported to the model in a `<tool_status>` element.
 
 ### What a tool description says, and what a result says
 
@@ -786,8 +786,12 @@ the agent embeds a picture by writing a placeholder as an `<img>` source:
 File Library, or `<img src="archive:avatar" alt="...">` for its own portrait:
 the speaking librarian's portrait (a preset librarian's own picture, or a
 custom companion's first idle frame), or the archive's default avatar for the
-plain assistant. The agent decides whether to add one; nothing is added on its
-own. Only your own current, non-deleted files can be embedded: another
+plain assistant, or `<img src="archive:user-avatar" alt="...">` for your own
+profile picture (the avatar on your User profile, read only from your own
+account). If you have not set a profile picture, that `<img>` becomes your
+display name (or username) as bold text instead, with no picture attached and
+nothing counted toward the limits below; the card says so. The agent decides
+whether to add one; nothing is added on its own. Only your own current, non-deleted files can be embedded: another
 account's file, a file shared with you, a file in the paper basket, and a file
 that is not an image are refused, and so is a placeholder outside an `<img>`
 source, a plain-text body, and any `cid:` or `data:` source the model writes
@@ -796,18 +800,18 @@ re-encoded before it is sent: EXIF orientation is applied, all metadata (EXIF,
 GPS, colour profile, comments) is dropped after converting to sRGB, the long
 edge is cut to at most 1,600 px (never enlarged), and it is saved as a
 progressive JPEG at quality 82, or as an optimized PNG when it has real
-transparency. The `archive:avatar` portrait is made smaller still: its long
-edge is at most 192 px, and a transparent portrait becomes a 256-colour PNG
-(about 15 KB). A picture over 1.5 MB is tried once more at 1,200 px and quality
+transparency. Both avatars (`archive:avatar` and `archive:user-avatar`) are
+made smaller still: their long edge is at most 128 px, and a transparent
+portrait stays a full-colour PNG with its transparency (about 30 KB). A picture over 1.5 MB is tried once more at 1,200 px and quality
 70 and refused if still too large; at most 10 pictures and 5 MB in total fit
 in one message. An SVG drawing is rasterized by the same sandboxed renderer
 `read_file` uses. The message goes out as `multipart/alternative` (a plain-text
 copy, then `multipart/related` with the HTML and each picture as an inline
 part with its own random Content-ID); the placeholders become `cid:`
 references, and replies keep their thread. The `gmail_send` card lists every
-picture with a preview (the file's thumbnail or the portrait), its pixel size,
-and its size after compression, and stores only ids and those numbers, never
-the bytes.
+picture with a preview (the file's thumbnail, the portrait, or your avatar),
+its pixel size, and its size after compression, and stores only ids and those
+numbers, never the bytes.
 
 | Tool | Arguments | What it does |
 |---|---|---|

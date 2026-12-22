@@ -1,4 +1,4 @@
-"""Validated arguments of the Gmail, Calendar, and Contacts tools (archive-tools-v47).
+"""Validated arguments of the Gmail, Calendar, and Contacts tools (archive-tools-v47, v49).
 
 Ids are the opaque ids an earlier Gmail, Calendar, or Contacts result showed; they are
 checked against a conservative character set before they reach the API. An
@@ -52,9 +52,8 @@ class GmailSearchArgs(_GoogleArgs):
         default="",
         max_length=500,
         description=(
-            "Gmail search syntax, as in the Gmail search box (from:, subject:, "
-            "is:unread, has:attachment, after:2026/12/01, label:). Empty lists the "
-            "newest mail."
+            "Gmail search syntax (from:, subject:, is:unread, has:attachment, "
+            "after:2026/12/01, label:); empty lists the newest mail."
         ),
     )
     max_results: int = Field(
@@ -89,14 +88,15 @@ class _ComposeArgs(_GoogleArgs):
     subject: str = Field(
         default="",
         max_length=500,
-        description="A reply or forward defaults to the original's, with Re: or Fwd:.",
+        description="A reply or forward defaults to the original's with Re: or Fwd:.",
     )
     body: str = Field(
         default="",
         max_length=MAIL_BODY_MAX_CHARS,
         description=(
-            "Plain text or HTML. In HTML, an img whose src is archive:file/ID embeds that "
-            "library image, and archive:avatar your own portrait, if you wish."
+            "Plain text or HTML. In HTML an img src may embed archive:file/ID (that "
+            "library image), archive:avatar (your portrait), or archive:user-avatar (the "
+            "person's profile picture; without one, their name appears instead)."
         ),
     )
     html: bool = Field(default=False, description="body is HTML; a plain-text copy is added.")
@@ -216,7 +216,7 @@ class CalendarListEventsArgs(_CalendarArgs):
     time_min: str = Field(
         default="",
         max_length=64,
-        description="Window start: a date or an ISO 8601 date-time with an offset; default now.",
+        description="Window start: a date or ISO 8601 date-time with offset; default now.",
     )
     time_max: str = Field(default="", max_length=64, description="Window end, the same way.")
     query: str = Field(default="", max_length=300, description="Free-text filter.")
@@ -316,7 +316,7 @@ class ContactsListArgs(_GoogleArgs):
 
 
 class _ContactArgs(_GoogleArgs):
-    resource_name: str = Field(description="The contact's resource_name from an earlier result.")
+    resource_name: str = Field(description="The resource_name from an earlier result.")
 
     @field_validator("resource_name")
     @classmethod
@@ -338,12 +338,12 @@ class _ContactFieldArgs(_GoogleArgs):
     emails: list[str] = Field(
         default_factory=list,
         max_length=MAX_CONTACT_VALUES,
-        description="Email addresses; on an update they replace the whole list.",
+        description="Email addresses; an update replaces the whole list.",
     )
     phones: list[str] = Field(
         default_factory=list,
         max_length=MAX_CONTACT_VALUES,
-        description="Phone numbers; on an update they replace the whole list.",
+        description="Phone numbers; an update replaces the whole list.",
     )
     organization: str = Field(default="", max_length=300, description="Company or organization.")
     notes: str = Field(default="", max_length=4_000, description="Free-text notes.")

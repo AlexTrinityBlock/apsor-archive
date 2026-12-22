@@ -294,6 +294,8 @@ export const chat = {
       inlineImageSize: "{width} × {height} · {size}",
       inlineAvatarOf: "{name} 的肖像",
       inlineAvatarDefault: "Apsor Archive 默认头像",
+      inlineUserAvatar: "你的头像",
+      inlineUserAvatarFallback: "未设置头像：改以名称“{name}”显示",
       inlineImageAlt: "内嵌图片：{name}",
       subjectFromOriginal: "沿用原邮件的主题",
       emptyBody: "没有正文。",

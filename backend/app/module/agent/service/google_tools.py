@@ -2,8 +2,9 @@
 
 From archive-tools-v48 an HTML body of ``gmail_send`` or ``gmail_draft`` may
 embed pictures through ``archive:file/<id>`` and ``archive:avatar`` image
-sources; ``MailImageService`` resolves and compresses them, and the send card
-lists each one with its compressed size.
+sources, and from v49 ``archive:user-avatar`` (the person's profile picture,
+or their name as text without one); ``MailImageService`` resolves and
+compresses them, and the send card lists each one with its compressed size.
 
 Every result is wrapped in ``<google_result ... trust="untrusted">`` with one
 fixed note: mail, calendar, and contact text is written by other people and
