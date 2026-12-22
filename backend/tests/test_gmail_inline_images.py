@@ -34,9 +34,11 @@ from app.module.agent.domain.mail_image_domain import (
     MAX_INLINE_IMAGES,
     ImageRef,
     MailImageError,
+    attachment_name,
     compress_avatar,
     compress_image,
     count_sources,
+    distinct_copy,
     find_placeholders,
     light_color_scheme,
     name_fallback,
@@ -329,9 +331,11 @@ def test_send_attaches_each_use_and_the_card_shows_metadata(
     assert cards[0]["file_id"] == photo and cards[0]["file_name"] == "harbour.png"
     assert cards[0]["mime_type"] == "image/jpeg" and cards[0]["width"] == MAX_EDGE
     assert cards[1]["source"] == "preset" and cards[1]["preset_id"] == "vellum"
-    # The photo is used twice, so it is attached twice.
-    sizes = [cards[0]["size_bytes"], cards[0]["size_bytes"], cards[1]["size_bytes"]]
-    assert approval["preview"]["inline_bytes"] == sum(sizes)
+    # The photo is used twice, so it is attached twice (the copy a few bytes
+    # longer for its comment).
+    photo_bytes = cards[0]["size_bytes"]
+    assert 2 * photo_bytes + cards[1]["size_bytes"] < approval["preview"]["inline_bytes"]
+    assert approval["preview"]["inline_bytes"] < 2 * photo_bytes + cards[1]["size_bytes"] + 40
     # Only ids and metadata are stored: no bytes or data URLs.
     stored = json.dumps(approval["preview"])
     assert "base64" not in stored and len(stored) < 20_000
@@ -350,8 +354,12 @@ def test_send_attaches_each_use_and_the_card_shows_metadata(
     assert "archive:" not in html
     assert LIGHT_COLOR_SCHEME in html
     assert images[0].get_filename() == "harbour.jpg"
-    assert [len(part.get_content()) for part in images] == sizes
-    assert images[0].get_content() == images[1].get_content()
+    first, second = images[0].get_content(), images[1].get_content()
+    # Distinct bytes and names: the Gmail app breaks an identical later part.
+    assert len(first) == photo_bytes and first != second
+    assert images[1].get_filename() == "harbour-2.jpg"
+    with Image.open(BytesIO(first)) as a, Image.open(BytesIO(second)) as b:
+        assert a.tobytes() == b.tobytes()
 
 
 def test_another_accounts_file_a_non_image_and_a_data_source_never_ask(
@@ -587,3 +595,18 @@ def test_an_html_mail_is_kept_light(body: str, expected: str) -> None:
     # The Gmail app ignores color-scheme and turns a mail with no background
     # dark, inverting a mostly white portrait with it.
     assert light_color_scheme(body) == expected
+
+
+def test_a_later_copy_differs_in_bytes_but_not_in_pixels() -> None:
+    jpeg = compress_image(_png(300, 200))
+    png = compress_image(_png(300, 200, mode="RGBA", alpha=120))
+    for picture in (jpeg, png):
+        assert distinct_copy(picture.data, picture.mime_type, 0) == picture.data
+        copies = [distinct_copy(picture.data, picture.mime_type, n) for n in (1, 2)]
+        assert len({picture.data, *copies}) == 3
+        with Image.open(BytesIO(picture.data)) as original:
+            for copy in copies:
+                with Image.open(BytesIO(copy)) as decoded:
+                    decoded.load()
+                    assert decoded.tobytes() == original.tobytes()
+    assert attachment_name("a/Vellum", ".jpg", 2) == "Vellum-3.jpg"

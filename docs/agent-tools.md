@@ -796,8 +796,10 @@ account's file, a file shared with you, a file in the paper basket, and a file
 that is not an image are refused, and so is a placeholder outside an `<img>`
 source, a plain-text body, and any `cid:` or `data:` source the model writes
 itself. A picture used more than once is attached once per use, each part with
-its own Content-ID, because the Gmail app shows a second reference to one inline
-part as a broken image until the mail is reopened; the 10-picture limit counts
+its own Content-ID, its own name (`-2`, `-3`, ...), and a short comment that
+makes its bytes differ (the pixels are the same), because the Gmail app shows a
+second reference to one inline part, or a later part identical to an earlier
+one, as a broken image until the mail is reopened; the 10-picture limit counts
 distinct pictures, the 5 MB limit every attached part. Every picture is
 re-encoded before it is sent: EXIF orientation is applied, all metadata (EXIF,
 GPS, colour profile, comments) is dropped after converting to sRGB, the long
