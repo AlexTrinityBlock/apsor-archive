@@ -27,6 +27,7 @@ from app.module.agent.domain.mail_image_domain import (
     compress_avatar,
     compress_image,
     count_sources,
+    distinct_copy,
     find_placeholders,
     name_fallback,
     new_content_id,
@@ -107,15 +108,16 @@ class MailImageService:
                 )
             ids = [new_content_id() for _ in range(uses)]
             content_ids[ref.placeholder] = ids
-            filename = attachment_name(source.file_name, compressed.extension)
+            # Each copy differs in bytes and name too: the Gmail app shows a
+            # later part identical to an earlier one as a broken image.
             images.extend(
                 GmailInlineImage(
                     content_id=content_id,
-                    data=compressed.data,
+                    data=distinct_copy(compressed.data, compressed.mime_type, copy),
                     mime_type=compressed.mime_type,
-                    filename=filename,
+                    filename=attachment_name(source.file_name, compressed.extension, copy),
                 )
-                for content_id in ids
+                for copy, content_id in enumerate(ids)
             )
             cards.append(
                 {

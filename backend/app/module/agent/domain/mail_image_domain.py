@@ -25,7 +25,9 @@ palette PNG), so a signature-sized portrait stays about 30 KB.
 
 import html as html_lib
 import re
+import struct
 import uuid
+import zlib
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from html.parser import HTMLParser
@@ -434,11 +436,36 @@ def light_color_scheme(body: str) -> str:
     return _framed(_declared(body))
 
 
-def attachment_name(file_name: str, extension: str) -> str:
-    """The inline part's file name: the original's stem with the sent extension."""
+def attachment_name(file_name: str, extension: str, copy: int = 0) -> str:
+    """The inline part's file name: the original's stem with the sent extension.
+
+    A later copy of a picture used more than once gets ``-2``, ``-3``, ... so
+    no two parts of one message share a name.
+    """
     stem = file_name.rsplit("/", 1)[-1].rsplit(".", 1)[0].strip() or "image"
     stem = "".join(char for char in stem if char.isprintable() and char not in '\r\n"\\')
-    return f"{stem[:80] or 'image'}{extension}"
+    suffix = f"-{copy + 1}" if copy else ""
+    return f"{stem[:80] or 'image'}{suffix}{extension}"
+
+
+def distinct_copy(data: bytes, mime_type: str, copy: int) -> bytes:
+    """The picture's bytes for its ``copy``-th use, never equal to another copy's.
+
+    The Gmail app shows a later inline part whose bytes equal an earlier one
+    as a broken image until the mail is reopened, so each later copy carries
+    a short comment (``apsor copy N``; a JPEG COM segment after SOI, a PNG
+    tEXt chunk after IHDR). The pixels are untouched; copy 0 is ``data``.
+    """
+    if copy == 0:
+        return data
+    note = f"apsor copy {copy + 1}".encode("ascii")
+    if mime_type == "image/jpeg" and data[:2] == b"\xff\xd8":
+        return data[:2] + b"\xff\xfe" + struct.pack(">H", len(note) + 2) + note + data[2:]
+    if mime_type == "image/png" and data[:8] == b"\x89PNG\r\n\x1a\n":
+        body = b"tEXt" + b"Comment\x00" + note
+        chunk = struct.pack(">I", len(body) - 4) + body + struct.pack(">I", zlib.crc32(body))
+        return data[:33] + chunk + data[33:]
+    return data
 
 
 __all__ = [
@@ -464,6 +491,7 @@ __all__ = [
     "compress_avatar",
     "compress_image",
     "count_sources",
+    "distinct_copy",
     "find_placeholders",
     "light_color_scheme",
     "name_fallback",
