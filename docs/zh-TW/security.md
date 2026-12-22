@@ -316,7 +316,7 @@
     daemon 的 `default-address-pools` 使用其他範圍，api 就不再信任 Caddy，所有
     訪客又會共用 Caddy 的位址；請把該網段加入 `docker-compose.yml` 的
     `FORWARDED_ALLOW_IPS`。
-- 路徑會拒絕穿越區段、反斜線、控制字元與過長的值。上傳上限為 10 MB，
+- 路徑會拒絕穿越區段、反斜線、控制字元與過長的值。上傳上限為 100 MB，
   且僅限於副檔名允許清單。
 - 來自檔案與記憶的 HTML 會透過 React 以文字呈現。代理 Markdown 使用
   `skipHtml`；DOCX 預覽會在停用指令碼的沙箱中執行，PPTX 投影片則繪製到本機

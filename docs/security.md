@@ -421,7 +421,7 @@
     no longer trusts Caddy and every visitor shares Caddy's address again; add
     that pool to `FORWARDED_ALLOW_IPS` in `docker-compose.yml`.
 - Paths reject traversal segments, backslashes, control characters, and
-  over-long values. Uploads are capped at 10 MB and restricted to an extension
+  over-long values. Uploads are capped at 100 MB and restricted to an extension
   allowlist.
 - HTML from files and memories is rendered as text through React. Agent Markdown
   uses `skipHtml`; DOCX previews run in a script-disabled sandbox and PPTX slides
