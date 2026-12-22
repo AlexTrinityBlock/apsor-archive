@@ -25,8 +25,11 @@ from sqlalchemy import Engine, text
 from app.infrastructure.cache.agent_run_bus import InMemoryRunEventBus
 from app.infrastructure.config.settings import REPOSITORY_ROOT
 from app.module.agent.domain.mail_image_domain import (
+    AVATAR_BACKGROUND,
     AVATAR_EDGE,
     LIGHT_COLOR_SCHEME,
+    LIGHT_FRAME_END,
+    LIGHT_FRAME_START,
     MAX_EDGE,
     MAX_INLINE_IMAGES,
     ImageRef,
@@ -236,7 +239,7 @@ def test_real_transparency_stays_png_and_opaque_alpha_becomes_jpeg() -> None:
     assert opaque.mime_type == "image/jpeg"
 
 
-def test_the_portrait_is_a_small_opaque_jpeg_on_white() -> None:
+def test_the_portrait_is_a_small_opaque_jpeg_on_parchment() -> None:
     source = (PUBLIC / "companions/quill/portrait.avif").read_bytes()
     avatar = compress_avatar(source)
     assert avatar.mime_type == "image/jpeg"
@@ -245,8 +248,10 @@ def test_the_portrait_is_a_small_opaque_jpeg_on_white() -> None:
     with Image.open(BytesIO(avatar.data)) as decoded:
         # No alpha at all: mobile clients show a transparent PNG colour-inverted.
         assert decoded.mode == "RGB"
-        # The transparent corner became white, not black.
-        assert min(decoded.getpixel((0, 0))) > 240
+        # The transparent corner became the parchment backdrop: not black, and
+        # not white (the Gmail app inverts a mostly white picture in dark mode).
+        corner = decoded.getpixel((0, 0))
+        assert all(abs(a - b) <= 6 for a, b in zip(corner, AVATAR_BACKGROUND, strict=True))
     big = compress_avatar((PUBLIC / "icon-512.png").read_bytes())
     assert max(big.width, big.height) == AVATAR_EDGE
     opaque = compress_avatar(_png(600, 400))
@@ -544,27 +549,33 @@ def test_the_persons_profile_picture_is_embedded_small(
     assert card["size_bytes"] == len(image.get_content())
 
 
+S, F, E = LIGHT_COLOR_SCHEME, LIGHT_FRAME_START, LIGHT_FRAME_END
+
+
 @pytest.mark.parametrize(
     ("body", "expected"),
     [
         (
             '<html lang="en"><HEAD><title>t</title></HEAD><body>x</body></html>',
-            f'<html lang="en"><HEAD>{LIGHT_COLOR_SCHEME}<title>t</title></HEAD>'
-            "<body>x</body></html>",
+            f'<html lang="en"><HEAD>{S}<title>t</title></HEAD><body>{F}x{E}</body></html>',
         ),
         (
-            "<!DOCTYPE html><html><body>x</body></html>",
-            f"<!DOCTYPE html><html><head>{LIGHT_COLOR_SCHEME}</head><body>x</body></html>",
+            "<!DOCTYPE html><html><BODY class='m'>x</BODY></html>",
+            f"<!DOCTYPE html><html><head>{S}</head><BODY class='m'>{F}x{E}</BODY></html>",
         ),
-        ("<p>x</p>", f"{LIGHT_COLOR_SCHEME}<p>x</p>"),
+        ("<p>x</p>", f"{F}{S}<p>x</p>{E}"),
+        ("<header>x</header>", f"{F}{S}<header>x</header>{E}"),
         (
-            '<head><meta name="color-scheme" content="light dark"></head>',
-            '<head><meta name="color-scheme" content="light dark"></head>',
+            '<head><meta name="color-scheme" content="light dark"></head>'
+            '<body style="background-color:#111">x</body>',
+            '<head><meta name="color-scheme" content="light dark"></head>'
+            '<body style="background-color:#111">x</body>',
         ),
+        ('<body bgcolor="#f5f2ec">x', f'{S}<body bgcolor="#f5f2ec">x'),
+        ("<body>x", f"{S}<body>{F}x{E}"),
     ],
 )
-def test_an_html_mail_is_declared_light_only(body: str, expected: str) -> None:
-    # Dark-mode clients (the Gmail app) otherwise invert the mail and its pictures.
+def test_an_html_mail_is_kept_light(body: str, expected: str) -> None:
+    # The Gmail app ignores color-scheme and turns a mail with no background
+    # dark, inverting a mostly white portrait with it.
     assert light_color_scheme(body) == expected
-    # <header> is not <head>: a fragment that starts with one gets the prefix.
-    assert light_color_scheme("<header>x</header>") == f"{LIGHT_COLOR_SCHEME}<header>x</header>"

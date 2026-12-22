@@ -29,6 +29,7 @@ import uuid
 from dataclasses import dataclass
 from html.parser import HTMLParser
 from io import BytesIO
+from typing import Final
 
 from PIL import Image, ImageCms, ImageOps, UnidentifiedImageError
 
@@ -321,17 +322,23 @@ def compress_image(source: BinarySource) -> CompressedImage:
     return compressed
 
 
+# A mid-tone parchment (#d9cfbf): opaque, and far from white.
+AVATAR_BACKGROUND: Final = (0xD9, 0xCF, 0xBF)
+
+
 def compress_avatar(source: BinarySource) -> CompressedImage:
     """Re-encode an avatar small; blocking (run it in a worker thread).
 
     The long edge is at most ``AVATAR_EDGE`` pixels and the result is always
-    an opaque JPEG: a transparent portrait is flattened onto white first,
-    because mobile mail clients (dark mode especially) mishandle the alpha of
-    a transparent PNG and show the portrait as if colour-inverted.
+    an opaque JPEG: a transparent portrait is flattened onto
+    ``AVATAR_BACKGROUND`` first. Mobile mail clients mishandle a transparent
+    PNG, and the Gmail app's dark mode inverts a picture that is mostly white
+    (it reads as an icon), so the backdrop is a mid-tone parchment, like the
+    background of a photograph.
     """
     picture, transparent = _decode(source)
     if transparent:
-        flattened = Image.new("RGB", picture.size, (255, 255, 255))
+        flattened = Image.new("RGB", picture.size, AVATAR_BACKGROUND)
         flattened.paste(picture, mask=picture.getchannel("A"))
         picture = flattened
     return _encode(picture, False, AVATAR_EDGE, JPEG_QUALITY)
@@ -342,17 +349,16 @@ LIGHT_COLOR_SCHEME = (
     '<meta name="supported-color-schemes" content="light only">'
     "<style>:root { color-scheme: light only; }</style>"
 )
+LIGHT_FRAME_START = '<div style="background-color:#ffffff;color:#222222;">'
+LIGHT_FRAME_END = "</div>"
 _HEAD_START = re.compile(r"<head\b[^>]*>", re.IGNORECASE)
 _HTML_START = re.compile(r"<html\b[^>]*>", re.IGNORECASE)
+_BODY_START = re.compile(r"<body\b[^>]*>", re.IGNORECASE)
+_BODY_END = re.compile(r"</body\s*>", re.IGNORECASE)
 
 
-def light_color_scheme(body: str) -> str:
-    """The HTML mail body declared light-only, so dark-mode clients keep its colours.
-
-    The declaration goes at the start of ``<head>``, in a new ``<head>`` right
-    after ``<html>``, or before everything else in a fragment. A body that
-    already says anything about ``color-scheme`` is left as it was written.
-    """
+def _declared(body: str) -> str:
+    """``color-scheme: light only`` at the start of ``<head>`` (or a new one)."""
     if "color-scheme" in body.lower():
         return body
     head = _HEAD_START.search(body)
@@ -364,6 +370,43 @@ def light_color_scheme(body: str) -> str:
     return LIGHT_COLOR_SCHEME + body
 
 
+def _framed(body: str) -> str:
+    """The content inside an explicit white frame unless ``<body>`` sets a background."""
+    opening = _BODY_START.search(body)
+    if opening is None:
+        if _HTML_START.search(body) is not None:
+            return body
+        return LIGHT_FRAME_START + body + LIGHT_FRAME_END
+    tag = opening.group(0).lower()
+    if "background" in tag or "bgcolor" in tag:
+        return body
+    closings = list(_BODY_END.finditer(body))
+    close_at = closings[-1].start() if closings else len(body)
+    if close_at < opening.end():
+        return body
+    return (
+        body[: opening.end()]
+        + LIGHT_FRAME_START
+        + body[opening.end() : close_at]
+        + LIGHT_FRAME_END
+        + body[close_at:]
+    )
+
+
+def light_color_scheme(body: str) -> str:
+    """The HTML mail body kept light, so dark-mode clients keep its colours.
+
+    Two parts. ``color-scheme: light only`` goes at the start of ``<head>``,
+    in a new ``<head>`` right after ``<html>``, or before a fragment, unless
+    the body already says anything about ``color-scheme``. And the content is
+    wrapped in an explicit white background with dark text unless ``<body>``
+    sets its own background: the Gmail app ignores the declaration and turns
+    a mail with no background colour dark, inverting a mostly white picture
+    such as a librarian's portrait with it.
+    """
+    return _framed(_declared(body))
+
+
 def attachment_name(file_name: str, extension: str) -> str:
     """The inline part's file name: the original's stem with the sent extension."""
     stem = file_name.rsplit("/", 1)[-1].rsplit(".", 1)[0].strip() or "image"
@@ -372,11 +415,14 @@ def attachment_name(file_name: str, extension: str) -> str:
 
 
 __all__ = [
+    "AVATAR_BACKGROUND",
     "AVATAR_EDGE",
     "AVATAR_PLACEHOLDER",
     "FILE_PLACEHOLDER_PREFIX",
     "JPEG_QUALITY",
     "LIGHT_COLOR_SCHEME",
+    "LIGHT_FRAME_END",
+    "LIGHT_FRAME_START",
     "MAX_EDGE",
     "MAX_IMAGE_BYTES",
     "MAX_INLINE_IMAGES",
