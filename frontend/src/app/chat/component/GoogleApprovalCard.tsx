@@ -18,6 +18,7 @@ import {
   type SendPreview,
   type TrashPreview,
   fallbackNames,
+  previewSources,
   withFallbackNames,
   withInlineSources,
 } from "../google-approval";
@@ -407,7 +408,7 @@ function HtmlBody({
     <>
       <div className="chat-google__html">
         <SandboxedFrame
-          content={sources === null ? named : withInlineSources(named, sources)}
+          content={withInlineSources(named, previewSources(images, sources))}
           kind="html"
           fileName={name}
           className="chat-google__frame"

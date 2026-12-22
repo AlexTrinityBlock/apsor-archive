@@ -337,6 +337,28 @@ export function withFallbackNames(html: string, names: ReadonlyMap<string, strin
   });
 }
 
+/** A transparent 1×1 GIF: what a picture shows while it loads or if it fails. */
+export const BLANK_IMAGE =
+  "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
+
+/**
+ * The preview's picture for every placeholder: the loaded one when there is
+ * one, otherwise a blank that keeps the img's size, so a picture still
+ * loading (or one that failed) never shows as a broken image.
+ */
+export function previewSources(
+  images: readonly InlineImage[],
+  loaded: ReadonlyMap<string, string> | null,
+): ReadonlyMap<string, string> {
+  const sources = new Map<string, string>();
+  for (const image of images) {
+    if (image.placeholder) {
+      sources.set(image.placeholder, loaded?.get(image.placeholder) ?? BLANK_IMAGE);
+    }
+  }
+  return sources;
+}
+
 /** The placeholders an HTML preview shows as a name, keyed by placeholder. */
 export function fallbackNames(images: readonly InlineImage[]): ReadonlyMap<string, string> {
   return new Map(
