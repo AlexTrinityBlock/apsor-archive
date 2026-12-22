@@ -300,22 +300,10 @@ def build_raw_message(
                 cid=f"<{image.content_id}>",
                 disposition="inline",
                 filename=image.filename,
-                headers=[f"X-Attachment-Id: {attachment_id(image.content_id)}"],
             )
     else:
         message.set_content(body)
     return base64.urlsafe_b64encode(message.as_bytes()).decode("ascii")
-
-
-def attachment_id(content_id: str) -> str:
-    """The ``X-Attachment-Id`` of an inline part, unique like its Content-ID.
-
-    Gmail names its own inline parts this way (``ii_...``) and matches them by
-    it, so an id of our own keeps two parts of one message from being taken
-    for the same attachment.
-    """
-    local = content_id.split("@", 1)[0]
-    return f"ii_{''.join(char for char in local if char.isalnum())[:32]}"
 
 
 def prefixed_subject(prefix: str, subject: str) -> str:
@@ -405,7 +393,6 @@ __all__ = [
     "MessageBody",
     "MessageInputError",
     "addr_specs",
-    "attachment_id",
     "build_raw_message",
     "clip",
     "forward_body",
