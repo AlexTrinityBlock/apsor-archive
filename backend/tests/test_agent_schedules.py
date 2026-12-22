@@ -581,6 +581,31 @@ def test_a_deleted_conversation_is_recreated_at_the_next_firing(
     assert fresh["entries"][0]["kind"] == "pi.system"
 
 
+def test_an_archived_conversation_is_replaced_at_the_next_firing(
+    client: TestClient, owner_engine: Engine, bus: InMemoryRunEventBus
+) -> None:
+    schedule, outcome, _ = _fired(client, owner_engine, [text_result("One.")])
+    assert _execute(client)
+    archived = client.patch(
+        f"{CONVERSATIONS}/{outcome.conversation_id}", json={"status": "archived"}
+    )
+    assert archived.status_code == 200
+    before = client.get(f"{CONVERSATIONS}/{outcome.conversation_id}").json()
+    _due(owner_engine, schedule["id"])
+    _generator(client, [text_result("Two.")])
+    second = _fire(client)
+    assert second.status == "fired"
+    assert second.conversation_id != outcome.conversation_id
+    assert _get(client, schedule["id"])["conversation_id"] == second.conversation_id
+    fresh = client.get(f"{CONVERSATIONS}/{second.conversation_id}").json()
+    assert fresh["status"] == "active"
+    assert fresh["title"] == "Morning brief"
+    # The archived conversation stays archived and gains no entry.
+    after = client.get(f"{CONVERSATIONS}/{outcome.conversation_id}").json()
+    assert after["status"] == "archived"
+    assert len(after["entries"]) == len(before["entries"])
+
+
 def test_run_now_fires_once_even_paused_and_keeps_the_timetable(
     client: TestClient, owner_engine: Engine, bus: InMemoryRunEventBus
 ) -> None:
