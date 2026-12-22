@@ -1,13 +1,16 @@
 """Inline images in the agent's HTML mail (archive-tools-v48): placeholders and compression.
 
 The model never writes image bytes or Content-IDs. In an HTML body of
-``gmail_send`` or ``gmail_draft`` it writes one of two placeholders as an
+``gmail_send`` or ``gmail_draft`` it writes one of three placeholders as an
 ``<img>`` source:
 
 - ``archive:file/<file_id>``: an image file of the person's own File Library;
 - ``archive:avatar``: the portrait of whoever speaks in the run (the speaking
   librarian's own portrait, or the archive's default avatar for the plain
-  assistant).
+  assistant);
+- ``archive:user-avatar`` (archive-tools-v49): the person's own profile
+  picture, the account's avatar. An account without one gets its name as
+  bold text instead (``replace_image_elements`` with ``name_fallback``): no image is attached.
 
 ``find_placeholders`` checks the body and lists the distinct images in order
 of first use; ``rewrite_sources`` replaces each placeholder with its
@@ -15,11 +18,12 @@ of first use; ``rewrite_sources`` replaces each placeholder with its
 (callers run it in a worker thread): EXIF orientation applied, every piece of
 metadata dropped, the long edge at most ``MAX_EDGE`` pixels (never
 upscaled), JPEG unless the picture has real transparency, then PNG.
-``compress_avatar`` is the smaller encode for the ``archive:avatar`` portrait:
-at most ``AVATAR_EDGE`` pixels and, when transparent, a 256-colour PNG, so a
-signature-sized portrait stays a few kilobytes.
+``compress_avatar`` is the smaller encode for both avatars: at most
+``AVATAR_EDGE`` pixels, a full-colour RGBA PNG when transparent (never a
+palette PNG), so a signature-sized portrait stays about 30 KB.
 """
 
+import html as html_lib
 import re
 import uuid
 from dataclasses import dataclass
@@ -32,6 +36,7 @@ from app.shared.spooled_file import BinarySource, seekable_input
 
 PLACEHOLDER_PREFIX = "archive:"
 AVATAR_PLACEHOLDER = "archive:avatar"
+USER_AVATAR_PLACEHOLDER = "archive:user-avatar"
 FILE_PLACEHOLDER_PREFIX = "archive:file/"
 MAX_INLINE_IMAGES = 10
 MAX_IMAGE_BYTES = 1_500_000
@@ -42,8 +47,7 @@ MAX_SOURCE_PIXELS = 40_000_000
 MAX_EDGE = 1600
 JPEG_QUALITY = 82
 # The portrait is shown signature-sized; this keeps it sharp at twice that.
-AVATAR_EDGE = 192
-AVATAR_COLOURS = 256
+AVATAR_EDGE = 128
 
 # The one smaller try when the first encode is over MAX_IMAGE_BYTES.
 RETRY_EDGE = 1200
@@ -51,6 +55,9 @@ RETRY_JPEG_QUALITY = 70
 # Content-IDs are random and carry a fixed suffix that is not a host name.
 CID_SUFFIX = "@apsor"
 
+# One img start tag, with quoted attribute values that may hold ">".
+_IMG_TAG = re.compile(r"""<img\b(?:[^>"']|"[^"]*"|'[^']*')*>""", re.IGNORECASE)
+NAME_FALLBACK_STYLE = "font-weight:600"
 _FILE_PLACEHOLDER = re.compile(r"^archive:file/([1-9][0-9]{0,17})$")
 _ACCEPTED_FORMATS = frozenset({"JPEG", "MPO", "PNG", "WEBP", "GIF", "AVIF", "BMP"})
 _SRGB = ImageCms.createProfile("sRGB")
@@ -62,7 +69,7 @@ class MailImageError(ValueError):
 
 @dataclass(frozen=True)
 class ImageRef:
-    """One distinct placeholder: ``kind`` ``file`` (with ``file_id``) or ``avatar``."""
+    """One distinct placeholder: ``file`` (with ``file_id``), ``avatar``, or ``user_avatar``."""
 
     kind: str
     file_id: int | None = None
@@ -71,7 +78,14 @@ class ImageRef:
     def placeholder(self) -> str:
         if self.kind == "avatar":
             return AVATAR_PLACEHOLDER
+        if self.kind == "user_avatar":
+            return USER_AVATAR_PLACEHOLDER
         return f"{FILE_PLACEHOLDER_PREFIX}{self.file_id}"
+
+    @property
+    def is_avatar(self) -> bool:
+        """Either avatar: compressed small with ``compress_avatar``."""
+        return self.kind in {"avatar", "user_avatar"}
 
 
 @dataclass(frozen=True)
@@ -116,7 +130,10 @@ def find_placeholders(body: str, *, html: bool) -> list[ImageRef]:
     """
     mentions = body.lower().count(PLACEHOLDER_PREFIX)
     if not html:
-        if FILE_PLACEHOLDER_PREFIX in body or AVATAR_PLACEHOLDER in body:
+        if any(
+            marker in body
+            for marker in (FILE_PLACEHOLDER_PREFIX, AVATAR_PLACEHOLDER, USER_AVATAR_PLACEHOLDER)
+        ):
             raise MailImageError(
                 "Images can only be embedded in an HTML body: set html to true and put "
                 "each placeholder in an img element's src."
@@ -129,8 +146,9 @@ def find_placeholders(body: str, *, html: bool) -> list[ImageRef]:
         if lowered.startswith(("cid:", "data:")):
             raise MailImageError(
                 f"An image source of {source[:5]!r} cannot be used here. Write "
-                "archive:file/<file_id> for an image from the File Library or "
-                "archive:avatar for your portrait; the images are attached for you."
+                "archive:file/<file_id> for an image from the File Library, "
+                "archive:avatar for your portrait, or archive:user-avatar for the "
+                "person's profile picture; the images are attached for you."
             )
         if not lowered.startswith(PLACEHOLDER_PREFIX):
             continue
@@ -138,11 +156,15 @@ def find_placeholders(body: str, *, html: bool) -> list[ImageRef]:
         if source == AVATAR_PLACEHOLDER:
             refs[ImageRef("avatar")] = None
             continue
+        if source == USER_AVATAR_PLACEHOLDER:
+            refs[ImageRef("user_avatar")] = None
+            continue
         match = _FILE_PLACEHOLDER.fullmatch(source)
         if match is None:
             raise MailImageError(
                 f"{source[:80]!r} is not an image placeholder. Use archive:file/<file_id> "
-                "with a file id from the File Library, or archive:avatar."
+                "with a file id from the File Library, archive:avatar, or "
+                "archive:user-avatar."
             )
         refs[ImageRef("file", int(match.group(1)))] = None
     if mentions > placed:
@@ -150,12 +172,40 @@ def find_placeholders(body: str, *, html: bool) -> list[ImageRef]:
             "An archive: placeholder appears outside an img element's src. Placeholders "
             "work only as the src of an img element; remove the others."
         )
-    if len(refs) > MAX_INLINE_IMAGES:
+    # The person's avatar may turn out to be text (no profile picture), so the
+    # cap is checked here without it and again on the attached images.
+    check_image_count(sum(1 for ref in refs if ref.kind != "user_avatar"))
+    return list(refs)
+
+
+def check_image_count(count: int) -> None:
+    """Refuse more than ``MAX_INLINE_IMAGES`` distinct embedded images."""
+    if count > MAX_INLINE_IMAGES:
         raise MailImageError(
-            f"The message embeds {len(refs)} different images; at most "
+            f"The message embeds {count} different images; at most "
             f"{MAX_INLINE_IMAGES} can be embedded in one message."
         )
-    return list(refs)
+
+
+def name_fallback(name: str) -> str:
+    """The HTML that stands in for a missing avatar: the name, escaped, in bold."""
+    return f'<span style="{NAME_FALLBACK_STYLE}">{html_lib.escape(name, quote=True)}</span>'
+
+
+def replace_image_elements(body: str, placeholder: str, replacement: str) -> str:
+    """Replace every img element whose src is exactly ``placeholder`` with ``replacement``.
+
+    The whole element goes (its alt and other attributes too); ``replacement``
+    is inserted as given. Any img this does not recognise keeps its
+    placeholder, and ``rewrite_sources`` then refuses the body rather than
+    send it.
+    """
+
+    def swap(match: re.Match[str]) -> str:
+        sources = _image_sources(match.group(0))
+        return replacement if sources == [placeholder] else match.group(0)
+
+    return _IMG_TAG.sub(swap, body)
 
 
 def new_content_id() -> str:
@@ -179,7 +229,8 @@ def rewrite_sources(body: str, content_ids: dict[str, str]) -> str:
     if PLACEHOLDER_PREFIX in body.lower():
         raise MailImageError(
             "A placeholder could not be replaced; write each img src as "
-            'src="archive:file/<file_id>" or src="archive:avatar".'
+            'src="archive:file/<file_id>", src="archive:avatar", or '
+            'src="archive:user-avatar".'
         )
     return body
 
@@ -271,26 +322,14 @@ def compress_image(source: BinarySource) -> CompressedImage:
 
 
 def compress_avatar(source: BinarySource) -> CompressedImage:
-    """Re-encode the speaker's portrait small; blocking (run it in a worker thread).
+    """Re-encode an avatar small; blocking (run it in a worker thread).
 
     The long edge is at most ``AVATAR_EDGE`` pixels. A transparent portrait
-    becomes a palette PNG of ``AVATAR_COLOURS`` colours with its alpha kept
-    (about a quarter of a full-colour PNG); an opaque one a JPEG as usual.
+    stays a full-colour RGBA PNG with its alpha (never a palette PNG, which
+    some mail clients show colour-inverted); an opaque one a JPEG as usual.
     """
     picture, transparent = _decode(source)
-    if not transparent:
-        return _encode(picture, transparent, AVATAR_EDGE, JPEG_QUALITY)
-    candidate = picture.copy()
-    candidate.thumbnail((AVATAR_EDGE, AVATAR_EDGE), Image.Resampling.LANCZOS)
-    palette = candidate.quantize(AVATAR_COLOURS, method=Image.Quantize.FASTOCTREE)
-    output = BytesIO()
-    palette.save(output, format="PNG", optimize=True)
-    return CompressedImage(
-        data=output.getvalue(),
-        mime_type="image/png",
-        width=candidate.width,
-        height=candidate.height,
-    )
+    return _encode(picture, transparent, AVATAR_EDGE, JPEG_QUALITY)
 
 
 def attachment_name(file_name: str, extension: str) -> str:
@@ -310,13 +349,17 @@ __all__ = [
     "MAX_INLINE_IMAGES",
     "MAX_SOURCE_BYTES",
     "MAX_TOTAL_BYTES",
+    "USER_AVATAR_PLACEHOLDER",
     "CompressedImage",
     "ImageRef",
     "MailImageError",
     "attachment_name",
+    "check_image_count",
     "compress_avatar",
     "compress_image",
     "find_placeholders",
+    "name_fallback",
     "new_content_id",
+    "replace_image_elements",
     "rewrite_sources",
 ]

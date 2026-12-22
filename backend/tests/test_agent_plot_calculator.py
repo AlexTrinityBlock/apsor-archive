@@ -1010,7 +1010,7 @@ def test_plot_and_calculation_tools_are_in_catalog(client: TestClient) -> None:
     assert response.status_code == 200, response.text
     catalog = response.json()
     assert catalog["prompt_version"] == "archive-agent-v36"
-    assert catalog["tools_version"] == "archive-tools-v48"
+    assert catalog["tools_version"] == "archive-tools-v49"
 
     tools = {tool["name"]: tool for tool in catalog["tools"]}
     names = [tool["name"] for tool in catalog["tools"]]

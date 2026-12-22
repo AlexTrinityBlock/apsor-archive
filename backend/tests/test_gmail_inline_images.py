@@ -1,9 +1,11 @@
-"""Inline images in the agent's HTML mail (archive-tools-v48).
+"""Inline images in the agent's HTML mail (archive-tools-v48, v49).
 
-The model writes ``archive:file/<id>`` or ``archive:avatar`` as an img src;
-the backend reads the person's own picture (or the speaker's portrait),
-compresses it, attaches it by Content-ID, and the send card lists it. Google
-is ``FakeWorkspace``; nothing reaches the network.
+The model writes ``archive:file/<id>``, ``archive:avatar``, or
+``archive:user-avatar`` as an img src; the backend reads the person's own
+picture (the speaker's portrait, or the person's profile picture), compresses
+it, attaches it by Content-ID, and the send card lists it. A person without a
+profile picture gets their name as text instead. Google is ``FakeWorkspace``;
+nothing reaches the network.
 """
 
 import base64
@@ -18,7 +20,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 from PIL import Image
-from sqlalchemy import Engine
+from sqlalchemy import Engine, text
 
 from app.infrastructure.cache.agent_run_bus import InMemoryRunEventBus
 from app.infrastructure.config.settings import REPOSITORY_ROOT
@@ -31,6 +33,8 @@ from app.module.agent.domain.mail_image_domain import (
     compress_avatar,
     compress_image,
     find_placeholders,
+    name_fallback,
+    replace_image_elements,
     rewrite_sources,
 )
 from app.module.agent.test.fake_chat_generator import (
@@ -44,6 +48,7 @@ from tests.conftest import UserClient
 from tests.google_fake import FakeWorkspace
 from tests.test_agent_schedules import _entries, _execute, _fired, _results, _row
 from tests.test_google_agent_tools import connect, resolve
+from tests.test_user_avatar import UPLOAD as AVATAR_UPLOAD
 
 PREFERENCE = "/api/v1/companions/preference"
 PUBLIC = REPOSITORY_ROOT / "frontend" / "public"
@@ -229,15 +234,16 @@ def test_real_transparency_stays_png_and_opaque_alpha_becomes_jpeg() -> None:
     assert opaque.mime_type == "image/jpeg"
 
 
-def test_the_portrait_is_a_small_palette_png_with_its_transparency() -> None:
+def test_the_portrait_is_a_small_full_colour_png_with_its_transparency() -> None:
     source = (PUBLIC / "companions/quill/portrait.avif").read_bytes()
     avatar = compress_avatar(source)
     assert avatar.mime_type == "image/png"
     assert max(avatar.width, avatar.height) <= AVATAR_EDGE
-    assert len(avatar.data) < len(compress_image(source).data) / 2
+    assert len(avatar.data) < len(compress_image(source).data)
     with Image.open(BytesIO(avatar.data)) as decoded:
-        assert decoded.mode == "P"
-        assert decoded.convert("RGBA").getextrema()[3][0] == 0
+        # Never a palette PNG: some mail clients show those colour-inverted.
+        assert decoded.mode == "RGBA"
+        assert decoded.getextrema()[3][0] == 0
     big = compress_avatar((PUBLIC / "icon-512.png").read_bytes())
     assert max(big.width, big.height) == AVATAR_EDGE
     opaque = compress_avatar(_png(600, 400))
@@ -418,3 +424,117 @@ def bus(client: TestClient) -> InMemoryRunEventBus:
 
 def test_the_default_avatar_asset_exists() -> None:
     assert Path(PUBLIC / "icon-512.png").is_file()
+
+
+# -- the person's own avatar (archive-tools-v49) ---------------------------------------
+
+
+def test_the_user_avatar_placeholder_is_listed_and_does_not_count_toward_the_cap() -> None:
+    body = '<img src="archive:user-avatar"><img src="archive:avatar">'
+    assert find_placeholders(body, html=True) == [ImageRef("user_avatar"), ImageRef("avatar")]
+    full = "".join(f'<img src="archive:file/{n}">' for n in range(1, MAX_INLINE_IMAGES + 1))
+    assert len(find_placeholders(full + '<img src="archive:user-avatar">', html=True)) == 11
+    with pytest.raises(MailImageError, match="html to true"):
+        find_placeholders("Hi archive:user-avatar", html=False)
+
+
+def test_a_missing_avatar_becomes_the_escaped_name() -> None:
+    assert name_fallback("<script>&\"x'") == (
+        '<span style="font-weight:600">&lt;script&gt;&amp;&quot;x&#x27;</span>'
+    )
+    body = (
+        '<p>Hi</p><img alt="a > b" src="archive:user-avatar"><IMG src=archive:user-avatar />'
+        '<img src="archive:file/3">'
+    )
+    replaced = replace_image_elements(body, "archive:user-avatar", "[N]")
+    assert replaced == '<p>Hi</p>[N][N]<img src="archive:file/3">'
+
+
+def _set_display_name(owner_engine: Engine, user_id: int, name: str) -> None:
+    with owner_engine.begin() as connection:
+        connection.execute(
+            text("UPDATE app_user SET display_name = :name WHERE id = :id"),
+            {"name": name, "id": user_id},
+        )
+
+
+def test_without_a_profile_picture_the_persons_name_is_sent_as_text(
+    client: TestClient, root_account: UserClient, owner_engine: Engine
+) -> None:
+    workspace = connect(client)
+    name = 'Ann <script>alert(1)</script> & "Bo"'
+    _set_display_name(owner_engine, root_account.user_id, name)
+    body = _turn(
+        client,
+        [
+            tool_call_result(
+                "gmail_send",
+                _send('<p>Regards,</p><img src="archive:user-avatar" alt="me">'),
+                call_id="u1",
+            ),
+            text_result("Sent."),
+        ],
+    )
+    approval = body["pending_approvals"][0]
+    (card,) = approval["preview"]["inline_images"]
+    assert card == {
+        "kind": "user_avatar",
+        "user_id": root_account.user_id,
+        "placeholder": "archive:user-avatar",
+        "fallback": "name",
+        "name": name,
+    }
+    assert approval["preview"].get("inline_bytes", 0) == 0
+    assert resolve(client, approval, "approve")["run"]["status"] == "completed"
+    _, sent = workspace.calls[-1]
+    message = _parse(sent["raw"])
+    # No picture is attached: an ordinary alternative of text and HTML.
+    assert message.get_content_type() == "multipart/alternative"
+    plain, rich = list(message.iter_parts())
+    html = str(rich.get_content())
+    assert rich.get_content_type() == "text/html"
+    assert "<script>" not in html and "archive:" not in html and "<img" not in html
+    assert (
+        '<span style="font-weight:600">Ann &lt;script&gt;alert(1)&lt;/script&gt; '
+        "&amp; &quot;Bo&quot;</span>"
+    ) in html
+    assert "Ann" in str(plain.get_content()) and "Bo" in str(plain.get_content())
+
+
+def test_the_persons_profile_picture_is_embedded_small(
+    client: TestClient, root_account: UserClient
+) -> None:
+    workspace = connect(client)
+    uploaded = client.put(AVATAR_UPLOAD, files={"file": ("me.png", _png(600, 600), "image/png")})
+    assert uploaded.status_code == 200, uploaded.text
+    version = uploaded.json()["avatar_version"]
+    stored = client.get(f"/api/v1/users/{root_account.user_id}/avatar")
+    assert stored.status_code == 200
+    body = _turn(
+        client,
+        [
+            tool_call_result(
+                "gmail_draft", _send('<p>Hi</p><img src="archive:user-avatar">'), call_id="u2"
+            ),
+            text_result("Drafted."),
+        ],
+    )
+    (result,) = _results_of(body)
+    assert result["data"]["status"] == "ok", result["data"]
+    _, saved = workspace.calls[-1]
+    html, (image,) = _images_of(_parse(saved["raw"]))
+    assert f'src="cid:{str(image["Content-ID"]).strip("<>")}"' in html
+    assert image.get_content() == compress_avatar(stored.content).data
+    assert max(Image.open(BytesIO(image.get_content())).size) <= AVATAR_EDGE
+    # The card names the account and the cache version, never the bytes.
+    send = _turn(
+        client,
+        [
+            tool_call_result("gmail_send", _send('<img src="archive:user-avatar">'), call_id="u3"),
+            text_result("Sent."),
+        ],
+    )
+    (card,) = send["pending_approvals"][0]["preview"]["inline_images"]
+    assert card["kind"] == "user_avatar" and "fallback" not in card
+    assert card["user_id"] == root_account.user_id and card["version"] == version
+    assert card["size_bytes"] == len(image.get_content())

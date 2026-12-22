@@ -143,7 +143,9 @@ from app.module.agent.service.tool_image_service import (
 from app.module.agent.service.tool_registry import AgentToolRegistry
 from app.module.agent.service.tool_search_service import ToolSearchService
 from app.module.agent.service.wakeup_dispatcher import WakeupDispatcher
+from app.module.auth.avatar_dependencies import read_own_avatar
 from app.module.auth.dependencies import build_auth_service
+from app.module.auth.exception.domain_error import AvatarStorageError
 from app.module.auth.schema.auth_schema import UserSchema
 from app.module.auth.service.quota_service import AccountQuotaService
 from app.module.companion.dependencies import (
@@ -790,7 +792,8 @@ class _MailImageSource:
     files are never embedded). The avatar is the portrait of whoever speaks in
     the conversation now: a preset librarian's own portrait, a custom
     companion's first idle frame, or the archive's default avatar for the
-    plain assistant.
+    plain assistant. The user avatar is the run owner's own profile picture
+    (archive-tools-v49), never another account's.
     """
 
     def __init__(self, state: State, *, user_id: int, role: str) -> None:
@@ -901,6 +904,33 @@ class _MailImageSource:
             data=data,
             file_name="avatar",
             card={"kind": "avatar", "source": "default", "name": ""},
+        )
+
+    async def user_avatar(self) -> MailImageSource:
+        try:
+            async with self.database.user_session(self.user_id, self.role) as session:
+                avatar = await read_own_avatar(
+                    self.state, session, user_id=self.user_id, role=self.role
+                )
+        except AvatarStorageError:
+            raise MailImageError(
+                "The person's profile picture could not be read right now; try again "
+                "later or leave the image out."
+            ) from None
+        if avatar is None:
+            raise MailImageError("The person's account could not be read.")
+        if avatar.data is None:
+            # No profile picture: the person's name stands in for it as text.
+            return MailImageSource(
+                data=b"",
+                file_name="avatar",
+                card={"kind": "user_avatar", "user_id": self.user_id},
+                fallback_name=avatar.name,
+            )
+        return MailImageSource(
+            data=avatar.data,
+            file_name="avatar",
+            card={"kind": "user_avatar", "user_id": self.user_id, "version": avatar.version},
         )
 
 
@@ -1491,7 +1521,8 @@ def build_agent_service(
         # opens its own short owner-scoped sessions like the MCP Library.
         google=build_google_agent_service(state, user_id=user_id, role=role),
         # Inline images of HTML mail: the person's own library images and the
-        # speaker's portrait, read in short owner sessions (archive-tools-v48).
+        # speaker's portrait (archive-tools-v48), and the person's own profile
+        # picture (v49), read in short owner sessions.
         mail_images=MailImageService(
             _MailImageSource(state, user_id=user_id, role=role),
             svg_renderer=_SvgRenderer(),

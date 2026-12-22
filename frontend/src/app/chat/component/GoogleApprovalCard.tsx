@@ -17,6 +17,8 @@ import {
   type MailSummary,
   type SendPreview,
   type TrashPreview,
+  fallbackNames,
+  withFallbackNames,
   withInlineSources,
 } from "../google-approval";
 import { useInlineImageSources } from "./useInlineImageSources";
@@ -314,11 +316,14 @@ function InlineImages({
   readonly totalBytes: number;
 }) {
   const { t, tp, formatBytes } = useI18n();
+  const attached = images.filter((image) => !image.nameFallback).length;
   return (
     <div className="chat-google__images">
-      <p className="chat-approval__label">
-        {tp("chat.approval.google.inlineImages", images.length, { size: formatBytes(totalBytes) })}
-      </p>
+      {attached > 0 ? (
+        <p className="chat-approval__label">
+          {tp("chat.approval.google.inlineImages", attached, { size: formatBytes(totalBytes) })}
+        </p>
+      ) : null}
       <ul className="chat-google__image-list">
         {images.map((image, index) => {
           let name = image.name;
@@ -326,6 +331,23 @@ function InlineImages({
             name = image.name
               ? t("chat.approval.google.inlineAvatarOf", { name: image.name })
               : t("chat.approval.google.inlineAvatarDefault");
+          } else if (image.kind === "user_avatar") {
+            name = t("chat.approval.google.inlineUserAvatar");
+          }
+          if (image.nameFallback) {
+            return (
+              <li key={`${image.kind}-${index}`} className="chat-google__image">
+                <span className="chat-google__image-blank" aria-hidden="true">
+                  <Icon name="info" size={14} />
+                </span>
+                <span className="chat-google__image-text">
+                  <span className="chat-google__image-name">{name}</span>
+                  <span className="chat-google__image-size">
+                    {t("chat.approval.google.inlineUserAvatarFallback", { name: image.name })}
+                  </span>
+                </span>
+              </li>
+            );
           }
           return (
             <li key={`${image.kind}-${index}`} className="chat-google__image">
@@ -380,11 +402,12 @@ function HtmlBody({
 }) {
   const { t } = useI18n();
   const sources = useInlineImageSources(images);
+  const named = withFallbackNames(html, fallbackNames(images));
   return (
     <>
       <div className="chat-google__html">
         <SandboxedFrame
-          content={sources === null ? html : withInlineSources(html, sources)}
+          content={sources === null ? named : withInlineSources(named, sources)}
           kind="html"
           fileName={name}
           className="chat-google__frame"

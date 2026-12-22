@@ -8,6 +8,8 @@ import {
   isGoogleApproval,
   readGooglePreview,
   type ContactPreview,
+  fallbackNames,
+  withFallbackNames,
   withInlineSources,
 } from "./google-approval";
 
@@ -65,6 +67,34 @@ describe("readGooglePreview", () => {
     });
     expect(preview.detail.inlineImages[1]?.placeholder).toBeNull();
     expect(preview.detail.inlineImages[1]).toMatchObject({ kind: "avatar", name: "Quill" });
+  });
+
+  test("reads the person's own avatar, and the name that stands in when there is none", () => {
+    const preview = readGooglePreview(
+      approval("gmail_send", {
+        mode: "google_action",
+        action: "gmail_send",
+        send_mode: "new",
+        to: ["a@example.com"],
+        subject: "Hi",
+        body: '<img src="archive:user-avatar">',
+        html: true,
+        inline_images: [
+          { kind: "user_avatar", user_id: 4, version: "0123abcd", placeholder: "archive:user-avatar", mime_type: "image/jpeg", width: 192, height: 192, size_bytes: 300 },
+          { kind: "user_avatar", user_id: 4, placeholder: "archive:user-avatar", fallback: "name", name: "Ann Lee" },
+        ],
+      }),
+    );
+    if (preview.detail?.kind !== "send") throw new Error("not a send");
+    const [withAvatar, withName] = preview.detail.inlineImages;
+    expect(withAvatar).toMatchObject({
+      kind: "user_avatar",
+      nameFallback: false,
+      previewUrl: "/api/v1/users/4/avatar?v=0123abcd",
+      sizeBytes: 300,
+    });
+    expect(withName).toMatchObject({ kind: "user_avatar", nameFallback: true, name: "Ann Lee", previewUrl: null });
+    expect(fallbackNames(preview.detail.inlineImages)).toEqual(new Map([["archive:user-avatar", "Ann Lee"]]));
   });
 
   test("reads a reply with its original message", () => {
@@ -254,5 +284,21 @@ describe("withInlineSources", () => {
       '<img src="archive:file/123"><img src="https://example.com/a.png"><img src="archive:file/7">' +
       "<p>archive:avatar</p>";
     expect(withInlineSources(html, sources)).toBe(html);
+  });
+});
+
+describe("withFallbackNames", () => {
+  test("replaces each user-avatar img with the escaped name, however it is quoted", () => {
+    const names = new Map([["archive:user-avatar", '<script>&"x\'']]);
+    const html =
+      '<p>Hi</p><img alt="a > b" src="archive:user-avatar"><IMG src=archive:user-avatar/>' +
+      '<img src="archive:file/3">';
+    const span = '<span style="font-weight:600">&lt;script&gt;&amp;&quot;x&#x27;</span>';
+    expect(withFallbackNames(html, names)).toBe(`<p>Hi</p>${span}${span}<img src="archive:file/3">`);
+  });
+
+  test("leaves the body alone when no name stands in", () => {
+    const html = '<img src="archive:user-avatar">';
+    expect(withFallbackNames(html, new Map())).toBe(html);
   });
 });

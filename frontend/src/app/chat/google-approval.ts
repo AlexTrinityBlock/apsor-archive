@@ -15,8 +15,11 @@
  * embeds, as ids and metadata only: a library file (shown through its owner
  * thumbnail) or the speaker's avatar (a preset librarian's portrait, a custom
  * companion's frame, or the archive's default avatar), each with the size it
- * has after compression.
+ * has after compression. From archive-tools-v49 the person's own profile
+ * picture (`kind: "user_avatar"`) may be embedded too; an account without
+ * one carries `fallback: "name"`, and the mail shows the name as text.
  */
+import { avatarSource } from "../component/user-avatar";
 import { getGetCompanionFrameUrl } from "../generated-apis-types/companions/companions";
 import { getGetFileThumbnailUrl } from "../generated-apis-types/files/files";
 import type { AgentApprovalSchema } from "../generated-apis-types/schemas";
@@ -66,11 +69,16 @@ export interface EventFields {
 export const DEFAULT_AVATAR_URL = "/icon-512.png";
 
 export interface InlineImage {
-  readonly kind: "file" | "avatar";
+  readonly kind: "file" | "avatar" | "user_avatar";
   /** The `archive:` source the HTML names it by, when the preview carries it. */
   readonly placeholder: string | null;
-  /** The file name, or the speaking librarian's name ("" for the default avatar). */
+  /**
+   * The file name, the speaking librarian's name ("" for the default avatar),
+   * or, for a person without a profile picture, the name shown instead ("" otherwise).
+   */
   readonly name: string;
+  /** No picture: the mail shows `name` as text in place of the image. */
+  readonly nameFallback: boolean;
   /** Where the card loads a preview of the picture; null when none can be shown. */
   readonly previewUrl: string | null;
   readonly mimeType: string;
@@ -211,12 +219,19 @@ function avatarUrl(value: JsonRecord): string | null {
   return DEFAULT_AVATAR_URL;
 }
 
+const INLINE_KINDS: ReadonlySet<unknown> = new Set(["file", "avatar", "user_avatar"]);
+
 function readInlineImage(value: unknown): InlineImage | null {
-  if (!isRecord(value) || (value.kind !== "avatar" && value.kind !== "file")) return null;
-  const kind = value.kind;
+  if (!isRecord(value) || !INLINE_KINDS.has(value.kind)) return null;
+  const kind = value.kind as InlineImage["kind"];
+  const nameFallback = kind === "user_avatar" && value.fallback === "name";
   let previewUrl: string | null = null;
   if (kind === "avatar") {
     previewUrl = avatarUrl(value);
+  } else if (kind === "user_avatar") {
+    previewUrl = nameFallback
+      ? null
+      : avatarSource(numberValue(value.user_id), stringValue(value.version));
   } else {
     const fileId = numberValue(value.file_id);
     previewUrl = fileId === null ? null : getGetFileThumbnailUrl(fileId);
@@ -225,6 +240,7 @@ function readInlineImage(value: unknown): InlineImage | null {
     kind,
     placeholder: text(value.placeholder),
     name: (kind === "file" ? text(value.file_name) : text(value.name)) ?? "",
+    nameFallback,
     previewUrl,
     mimeType: text(value.mime_type) ?? "",
     width: numberValue(value.width),
@@ -255,6 +271,79 @@ export function withInlineSources(html: string, sources: ReadonlyMap<string, str
     const source = sources.get(closing ? name.slice(0, -1) : name);
     return source === undefined ? match : `${prefix}"${source}"${closing}`;
   });
+}
+
+/** Where the `<img>` start tag at `start` ends; quoted values may hold `>`. */
+function tagEnd(html: string, start: number): number {
+  let quote = "";
+  for (let index = start; index < html.length; index += 1) {
+    const char = html.charAt(index);
+    if (quote) {
+      if (char === quote) quote = "";
+    } else if (char === '"' || char === "'") {
+      quote = char;
+    } else if (char === ">") {
+      return index + 1;
+    }
+  }
+  return -1;
+}
+
+/** Each `<img` start tag of the HTML, replaced by what `swap` returns for it. */
+function replaceImgTags(html: string, swap: (tag: string) => string): string {
+  const lower = html.toLowerCase();
+  let output = "";
+  let from = 0;
+  for (let start = lower.indexOf("<img", 0); start !== -1; start = lower.indexOf("<img", from)) {
+    const next = lower.charAt(start + 4);
+    const end = /[\s/>]/.test(next) ? tagEnd(html, start) : -1;
+    if (end === -1) {
+      output += html.slice(from, start + 4);
+      from = start + 4;
+      continue;
+    }
+    output += html.slice(from, start) + swap(html.slice(start, end));
+    from = end;
+  }
+  return output + html.slice(from);
+}
+const IMG_SRC = /\bsrc\s*=\s*("[^"]*"|'[^']*'|[^\s"'>]+)/gi;
+
+function escapeHtml(value: string): string {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#x27;");
+}
+
+/**
+ * The HTML body with every `<img>` whose only `src` is a placeholder that has
+ * no picture replaced by that name as bold, escaped text, exactly as the sent
+ * mail shows it (archive-tools-v49: a person without a profile picture).
+ */
+export function withFallbackNames(html: string, names: ReadonlyMap<string, string>): string {
+  if (names.size === 0) return html;
+  return replaceImgTags(html, (tag) => {
+    const sources = [...tag.matchAll(IMG_SRC)].map((match) => {
+      const raw = match[1] ?? "";
+      const value = unquoted(raw);
+      // An unquoted value may run into a self-closing slash.
+      return (value === raw && value.endsWith("/") ? value.slice(0, -1) : value).trim();
+    });
+    const name = sources.length === 1 ? names.get(sources[0] ?? "") : undefined;
+    return name === undefined ? tag : `<span style="font-weight:600">${escapeHtml(name)}</span>`;
+  });
+}
+
+/** The placeholders an HTML preview shows as a name, keyed by placeholder. */
+export function fallbackNames(images: readonly InlineImage[]): ReadonlyMap<string, string> {
+  return new Map(
+    images.flatMap((image) =>
+      image.nameFallback && image.placeholder ? [[image.placeholder, image.name] as const] : [],
+    ),
+  );
 }
 
 function readInlineImages(value: unknown): InlineImage[] {
