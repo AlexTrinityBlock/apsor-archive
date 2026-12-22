@@ -36,6 +36,7 @@ from app.module.agent.domain.mail_image_domain import (
     MailImageError,
     compress_avatar,
     compress_image,
+    count_sources,
     find_placeholders,
     light_color_scheme,
     name_fallback,
@@ -166,8 +167,11 @@ def test_placeholders_are_listed_once_in_order_and_rewritten_to_cid() -> None:
     )
     refs = find_placeholders(body, html=True)
     assert refs == [ImageRef("file", 7), ImageRef("avatar")]
-    rewritten = rewrite_sources(body, {"archive:file/7": "aa@apsor", "archive:avatar": "bb@apsor"})
-    assert rewritten.count('src="cid:aa@apsor"') == 2
+    assert count_sources(body, "archive:file/7") == 2
+    ids = {"archive:file/7": ["aa@apsor", "cc@apsor"], "archive:avatar": ["bb@apsor"]}
+    rewritten = rewrite_sources(body, ids)
+    # Each use gets its own Content-ID, in document order.
+    assert rewritten.index('src="cid:aa@apsor"') < rewritten.index('src="cid:cc@apsor"')
     assert "src='cid:bb@apsor'" in rewritten and "archive:" not in rewritten
     assert find_placeholders("<p>No pictures.</p>", html=True) == []
     assert find_placeholders("Plain text.", html=False) == []
@@ -299,7 +303,7 @@ def test_the_message_is_alternative_text_then_related_html_and_images() -> None:
 # -- through the agent ---------------------------------------------------------------
 
 
-def test_send_embeds_the_persons_images_once_and_the_card_shows_metadata(
+def test_send_attaches_each_use_and_the_card_shows_metadata(
     client: TestClient,
 ) -> None:
     workspace = connect(client)
@@ -325,7 +329,9 @@ def test_send_embeds_the_persons_images_once_and_the_card_shows_metadata(
     assert cards[0]["file_id"] == photo and cards[0]["file_name"] == "harbour.png"
     assert cards[0]["mime_type"] == "image/jpeg" and cards[0]["width"] == MAX_EDGE
     assert cards[1]["source"] == "preset" and cards[1]["preset_id"] == "vellum"
-    assert approval["preview"]["inline_bytes"] == sum(card["size_bytes"] for card in cards)
+    # The photo is used twice, so it is attached twice.
+    sizes = [cards[0]["size_bytes"], cards[0]["size_bytes"], cards[1]["size_bytes"]]
+    assert approval["preview"]["inline_bytes"] == sum(sizes)
     # Only ids and metadata are stored: no bytes or data URLs.
     stored = json.dumps(approval["preview"])
     assert "base64" not in stored and len(stored) < 20_000
@@ -336,14 +342,16 @@ def test_send_embeds_the_persons_images_once_and_the_card_shows_metadata(
     name, sent = workspace.calls[-1]
     assert name == "gmail_send"
     html, images = _images_of(_parse(sent["raw"]))
-    assert len(images) == 2
+    assert len(images) == 3
     content_ids = [str(part["Content-ID"]).strip("<>") for part in images]
-    assert len(set(content_ids)) == 2 and all(cid.endswith("@apsor") for cid in content_ids)
-    assert html.count(f'src="cid:{content_ids[0]}"') == 2
-    assert f'src="cid:{content_ids[1]}"' in html and "archive:" not in html
+    assert len(set(content_ids)) == 3 and all(cid.endswith("@apsor") for cid in content_ids)
+    # The Gmail app shows a second reference to one part as a broken image.
+    assert all(html.count(f'src="cid:{cid}"') == 1 for cid in content_ids)
+    assert "archive:" not in html
     assert LIGHT_COLOR_SCHEME in html
     assert images[0].get_filename() == "harbour.jpg"
-    assert [len(part.get_content()) for part in images] == [card["size_bytes"] for card in cards]
+    assert [len(part.get_content()) for part in images] == sizes
+    assert images[0].get_content() == images[1].get_content()
 
 
 def test_another_accounts_file_a_non_image_and_a_data_source_never_ask(

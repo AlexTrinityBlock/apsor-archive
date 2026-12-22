@@ -26,6 +26,7 @@ from app.module.agent.domain.mail_image_domain import (
     check_image_count,
     compress_avatar,
     compress_image,
+    count_sources,
     find_placeholders,
     name_fallback,
     new_content_id,
@@ -72,7 +73,7 @@ class MailImageService:
             return PreparedMail(body=body)
         images: list[GmailInlineImage] = []
         cards: list[Mapping[str, Any]] = []
-        content_ids: dict[str, str] = {}
+        content_ids: dict[str, list[str]] = {}
         names: dict[str, str] = {}
         total = 0
         for ref in refs:
@@ -95,21 +96,26 @@ class MailImageService:
             data = await self._rasterized(source) if source.svg else source.data
             compress = compress_avatar if ref.is_avatar else compress_image
             compressed = await asyncio.to_thread(compress, data)
-            total += len(compressed.data)
+            # One inline part per use: the Gmail app shows a second reference
+            # to the same part as a broken image until the mail is reopened.
+            uses = max(1, count_sources(body, ref.placeholder))
+            total += len(compressed.data) * uses
             if total > MAX_TOTAL_BYTES:
                 raise MailImageError(
                     f"The embedded images add up to more than {MAX_TOTAL_BYTES:,} bytes "
                     "after compression; embed fewer or smaller images."
                 )
-            content_id = new_content_id()
-            content_ids[ref.placeholder] = content_id
-            images.append(
+            ids = [new_content_id() for _ in range(uses)]
+            content_ids[ref.placeholder] = ids
+            filename = attachment_name(source.file_name, compressed.extension)
+            images.extend(
                 GmailInlineImage(
                     content_id=content_id,
                     data=compressed.data,
                     mime_type=compressed.mime_type,
-                    filename=attachment_name(source.file_name, compressed.extension),
+                    filename=filename,
                 )
+                for content_id in ids
             )
             cards.append(
                 {
@@ -121,7 +127,7 @@ class MailImageService:
                     "size_bytes": len(compressed.data),
                 }
             )
-        check_image_count(len(images))
+        check_image_count(len(content_ids))
         body = rewrite_sources(body, content_ids)
         for marker, text in names.items():
             body = body.replace(marker, text)
