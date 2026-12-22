@@ -8,9 +8,12 @@ import {
   isGoogleApproval,
   readGooglePreview,
   type ContactPreview,
+  type InlineImage,
   fallbackNames,
   withFallbackNames,
   withInlineSources,
+  BLANK_IMAGE,
+  previewSources,
 } from "./google-approval";
 
 function approval(toolName: string, preview: Record<string, unknown>): AgentApprovalSchema {
@@ -284,6 +287,23 @@ describe("withInlineSources", () => {
       '<img src="archive:file/123"><img src="https://example.com/a.png"><img src="archive:file/7">' +
       "<p>archive:avatar</p>";
     expect(withInlineSources(html, sources)).toBe(html);
+  });
+});
+
+describe("previewSources", () => {
+  const image = (placeholder: string | null) => ({ placeholder }) as unknown as InlineImage;
+
+  test("a picture still loading or that failed is blank, never a broken archive: source", () => {
+    const images = [image("archive:avatar"), image("archive:file/3"), image(null)];
+    expect([...previewSources(images, null)]).toEqual([
+      ["archive:avatar", BLANK_IMAGE],
+      ["archive:file/3", BLANK_IMAGE],
+    ]);
+    const loaded = new Map([["archive:avatar", "data:image/jpeg;base64,AAA"]]);
+    expect([...previewSources(images, loaded)]).toEqual([
+      ["archive:avatar", "data:image/jpeg;base64,AAA"],
+      ["archive:file/3", BLANK_IMAGE],
+    ]);
   });
 });
 
