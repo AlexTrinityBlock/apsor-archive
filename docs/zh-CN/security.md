@@ -313,7 +313,7 @@
     daemon 的 `default-address-pools` 使用其他范围，api 就不再信任 Caddy，所有
     访客又会共用 Caddy 的地址；请把该网段加入 `docker-compose.yml` 的
     `FORWARDED_ALLOW_IPS`。
-- 路径会拒绝遍历段、反斜杠、控制字符和过长的值。上传限制为 10 MB，
+- 路径会拒绝遍历段、反斜杠、控制字符和过长的值。上传限制为 100 MB，
   并受扩展名允许列表限制。
 - 来自文件和记忆的 HTML 通过 React 作为文本渲染。Agent Markdown
   使用 `skipHtml`；DOCX 预览在禁用脚本的沙箱中运行，PPTX 幻灯片则绘制到本地

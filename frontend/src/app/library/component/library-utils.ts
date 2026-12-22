@@ -33,7 +33,7 @@ export {
 } from "../../../lib/archive-file-types";
 
 /** Upload ceiling enforced by the API, mirrored here for a faster hint. */
-export const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
+export const MAX_UPLOAD_BYTES = 100 * 1024 * 1024;
 
 /** Text creation ceiling enforced by the API, mirrored here for a faster hint. */
 export const MAX_TEXT_BYTES = 2 * 1024 * 1024;

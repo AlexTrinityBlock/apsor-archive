@@ -43,8 +43,8 @@ from app.shared.byte_stream import (
 logger = logging.getLogger(__name__)
 
 # S3 requires every multipart part except the last to be at least 5 MiB. 8 MiB
-# keeps an upload at the default 10 MiB limit to two parts while bounding the
-# bytes buffered per in-flight upload to about one part.
+# keeps an upload at the default 100 MiB limit to thirteen parts while bounding
+# the bytes buffered per in-flight upload to about one part.
 MULTIPART_PART_BYTES: Final[int] = 8 * 1024 * 1024
 _CONTENT_RANGE = re.compile(r"^bytes (\d+)-(\d+)/(\d+)$")
 _UNSATISFIED_RANGE = re.compile(r"^bytes \*/(\d+)$")
