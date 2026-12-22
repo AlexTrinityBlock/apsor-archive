@@ -26,6 +26,7 @@ from app.infrastructure.cache.agent_run_bus import InMemoryRunEventBus
 from app.infrastructure.config.settings import REPOSITORY_ROOT
 from app.module.agent.domain.mail_image_domain import (
     AVATAR_EDGE,
+    LIGHT_COLOR_SCHEME,
     MAX_EDGE,
     MAX_INLINE_IMAGES,
     ImageRef,
@@ -33,6 +34,7 @@ from app.module.agent.domain.mail_image_domain import (
     compress_avatar,
     compress_image,
     find_placeholders,
+    light_color_scheme,
     name_fallback,
     replace_image_elements,
     rewrite_sources,
@@ -334,6 +336,7 @@ def test_send_embeds_the_persons_images_once_and_the_card_shows_metadata(
     assert len(set(content_ids)) == 2 and all(cid.endswith("@apsor") for cid in content_ids)
     assert html.count(f'src="cid:{content_ids[0]}"') == 2
     assert f'src="cid:{content_ids[1]}"' in html and "archive:" not in html
+    assert LIGHT_COLOR_SCHEME in html
     assert images[0].get_filename() == "harbour.jpg"
     assert [len(part.get_content()) for part in images] == [card["size_bytes"] for card in cards]
 
@@ -539,3 +542,29 @@ def test_the_persons_profile_picture_is_embedded_small(
     assert card["kind"] == "user_avatar" and "fallback" not in card
     assert card["user_id"] == root_account.user_id and card["version"] == version
     assert card["size_bytes"] == len(image.get_content())
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        (
+            '<html lang="en"><HEAD><title>t</title></HEAD><body>x</body></html>',
+            f'<html lang="en"><HEAD>{LIGHT_COLOR_SCHEME}<title>t</title></HEAD>'
+            "<body>x</body></html>",
+        ),
+        (
+            "<!DOCTYPE html><html><body>x</body></html>",
+            f"<!DOCTYPE html><html><head>{LIGHT_COLOR_SCHEME}</head><body>x</body></html>",
+        ),
+        ("<p>x</p>", f"{LIGHT_COLOR_SCHEME}<p>x</p>"),
+        (
+            '<head><meta name="color-scheme" content="light dark"></head>',
+            '<head><meta name="color-scheme" content="light dark"></head>',
+        ),
+    ],
+)
+def test_an_html_mail_is_declared_light_only(body: str, expected: str) -> None:
+    # Dark-mode clients (the Gmail app) otherwise invert the mail and its pictures.
+    assert light_color_scheme(body) == expected
+    # <header> is not <head>: a fragment that starts with one gets the prefix.
+    assert light_color_scheme("<header>x</header>") == f"{LIGHT_COLOR_SCHEME}<header>x</header>"

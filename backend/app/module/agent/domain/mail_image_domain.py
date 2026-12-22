@@ -337,6 +337,33 @@ def compress_avatar(source: BinarySource) -> CompressedImage:
     return _encode(picture, False, AVATAR_EDGE, JPEG_QUALITY)
 
 
+LIGHT_COLOR_SCHEME = (
+    '<meta name="color-scheme" content="light only">'
+    '<meta name="supported-color-schemes" content="light only">'
+    "<style>:root { color-scheme: light only; }</style>"
+)
+_HEAD_START = re.compile(r"<head\b[^>]*>", re.IGNORECASE)
+_HTML_START = re.compile(r"<html\b[^>]*>", re.IGNORECASE)
+
+
+def light_color_scheme(body: str) -> str:
+    """The HTML mail body declared light-only, so dark-mode clients keep its colours.
+
+    The declaration goes at the start of ``<head>``, in a new ``<head>`` right
+    after ``<html>``, or before everything else in a fragment. A body that
+    already says anything about ``color-scheme`` is left as it was written.
+    """
+    if "color-scheme" in body.lower():
+        return body
+    head = _HEAD_START.search(body)
+    if head is not None:
+        return body[: head.end()] + LIGHT_COLOR_SCHEME + body[head.end() :]
+    root = _HTML_START.search(body)
+    if root is not None:
+        return body[: root.end()] + f"<head>{LIGHT_COLOR_SCHEME}</head>" + body[root.end() :]
+    return LIGHT_COLOR_SCHEME + body
+
+
 def attachment_name(file_name: str, extension: str) -> str:
     """The inline part's file name: the original's stem with the sent extension."""
     stem = file_name.rsplit("/", 1)[-1].rsplit(".", 1)[0].strip() or "image"
@@ -349,6 +376,7 @@ __all__ = [
     "AVATAR_PLACEHOLDER",
     "FILE_PLACEHOLDER_PREFIX",
     "JPEG_QUALITY",
+    "LIGHT_COLOR_SCHEME",
     "MAX_EDGE",
     "MAX_IMAGE_BYTES",
     "MAX_INLINE_IMAGES",
@@ -363,6 +391,7 @@ __all__ = [
     "compress_avatar",
     "compress_image",
     "find_placeholders",
+    "light_color_scheme",
     "name_fallback",
     "new_content_id",
     "replace_image_elements",

@@ -803,7 +803,11 @@ progressive JPEG at quality 82, or as an optimized PNG when it has real
 transparency. Both avatars (`archive:avatar` and `archive:user-avatar`) are
 made smaller still: their long edge is at most 128 px, and they are always
 sent as a JPEG; a transparent portrait is flattened onto white first, because
-mobile mail clients mishandle a transparent PNG (about 5 KB). A picture over 1.5 MB is tried once more at 1,200 px and quality
+mobile mail clients mishandle a transparent PNG (about 5 KB). Every HTML mail is
+also declared light-only (`color-scheme: light only` as two `<meta>` tags and a
+`:root` style at the start of `<head>`, unless the body already mentions
+`color-scheme`), so a dark-mode client such as the Gmail app keeps its colours
+and does not invert its pictures. A picture over 1.5 MB is tried once more at 1,200 px and quality
 70 and refused if still too large; at most 10 pictures and 5 MB in total fit
 in one message. An SVG drawing is rasterized by the same sandboxed renderer
 `read_file` uses. The message goes out as `multipart/alternative` (a plain-text
