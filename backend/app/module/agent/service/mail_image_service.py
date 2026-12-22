@@ -19,6 +19,7 @@ from app.module.agent.domain.mail_image_domain import (
     ImageRef,
     MailImageError,
     attachment_name,
+    compress_avatar,
     compress_image,
     find_placeholders,
     new_content_id,
@@ -69,7 +70,8 @@ class MailImageService:
         for ref in refs:
             source = await self._read(ref, conversation_id)
             data = await self._rasterized(source) if source.svg else source.data
-            compressed = await asyncio.to_thread(compress_image, data)
+            compress = compress_avatar if ref.kind == "avatar" else compress_image
+            compressed = await asyncio.to_thread(compress, data)
             total += len(compressed.data)
             if total > MAX_TOTAL_BYTES:
                 raise MailImageError(
