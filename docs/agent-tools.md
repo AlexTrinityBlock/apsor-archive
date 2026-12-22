@@ -799,7 +799,8 @@ itself. A picture used more than once is attached once per use, each part with
 its own Content-ID, its own name (`-2`, `-3`, ...), and a short comment that
 makes its bytes differ (the pixels are the same), because the Gmail app shows a
 second reference to one inline part, or a later part identical to an earlier
-one, as a broken image until the mail is reopened; the 10-picture limit counts
+one, as a broken image until the mail is reopened (each part also carries a
+unique `X-Attachment-Id`, as Gmail's own inline parts do); the 10-picture limit counts
 distinct pictures, the 5 MB limit every attached part. Every picture is
 re-encoded before it is sent: EXIF orientation is applied, all metadata (EXIF,
 GPS, colour profile, comments) is dropped after converting to sRGB, the long
