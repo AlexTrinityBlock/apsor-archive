@@ -17,6 +17,7 @@ Google can be asked, and falls back to the arguments alone when it cannot.
 
 import logging
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any
 
 from pydantic import BaseModel
@@ -40,7 +41,11 @@ from app.module.agent.domain.google_tool_args import (
     GmailSendArgs,
     GmailTrashArgs,
 )
-from app.module.agent.domain.mail_image_domain import MailImageError, find_placeholders
+from app.module.agent.domain.mail_image_domain import (
+    MailImageError,
+    find_placeholders,
+    light_color_scheme,
+)
 from app.module.agent.domain.xml_domain import attributes, clipped_text, xml_text
 from app.module.agent.protocol.google_protocol import GoogleAgentToolsProtocol
 from app.module.agent.service.mail_image_service import MailImageService, PreparedMail
@@ -145,12 +150,21 @@ async def prepare_mail(
     mail_images: MailImageService | None,
     conversation_id: int | None,
 ) -> PreparedMail:
-    """The body with its inline images resolved; raises ``MailImageError``."""
+    """The body with its inline images resolved; raises ``MailImageError``.
+
+    An HTML body is also declared light-only (``light_color_scheme``), so a
+    dark-mode client such as the Gmail app does not invert its colours or its
+    pictures.
+    """
     if mail_images is None:
         if find_placeholders(body, html=html):
             raise MailImageError("Images cannot be embedded in this conversation.")
-        return PreparedMail(body=body)
-    return await mail_images.prepare(body, html=html, conversation_id=conversation_id)
+        prepared = PreparedMail(body=body)
+    else:
+        prepared = await mail_images.prepare(body, html=html, conversation_id=conversation_id)
+    if html:
+        prepared = replace(prepared, body=light_color_scheme(prepared.body))
+    return prepared
 
 
 def _image_values(prepared: PreparedMail) -> dict[str, object]:
