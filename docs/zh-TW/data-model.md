@@ -737,7 +737,7 @@ provider_error_notice：營運中斷紀錄
 
 ### `ingest_config`
 
-- **用途：** worker 設定的單例（`id = 1`）：`poll_seconds`（0.25 到 30）、`extract_workers`（1 到 8）、`max_inflight_jobs`（1 到 4）、`embedding_concurrency`（1 到 32）、`vision_description_language`，以及選用的 `vision_image_prompt` 與 `vision_document_prompt` 範本（NULL 代表使用內建預設）。
+- **用途：** worker 設定的單例（`id = 1`）：`poll_seconds`（0.25 到 30）、`extract_workers`（1 到 8）、`max_inflight_jobs`（1 到 4）、`embedding_concurrency`（1 到 32）、`vision_description_language`、`max_upload_bytes`（單一檔案上傳上限，1 MiB 到 1 GiB，預設 100 MiB；每次上傳、分享複製與網址下載都在開始時讀取它），以及選用的 `vision_image_prompt` 與 `vision_document_prompt` 範本（NULL 代表使用內建預設）。
 
 ### `file_index_config`
 

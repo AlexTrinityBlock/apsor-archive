@@ -56,6 +56,7 @@ import {
 } from "./library-utils";
 import type { LibraryItemInteractionProps } from "./library-item-props";
 import { FileThumb } from "./thumbnail/FileThumb";
+import { useUploadLimit } from "../hook/useUploadLimit";
 
 function dropEffectFor(
   kind: DragKind,
@@ -700,6 +701,7 @@ export function LibraryBoard({
   emptyState = null,
 }: LibraryBoardProps) {
   const { t, tp } = useI18n();
+  const uploadLimit = useUploadLimit();
   const [dragItems, setDragItems] = useState<readonly LibraryItemRef[] | null>(null);
   const [externalDrag, setExternalDrag] = useState(false);
   const [dropTarget, setDropTarget] = useState<string | null>(null);
@@ -992,7 +994,7 @@ export function LibraryBoard({
         <footer className="library-board__footer">
           <span>
             <Icon name="arrow-down" size={13} />
-            {t("library.board.footerUpload")}
+            {t("library.board.footerUpload", { limit: uploadLimit.label })}
           </span>
           <span className="library-board__footer-note">
             {t("library.board.footerBeforeAlt")}

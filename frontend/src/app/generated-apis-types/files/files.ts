@@ -45,7 +45,8 @@ import type {
   LibraryDeleteResultSchema,
   LibraryDeleteSchema,
   ListIngestJobsParams,
-  ReadFileParams
+  ReadFileParams,
+  UploadLimitSchema
 } from '../schemas';
 
 import { apiFetch } from '../../../apis/fetch-client';
@@ -1076,7 +1077,110 @@ export const useCreateTextFileAsync = <TError = HTTPValidationError,
       > => {
       return useMutation(getCreateTextFileAsyncMutationOptions(options), queryClient);
     }
-    export const getDeleteFileUrl = (fileId: number,) => {
+    export const getGetUploadLimitUrl = () => {
+
+
+
+
+  return `/api/v1/files/upload-limit`
+}
+
+/**
+ * Return the per-file upload limit, for the client's pre-check and copy.
+ *
+ * Root sets it in Settings; every signed-in account uploads under it.
+ * @summary Get Upload Limit Route
+ */
+export const getUploadLimit = async ( options?: Parameters<typeof apiFetch>[1]): Promise<UploadLimitSchema> => {
+
+  return apiFetch<UploadLimitSchema>(getGetUploadLimitUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetUploadLimitQueryKey = () => {
+    return [
+    `/api/v1/files/upload-limit`
+    ] as const;
+    }
+
+
+export const getGetUploadLimitQueryOptions = <TData = Awaited<ReturnType<typeof getUploadLimit>>, TError = unknown>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getUploadLimit>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetUploadLimitQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getUploadLimit>>> = ({ signal }) => getUploadLimit({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getUploadLimit>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetUploadLimitQueryResult = NonNullable<Awaited<ReturnType<typeof getUploadLimit>>>
+export type GetUploadLimitQueryError = unknown
+
+
+export function useGetUploadLimit<TData = Awaited<ReturnType<typeof getUploadLimit>>, TError = unknown>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getUploadLimit>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getUploadLimit>>,
+          TError,
+          Awaited<ReturnType<typeof getUploadLimit>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetUploadLimit<TData = Awaited<ReturnType<typeof getUploadLimit>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getUploadLimit>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getUploadLimit>>,
+          TError,
+          Awaited<ReturnType<typeof getUploadLimit>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetUploadLimit<TData = Awaited<ReturnType<typeof getUploadLimit>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getUploadLimit>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Get Upload Limit Route
+ */
+
+export function useGetUploadLimit<TData = Awaited<ReturnType<typeof getUploadLimit>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getUploadLimit>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetUploadLimitQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export const getDeleteFileUrl = (fileId: number,) => {
 
 
 

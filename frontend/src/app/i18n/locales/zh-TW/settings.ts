@@ -165,6 +165,14 @@ export const settings = {
     groupVisionTitle: "視覺擷取",
     groupVisionDescription:
       "獨立影像與內嵌影像會使用下列語言產生視覺描述；掃描頁面則保留簡要的版面說明。",
+    groupUploadSlot: "群組 03",
+    groupUploadTitle: "上傳",
+    groupUploadDescription:
+      "每個帳號單次上傳的最大檔案大小，適用於檔案庫與聊天上傳、從分享複製，以及網址下載。變更會套用於下一次上傳。",
+    fieldUploadLimitLabel: "每個檔案的上傳上限",
+    fieldUploadLimitUnit: "MB",
+    fieldUploadLimitHint:
+      "以整數 MB 為單位，1 到 1,024。伺服器前方的反向代理或通道可能自行拒絕過大的請求內容；例如 Cloudflare 免費方案會拒絕超過 100 MB 的請求內容。",
     fieldPollSecondsLabel: "輪詢秒數",
     fieldPollSecondsUnit: "秒",
     fieldPollSecondsHint: "兩次領取資料庫工作之間的閒置等待時間。",

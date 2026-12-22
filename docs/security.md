@@ -194,7 +194,7 @@
   is pinned to the vetted address, TLS verifies the host name, proxy variables
   are ignored, and redirects are followed by hand (at most 5, each hop vetted
   again, never from `https` to `http`). The body is capped by
-  `APSOR_URL_DOWNLOAD_MAX_BYTES` and the upload limit, partial objects are
+  `APSOR_URL_DOWNLOAD_MAX_BYTES` and the per-file upload limit, partial objects are
   deleted when a download stops, and logs carry only the scheme and host of a
   URL, never its path or query.
 - **MCP servers are a per-account private resource.** Each account's remote
@@ -421,8 +421,9 @@
     no longer trusts Caddy and every visitor shares Caddy's address again; add
     that pool to `FORWARDED_ALLOW_IPS` in `docker-compose.yml`.
 - Paths reject traversal segments, backslashes, control characters, and
-  over-long values. Uploads are capped at 100 MB and restricted to an extension
-  allowlist.
+  over-long values. Uploads are capped at the per-file upload limit root sets in
+  Settings (`ingest_config.max_upload_bytes`, 100 MB by default, 1 MB to 1 GB),
+  enforced while streaming, and restricted to an extension allowlist.
 - HTML from files and memories is rendered as text through React. Agent Markdown
   uses `skipHtml`; DOCX previews run in a script-disabled sandbox and PPTX slides
   render to a local canvas. The UI never uses `dangerouslySetInnerHTML`.

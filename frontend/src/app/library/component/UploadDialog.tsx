@@ -18,7 +18,6 @@ import { LibraryDialog } from "./LibraryDialog";
 import {
   ACCEPTED_FILE_TYPES,
   MAX_TEXT_BYTES,
-  MAX_UPLOAD_BYTES,
   isAcceptedFileName,
   isSafeUploadName,
   joinArchivePath,
@@ -30,6 +29,7 @@ import {
   type IngestRunFailure,
   type IngestRunPhase,
 } from "../hook/useIngestRun";
+import { isOverUploadLimit, useUploadLimit } from "../hook/useUploadLimit";
 
 type IntakeTab = "upload" | "text";
 
@@ -234,6 +234,7 @@ function UploadTabPanel({
   onCancel,
 }: UploadTabPanelProps) {
   const { t, formatBytes } = useI18n();
+  const uploadLimit = useUploadLimit();
   return (
     <div role="tabpanel" id={uploadPanelId} aria-labelledby={uploadTabId}>
       <form className="library-form" onSubmit={onSubmit}>
@@ -255,7 +256,7 @@ function UploadTabPanel({
             data-autofocus
           />
           <span className="library-field__hint">
-            {t("library.upload.fileHint")}
+            {t("library.upload.fileHint", { limit: uploadLimit.label })}
           </span>
         </label>
 
@@ -440,6 +441,7 @@ export function UploadDialog({
   onUploaded,
 }: UploadDialogProps) {
   const { t, tp } = useI18n();
+  const uploadLimit = useUploadLimit();
   const baseId = useId();
   const uploadFileId = `${baseId}-upload-file`;
   const textFileNameId = `${baseId}-text-file-name`;
@@ -493,8 +495,10 @@ export function UploadDialog({
         problems.push(t("library.upload.errorTypeName", { name: file.name }));
         continue;
       }
-      if (file.size > MAX_UPLOAD_BYTES) {
-        problems.push(t("library.upload.errorTooLargeName", { name: file.name }));
+      if (isOverUploadLimit(file.size, uploadLimit.bytes)) {
+        problems.push(
+          t("library.upload.errorTooLargeName", { name: file.name, limit: uploadLimit.label }),
+        );
         continue;
       }
       accepted.push(file);

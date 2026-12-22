@@ -8,6 +8,7 @@ import { useToast } from "../../component/Toast";
 import {
   getGetAgentSettingsQueryKey,
   getGetIngestSettingsQueryKey,
+  getGetUploadLimitQueryKey,
   useGetAgentSettings,
   useGetIngestSettings,
   useResetAgentSettings,
@@ -166,6 +167,8 @@ export function IngestRuntimeSettingsPanel() {
       queryKey: getGetIngestSettingsQueryKey(),
       refetchType: "active",
     });
+    // The Library's pre-check and copy read the upload limit separately.
+    await queryClient.invalidateQueries({ queryKey: getGetUploadLimitQueryKey() });
   };
 
   const updateSettings = useUpdateIngestSettings({

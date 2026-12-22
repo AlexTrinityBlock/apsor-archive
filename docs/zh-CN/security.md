@@ -146,7 +146,7 @@
   且每个解析出的地址都必须是公开的（下载没有家庭网络允许列表），连接固定在已审核的
   地址上，TLS 会验证主机名，proxy 变量会被忽略，重定向以手动跟随（最多 5 次，
   每一跳都重新审核，绝不从 `https` 重定向到 `http`）。内容受 `APSOR_URL_DOWNLOAD_MAX_BYTES`
-  与上传上限限制，下载停止时会删除部分对象，日志只记录网址的协议与主机，绝不记录
+  与单个文件上传上限限制，下载停止时会删除部分对象，日志只记录网址的协议与主机，绝不记录
   其路径或查询字符串。
 - **MCP 服务器是各账号私有的资源。** 每个账号的远程 MCP 服务器
   （`mcp_server`、`mcp_server_tool`）在 RLS 下只有所有者可见，标头值以与供应商
@@ -313,8 +313,9 @@
     daemon 的 `default-address-pools` 使用其他范围，api 就不再信任 Caddy，所有
     访客又会共用 Caddy 的地址；请把该网段加入 `docker-compose.yml` 的
     `FORWARDED_ALLOW_IPS`。
-- 路径会拒绝遍历段、反斜杠、控制字符和过长的值。上传限制为 100 MB，
-  并受扩展名允许列表限制。
+- 路径会拒绝遍历段、反斜杠、控制字符和过长的值。上传限制为 root 在设置中
+  设定的单个文件上传上限（`ingest_config.max_upload_bytes`，默认 100 MB，1 MB 到 1 GB），
+  在流式传输时强制执行，并受扩展名允许列表限制。
 - 来自文件和记忆的 HTML 通过 React 作为文本渲染。Agent Markdown
   使用 `skipHtml`；DOCX 预览在禁用脚本的沙箱中运行，PPTX 幻灯片则绘制到本地
 canvas。UI 从不使用

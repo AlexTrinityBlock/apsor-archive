@@ -31,7 +31,7 @@ Say account number 42 uploads `kyoto.pdf` (a 12-page itinerary) into `/Trips/202
 
 ### 1. Upload
 
-1. The API validates and normalizes the path (see [Safety](#safety)) and **streams** the bytes straight into storage under a fresh key such as `users/42/files/ab/3f9c...e1.pdf`, counting size and SHA-256 on the way. An upload larger than the limit (default 100 MiB, `max_upload_bytes`) is stopped at the first byte over it and answered with `413`.
+1. The API validates and normalizes the path (see [Safety](#safety)) and **streams** the bytes straight into storage under a fresh key such as `users/42/files/ab/3f9c...e1.pdf`, counting size and SHA-256 on the way. An upload larger than the limit (`ingest_config.max_upload_bytes`, default 100 MiB, set by root in Settings and read when the upload starts) is stopped at the first byte over it and answered with `413`.
 2. It inserts one `file_ingest_job` row (the durable queue) that remembers the path, the storage key, and the backend. The request is answered with `202`; nothing is searchable yet.
 3. The dedicated worker picks the job up, copies the object to a private temporary file for the parsers, and extracts the text.
 4. The worker then writes, as a **staged** (not yet visible) version:

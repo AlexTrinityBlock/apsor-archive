@@ -21,14 +21,13 @@ from fastapi import (
 )
 from fastapi.responses import StreamingResponse
 
-from app.infrastructure.config.settings import Settings
 from app.module.knowledge.dependencies import (
-    get_app_settings,
     get_chat_upload_service,
     get_file_service,
     get_ingest_job_service,
     get_trash_service,
     get_upload_file_service,
+    get_upload_limit,
 )
 from app.module.knowledge.domain.thumbnail_domain import thumbnail_version
 from app.module.knowledge.exception.domain_error import FileRangeNotSatisfiableError
@@ -49,6 +48,7 @@ from app.module.knowledge.schema.file_schema import (
     LibraryDeleteResultSchema,
     LibraryDeleteSchema,
 )
+from app.module.knowledge.schema.ingest_settings_schema import UploadLimitSchema
 from app.module.knowledge.service.chat_upload_service import ChatUploadService
 from app.module.knowledge.service.file_service import FileOriginal, FileService
 from app.module.knowledge.service.ingest_job_service import IngestJobService
@@ -178,7 +178,6 @@ async def upload_file(
     file: Annotated[UploadFile, File()],
     occurred_at: Annotated[datetime | None, Form()] = None,
     file_service: FileService = Depends(get_upload_file_service),
-    settings: Settings = Depends(get_app_settings),
 ) -> FileSchema:
     """Upload one file and extract it inside the API request.
 
@@ -190,7 +189,7 @@ async def upload_file(
     # that file, and streamed into storage; it is never buffered whole.
     return await file_service.ingest_upload(
         path=path,
-        chunks=upload_chunks(file, settings.max_upload_bytes),
+        chunks=upload_chunks(file, file_service.max_upload_bytes),
         content_type=file.content_type,
         occurred_at=occurred_at,
     )
@@ -225,7 +224,6 @@ async def upload_file_async(
     file: Annotated[UploadFile, File()],
     occurred_at: Annotated[datetime | None, Form()] = None,
     ingest_job_service: IngestJobService = Depends(get_ingest_job_service),
-    settings: Settings = Depends(get_app_settings),
 ) -> IngestJobSchema:
     """Store one upload and return immediately with a durable job.
 
@@ -236,7 +234,7 @@ async def upload_file_async(
     # and never buffered whole; the limit is enforced while streaming.
     return await ingest_job_service.enqueue_upload_stream(
         path=path,
-        chunks=upload_chunks(file, settings.max_upload_bytes),
+        chunks=upload_chunks(file, ingest_job_service.file_service.max_upload_bytes),
         content_type=file.content_type,
         occurred_at=occurred_at,
     )
@@ -269,7 +267,6 @@ async def create_text_file_async(
 async def upload_chat_file(
     file: Annotated[UploadFile, File()],
     service: ChatUploadService = Depends(get_chat_upload_service),
-    settings: Settings = Depends(get_app_settings),
 ) -> ChatUploadSchema:
     """Save one chat-composer upload in the chat-upload folder and queue its ingest.
 
@@ -280,9 +277,24 @@ async def upload_chat_file(
     """
     return await service.upload(
         file_name=file.filename,
-        chunks=upload_chunks(file, settings.max_upload_bytes),
+        chunks=upload_chunks(file, service.file_service.max_upload_bytes),
         content_type=file.content_type,
     )
+
+
+@router.get(
+    "/upload-limit",
+    response_model=UploadLimitSchema,
+    operation_id="getUploadLimit",
+)
+async def get_upload_limit_route(
+    max_upload_bytes: int = Depends(get_upload_limit),
+) -> UploadLimitSchema:
+    """Return the per-file upload limit, for the client's pre-check and copy.
+
+    Root sets it in Settings; every signed-in account uploads under it.
+    """
+    return UploadLimitSchema(max_upload_bytes=max_upload_bytes)
 
 
 @router.get(

@@ -66,6 +66,7 @@ ACCESS = "/api/v1/agent/librarian-access"
 APPROVALS = "/api/v1/agent/approvals"
 PUBLIC = ipaddress.ip_address("93.184.216.34")
 CHUNK = 64 * 1024
+MIB = 1024 * 1024
 
 Handler = Callable[[httpx2.Request], httpx2.Response]
 
@@ -536,9 +537,27 @@ def test_a_lost_lease_is_requeued_and_fails_after_the_last_attempt(
 
 def test_the_byte_cap_never_exceeds_the_upload_limit(client: TestClient) -> None:
     settings = client.app.state.settings  # type: ignore[attr-defined]
-    assert url_download_limit(settings) == min(
-        settings.url_download_max_bytes, settings.max_upload_bytes
-    )
+    for upload_limit in (MIB, settings.url_download_max_bytes * 2):
+        assert url_download_limit(settings, upload_limit) == min(
+            settings.url_download_max_bytes, upload_limit
+        )
+
+
+def test_the_worker_caps_each_attempt_at_the_stored_upload_limit(
+    client: TestClient, root_account: UserClient, owner_engine: Engine
+) -> None:
+    current = client.get("/api/v1/settings/ingest").json()["config"]
+    lowered = client.put("/api/v1/settings/ingest", json={**current, "max_upload_bytes": MIB})
+    assert lowered.status_code == 200, lowered.text
+    # The worker keeps its environment download cap; the upload limit stored
+    # now is read when the attempt starts.
+    worker = _worker(client, lambda request: _text_body(b"y" * (MIB + 1)))
+    assert worker.max_bytes > MIB
+    queued = _queue(client, root_account.user_id, "https://example.com/over.txt")
+    _run(client, worker)
+    failed = _get(client, queued.id)
+    assert failed["status"] == "failed" and failed["error_code"] == "url_download_too_large"
+    assert _row(owner_engine, queued.id)["storage_key"] is None
 
 
 # --- API -----------------------------------------------------------------------------------

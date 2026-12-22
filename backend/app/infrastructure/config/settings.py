@@ -134,7 +134,9 @@ class Settings(BaseSettings):
     s3_addressing_style: Literal["path", "virtual"] = "path"
     s3_create_bucket: bool = False
 
-    max_upload_bytes: int = 100 * 1024 * 1024
+    # Only the seed of a fresh ``ingest_config`` row and the fallback while no
+    # row exists: root edits the effective per-file upload limit in Settings.
+    max_upload_bytes: int = Field(default=100 * 1024 * 1024, ge=1024 * 1024, le=1024 * 1024 * 1024)
     max_text_bytes: int = 2 * 1024 * 1024
     # Every text is cut into 256-character windows (stride 224), so the ceiling
     # must admit the largest text upload: a 2 MiB text file is about 9,400
@@ -198,8 +200,9 @@ class Settings(BaseSettings):
     agent_code_max_chars: int = Field(default=100_000, ge=1_000, le=1_000_000)
     # URL downloads (the agent's download_url tool). The dedicated worker holds
     # the HTTP connection, streams the body into storage, and hands it to an
-    # ordinary ingest job. A download is also capped by ``max_upload_bytes``,
-    # because the ingest job refuses anything larger.
+    # ordinary ingest job. A download is also capped by the effective
+    # upload limit (``ingest_config.max_upload_bytes``), because the ingest job
+    # refuses anything larger.
     url_download_max_bytes: int = Field(default=1024 * 1024 * 1024, ge=1)
     url_download_connect_timeout_seconds: float = Field(default=15.0, gt=0, le=300)
     # The longest silence between two received chunks.

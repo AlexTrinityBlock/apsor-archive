@@ -458,7 +458,7 @@ already running keeps the snapshot it started with.
 
 The read body is `{config, defaults, source, updated_at}`. `source` is
 `default` only when the service created or repaired the row; a stored row
-returns `database`. `PUT` requires all seven fields and uses `extra=forbid`, so it
+returns `database`. `PUT` requires all six fields and uses `extra=forbid`, so it
 is a full replacement.
 
 | Field | Default | Constraint |
@@ -468,6 +468,17 @@ is a full replacement.
 | `max_inflight_jobs` | 2 | 1–4 |
 | `embedding_concurrency` | 6 | 1–32 |
 | `vision_description_language` | `English` | 1–80 characters after trimming; no control characters |
+| `max_upload_bytes` | 104857600 (100 MiB) | 1048576–1073741824 (1 MiB–1 GiB) |
+
+`max_upload_bytes` is the per-file upload limit. Unlike the worker knobs it is
+read when each upload starts, by both processes: `build_file_service` takes it
+from the given runtime snapshot or reads the row in the caller's session
+(`load_upload_limit`, never creating the row), and the URL download worker reads
+it per attempt, capped by `APSOR_URL_DOWNLOAD_MAX_BYTES`. A rejected upload is
+`413 file_too_large` with the limit in effect. `GET /api/v1/files/upload-limit`
+(`getUploadLimit`, any signed-in account) returns `{max_upload_bytes}` for the
+client's pre-check and copy. `APSOR_MAX_UPLOAD_BYTES` seeds a fresh row and is
+the fallback while none exists.
 
 Environment values seed a fresh installation and remain the fallback when the
 row is absent. File chunk sizes are the separate `file_index_config` profile
@@ -1673,7 +1684,7 @@ persisting the new bytes delete the newly written storage object.
 | `file_not_found` | 404 | File id is missing, deleted, or not current |
 | `folder_copy_too_large` | 422 | Folder copy exceeds 300 files or 256 MiB |
 | `unsupported_file_type` | 422 | Upload extension is outside the allowlist |
-| `file_too_large` | 413 | Upload exceeds 100 MB, or text creation exceeds 2 MB |
+| `file_too_large` | 413 | Upload exceeds the per-file upload limit (`ingest_config.max_upload_bytes`, 100 MB by default), or text creation exceeds 2 MB |
 | `empty_content` | 422 | Text-only copy has no reconstructable content |
 
 ## Viewer content

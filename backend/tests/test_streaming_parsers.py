@@ -202,6 +202,8 @@ def test_worker_reports_a_missing_payload(client: TestClient, spool_dir: Path) -
 
 @pytest.fixture
 def settings(settings: Any) -> Any:
+    # The fresh test database has no ``ingest_config`` row, so this
+    # environment value is the effective upload limit.
     return settings.model_copy(update={"max_upload_bytes": 2 * 1024 * 1024})
 
 
