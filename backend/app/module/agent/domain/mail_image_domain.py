@@ -15,6 +15,9 @@ of first use; ``rewrite_sources`` replaces each placeholder with its
 (callers run it in a worker thread): EXIF orientation applied, every piece of
 metadata dropped, the long edge at most ``MAX_EDGE`` pixels (never
 upscaled), JPEG unless the picture has real transparency, then PNG.
+``compress_avatar`` is the smaller encode for the ``archive:avatar`` portrait:
+at most ``AVATAR_EDGE`` pixels and, when transparent, a 256-colour PNG, so a
+signature-sized portrait stays a few kilobytes.
 """
 
 import re
@@ -38,6 +41,10 @@ MAX_SOURCE_BYTES = 40 * 1024 * 1024
 MAX_SOURCE_PIXELS = 40_000_000
 MAX_EDGE = 1600
 JPEG_QUALITY = 82
+# The portrait is shown signature-sized; this keeps it sharp at twice that.
+AVATAR_EDGE = 192
+AVATAR_COLOURS = 256
+
 # The one smaller try when the first encode is over MAX_IMAGE_BYTES.
 RETRY_EDGE = 1200
 RETRY_JPEG_QUALITY = 70
@@ -263,6 +270,29 @@ def compress_image(source: BinarySource) -> CompressedImage:
     return compressed
 
 
+def compress_avatar(source: BinarySource) -> CompressedImage:
+    """Re-encode the speaker's portrait small; blocking (run it in a worker thread).
+
+    The long edge is at most ``AVATAR_EDGE`` pixels. A transparent portrait
+    becomes a palette PNG of ``AVATAR_COLOURS`` colours with its alpha kept
+    (about a quarter of a full-colour PNG); an opaque one a JPEG as usual.
+    """
+    picture, transparent = _decode(source)
+    if not transparent:
+        return _encode(picture, transparent, AVATAR_EDGE, JPEG_QUALITY)
+    candidate = picture.copy()
+    candidate.thumbnail((AVATAR_EDGE, AVATAR_EDGE), Image.Resampling.LANCZOS)
+    palette = candidate.quantize(AVATAR_COLOURS, method=Image.Quantize.FASTOCTREE)
+    output = BytesIO()
+    palette.save(output, format="PNG", optimize=True)
+    return CompressedImage(
+        data=output.getvalue(),
+        mime_type="image/png",
+        width=candidate.width,
+        height=candidate.height,
+    )
+
+
 def attachment_name(file_name: str, extension: str) -> str:
     """The inline part's file name: the original's stem with the sent extension."""
     stem = file_name.rsplit("/", 1)[-1].rsplit(".", 1)[0].strip() or "image"
@@ -271,6 +301,7 @@ def attachment_name(file_name: str, extension: str) -> str:
 
 
 __all__ = [
+    "AVATAR_EDGE",
     "AVATAR_PLACEHOLDER",
     "FILE_PLACEHOLDER_PREFIX",
     "JPEG_QUALITY",
@@ -283,6 +314,7 @@ __all__ = [
     "ImageRef",
     "MailImageError",
     "attachment_name",
+    "compress_avatar",
     "compress_image",
     "find_placeholders",
     "new_content_id",

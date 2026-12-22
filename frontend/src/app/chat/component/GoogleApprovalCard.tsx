@@ -17,7 +17,9 @@ import {
   type MailSummary,
   type SendPreview,
   type TrashPreview,
+  withInlineSources,
 } from "../google-approval";
+import { useInlineImageSources } from "./useInlineImageSources";
 import {
   ApprovalBadge,
   ApprovalNotice,
@@ -246,7 +248,13 @@ function SendBody({ preview }: { readonly preview: SendPreview }) {
   if (!body) {
     bodyView = <p className="chat-approval__count">{t("chat.approval.google.emptyBody")}</p>;
   } else if (preview.html && draft === null) {
-    bodyView = <HtmlBody html={body} name={subject ?? t("chat.approval.google.body")} />;
+    bodyView = (
+      <HtmlBody
+        html={body}
+        images={preview.inlineImages}
+        name={subject ?? t("chat.approval.google.body")}
+      />
+    );
   } else {
     bodyView = (
       <pre className="chat-approval__arguments chat-google__body" tabIndex={0}>
@@ -357,16 +365,26 @@ function InlineImages({
 
 /**
  * An HTML mail body rendered as it will look, in the viewer's sandboxed frame
- * (no scripts reach the app, nothing is fetched, so remote images stay blank),
+ * (no scripts reach the app, nothing is fetched, so remote images stay blank;
+ * the embedded archive pictures are shown from the card's own previews),
  * with the exact source one click away: hidden markup still shows there.
  */
-function HtmlBody({ html, name }: { readonly html: string; readonly name: string }) {
+function HtmlBody({
+  html,
+  images,
+  name,
+}: {
+  readonly html: string;
+  readonly images: readonly InlineImage[];
+  readonly name: string;
+}) {
   const { t } = useI18n();
+  const sources = useInlineImageSources(images);
   return (
     <>
       <div className="chat-google__html">
         <SandboxedFrame
-          content={html}
+          content={sources === null ? html : withInlineSources(html, sources)}
           kind="html"
           fileName={name}
           className="chat-google__frame"
