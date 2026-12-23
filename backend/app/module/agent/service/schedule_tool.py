@@ -5,8 +5,8 @@ presets, the time zone check, the field limits, and the per-account limit are
 the same as on the Schedules page. Two rules are decided here from the run
 row, never from a model argument:
 
-* a run a schedule started (``agent_run.origin = 'schedule'``) may list
-  schedules but never create, change, or delete one, so a schedule cannot
+* a run a schedule started (``agent_run.origin = 'schedule'``) may list and
+  read schedules but never create, change, or delete one, so a schedule cannot
   multiply itself;
 * a new schedule without ``time_zone`` takes the browser zone stored on the
   run's message, else the deployment's zone.
@@ -53,14 +53,16 @@ from app.module.agent.schema.schedule_schema import (
 from app.module.agent.service.schedule_service import days_to_mask, mask_to_days
 
 SCHEDULES_PAGE = "/schedules"
-# A listed schedule's content is clipped to this; create and update show it whole.
+# A listed schedule's content is clipped to this; get, create, and update show it whole.
 LIST_CONTENT_CHARS = 600
 # Tool argument names for the API's field names, in error messages.
 _ARGUMENT_NAMES = {"name": "title", "instruction": "content"}
 
 LIST_NOTE = (
     f"The person sees and edits these on the Schedules page ({SCHEDULES_PAGE}); each "
-    "schedule runs in its own conversation. Change one with action update and its id."
+    "schedule runs in its own conversation. Change one with action update and its id. "
+    "A clipped content ends in <truncated/>: action get with its id shows it whole; "
+    "read it whole before an update of content, which replaces it."
 )
 SAVED_NOTE = (
     "It is on the Schedules page ({page}), where the person can run, pause, edit, or "
@@ -93,7 +95,7 @@ def _service(services: AgentToolServices) -> ScheduleToolServiceProtocol:
 async def _run_context(
     schedules: ScheduleToolServiceProtocol, services: AgentToolServices, run_id: int | None
 ) -> _RunContext:
-    """Read the run row: a schedule's run may only list; a missing run fails closed."""
+    """Read the run row: a schedule's run may only read; a missing run fails closed."""
     fallback = services.server_timezone if valid_time_zone(services.server_timezone) else "UTC"
     if run_id is None:
         return _RunContext(may_write=True, time_zone=fallback)
@@ -188,6 +190,11 @@ async def run_manage_schedule(
     context = await _run_context(schedules, services, run_id)
     if args.action == "list":
         return _list_result(await schedules.list())
+    if args.action == "get":
+        assert args.schedule_id is not None
+        found = await schedules.get(args.schedule_id)
+        content = f"<schedule_read>{_schedule_element(found)}</schedule_read>"
+        return content, {"action": "get", "schedule_id": found.id}, None
     if not context.may_write:
         raise AgentScheduleRunWriteError()
     grants = _checked_grants(args, granted)
