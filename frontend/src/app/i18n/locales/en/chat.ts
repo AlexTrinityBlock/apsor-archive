@@ -511,6 +511,7 @@ export const chat = {
   },
   scheduleStep: {
     list: "Schedules",
+    get: "Read schedule",
     create: "Create schedule",
     update: "Change schedule",
     delete: "Delete schedule",

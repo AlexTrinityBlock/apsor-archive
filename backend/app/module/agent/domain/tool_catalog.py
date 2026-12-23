@@ -448,7 +448,11 @@ _PROMPT_VERSION_PREFIX = "archive-agent-v"
 # arguments model's docstring no longer goes out as the schema's top-level
 # description; names and schemas are unchanged (about 41,600 to 38,400
 # characters).
-TOOLS_VERSION = "archive-tools-v49"
+# v50 (whole schedule): manage_schedule's new action get shows one schedule
+# with its whole content (list still clips each to 600 characters, and its
+# note says so); a schedule's own run may list and get. content says that an
+# update replaces it whole.
+TOOLS_VERSION = "archive-tools-v50"
 # The first tools version whose conversations replay strict, well-formed XML
 # context wrappers. Earlier conversations keep their legacy rendering so their
 # replayed history, and the provider prompt cache, stay byte-identical.

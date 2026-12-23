@@ -556,7 +556,7 @@ protected.
   person starts always asks, and each such result is stored with
   `auto_approved = "schedule"`. The agent's `manage_schedule` tool has no way to
   set them: it can only ask, on one approval card where the person ticks the
-  actions, and a run a schedule started may only list schedules, so a schedule
+  actions, and a run a schedule started may only list and read schedules, so a schedule
   can never create or widen schedules by itself. Because a scheduled run reads
   untrusted mail with nobody watching, each opt-in is a deliberate owner choice
   with a visible warning

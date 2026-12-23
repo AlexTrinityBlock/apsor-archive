@@ -1083,6 +1083,7 @@ _SCHEDULE_TIMING_FIELDS = frozenset(
 )
 _SCHEDULE_FIELDS: dict[str, frozenset[str]] = {
     "list": frozenset(),
+    "get": frozenset({"schedule_id"}),
     "create": frozenset({"title", "content", "request_mail_calendar_writes"})
     | _SCHEDULE_TIMING_FIELDS,
     "update": frozenset(
@@ -1101,14 +1102,15 @@ class ManageScheduleArgs(_ToolArgs):
     Schedules API's own, applied when the call runs.
     """
 
-    action: Literal["list", "create", "update", "delete"] = Field(
+    action: Literal["list", "get", "create", "update", "delete"] = Field(
         description=(
-            "create: title, content, recurrence and its time fields. update: "
-            "schedule_id and only the fields to change. delete: schedule_id."
+            "get: schedule_id, the whole schedule (list clips content). create: title, "
+            "content, recurrence and its time fields. update: schedule_id and only the "
+            "fields to change. delete: schedule_id."
         ),
     )
     schedule_id: int | None = Field(
-        default=None, gt=0, description="update and delete: the id list shows."
+        default=None, gt=0, description="get, update, delete: the id list shows."
     )
     title: str | None = Field(
         default=None,
@@ -1118,7 +1120,10 @@ class ManageScheduleArgs(_ToolArgs):
     content: str | None = Field(
         default=None,
         max_length=MAX_INSTRUCTION_CHARS,
-        description="The complete task for each run; nobody is there to answer questions.",
+        description=(
+            "The complete task for each run; nobody is there to answer questions. "
+            "update replaces it whole."
+        ),
     )
     recurrence: Literal["daily", "weekdays", "weekly", "interval", "once"] | None = Field(
         default=None,
@@ -1176,7 +1181,7 @@ class ManageScheduleArgs(_ToolArgs):
         extra = sorted(given - allowed)
         if extra:
             raise ValueError(f"{', '.join(extra)} is not used by action {self.action!r}.")
-        if self.action in {"update", "delete"} and self.schedule_id is None:
+        if self.action in {"get", "update", "delete"} and self.schedule_id is None:
             raise ValueError(f"{self.action} needs schedule_id; list shows each schedule's id.")
         if self.action == "create":
             missing = [name for name in ("title", "content", "recurrence") if name not in given]

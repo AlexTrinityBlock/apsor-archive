@@ -3,7 +3,7 @@
 The tool reuses the Schedules API's service and validation; a new schedule
 takes the person's browser zone from the turn; the model can never grant the
 Google auto-approvals (only the person's approval of a request can); a run a
-schedule started may only list. Every model call is the fake chat generator.
+schedule started may only list and read. Every model call is the fake chat generator.
 """
 
 from collections.abc import Callable
@@ -176,6 +176,26 @@ def test_create_list_update_and_delete(client: TestClient) -> None:
     assert _schedules(client) == []
 
 
+def test_list_clips_a_long_content_and_get_shows_it_whole(client: TestClient) -> None:
+    content = "Step. " * 500 + "The last step."
+    body = _turn(client, [{**CREATE, "content": content}])
+    sid = _results(body)[0]["schedule_id"]
+    body = _turn(client, [{"action": "list"}, {"action": "get", "schedule_id": sid}])
+    listed, read = _results(body)
+    assert listed["status"] == "ok" and read == {
+        **read,
+        "status": "ok",
+        "action": "get",
+        "schedule_id": sid,
+    }
+    clipped, whole = _text(body), _text(body, 1)
+    assert "<truncated" in clipped and f'original_chars="{len(content)}"' in clipped
+    assert "The last step." not in clipped and "action get" in clipped
+    assert "<schedule_read><schedule " in whole and "<truncated" not in whole
+    assert "The last step.</schedule></schedule_read>" in whole
+    assert f'id="{sid}"' in whole
+
+
 def test_the_time_zone_comes_from_the_turn_then_the_server(client: TestClient) -> None:
     _turn(client, [CREATE], zone="America/New_York")
     _turn(client, [{**CREATE, "title": "Server zone"}], zone=None)
@@ -282,6 +302,7 @@ def test_a_schedules_run_may_only_list(
     sid = response.json()["id"]
     calls = [
         {"action": "list"},
+        {"action": "get", "schedule_id": sid},
         {**CREATE, "title": "Another"},
         {"action": "update", "schedule_id": sid, "title": "Changed"},
         {"action": "delete", "schedule_id": sid},
@@ -308,8 +329,9 @@ def test_a_schedules_run_may_only_list(
         if entry["kind"] == "pi.tool-result"
     ]
     assert results[0]["status"] == "ok" and results[0]["count"] == 1
-    assert [item["error_code"] for item in results[1:]] == ["agent_schedule_run_write_error"] * 4
-    assert "only list" in results[1]["detail"]
+    assert results[1]["status"] == "ok" and results[1]["action"] == "get"
+    assert [item["error_code"] for item in results[2:]] == ["agent_schedule_run_write_error"] * 4
+    assert "only list and read" in results[2]["detail"]
     [schedule] = _schedules(client)
     assert schedule["name"] == "Self" and schedule["auto_approve"] == []
     pending = client.get(f"{CONVERSATIONS}/{outcome.conversation_id}/approvals").json()

@@ -27,6 +27,7 @@ const GOOGLE_TOOL_LABELS: Readonly<Record<string, TranslationKey>> = {
 /** `manage_schedule` (archive-tools-v45) reads as its action. */
 const SCHEDULE_ACTION_LABELS: Readonly<Record<string, TranslationKey>> = {
   list: "chat.scheduleStep.list",
+  get: "chat.scheduleStep.get",
   create: "chat.scheduleStep.create",
   update: "chat.scheduleStep.update",
   delete: "chat.scheduleStep.delete",

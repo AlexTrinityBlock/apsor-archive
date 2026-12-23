@@ -292,7 +292,7 @@ def test_frozen_persona_carries_configured_rules_and_versions(client: TestClient
     assert section.endswith(EQUAL_ADDRESS_RULE)
     assert system["data"]["prompt_version"] == PROMPT_VERSION == "archive-agent-v36"
     catalog = client.get("/api/v1/agent/tools").json()
-    assert catalog["tools_version"] == TOOLS_VERSION == "archive-tools-v49"
+    assert catalog["tools_version"] == TOOLS_VERSION == "archive-tools-v50"
 
 
 @pytest.mark.parametrize("disabled", [True])
