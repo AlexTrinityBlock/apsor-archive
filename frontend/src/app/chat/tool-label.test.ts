@@ -43,6 +43,9 @@ describe("toolStepLabel", () => {
     expect(toolStepLabel("manage_schedule", null, t, { action: "delete" })).toBe(
       "chat.scheduleStep.delete",
     );
+    expect(toolStepLabel("manage_schedule", null, t, { action: "get" })).toBe(
+      "chat.scheduleStep.get",
+    );
     expect(toolStepLabel("manage_schedule", null, t, { action: "list" })).toBe(
       "chat.scheduleStep.list",
     );

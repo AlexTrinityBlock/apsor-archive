@@ -73,7 +73,7 @@ The model is given one tool, `run_code`, whose Python program reaches every tool
 | `contacts_create` | Google | Adds a contact | Always, in every run |
 | `contacts_update` | Google | Changes a contact | Always, in every run |
 | `contacts_delete` | Google | Deletes a contact permanently | Always, in every run |
-| `manage_schedule` | Schedules | Changes your schedules, not files | Only `request_mail_calendar_writes: true` (one card for the whole request); a run a schedule started may only list |
+| `manage_schedule` | Schedules | Changes your schedules, not files | Only `request_mail_calendar_writes: true` (one card for the whole request); a run a schedule started may only list and read |
 
 Retired names that still run for old conversations: `present_resource`, `recall_my_memories`, `mcp_tools`, `mcp_call` (the last two are aliases of `mcp`). They are never searchable.
 
@@ -866,10 +866,10 @@ page). The codes and their fixes are in
 
 | Parameter | Type | Required | Default / bounds |
 |---|---|---|---|
-| `action` | `"list"`, `"create"`, `"update"`, or `"delete"` | yes | none |
-| `schedule_id` | integer | `update` and `delete` | the id `list` shows |
+| `action` | `"list"`, `"get"`, `"create"`, `"update"`, or `"delete"` | yes | none |
+| `schedule_id` | integer | `get`, `update`, and `delete` | the id `list` shows |
 | `title` | string | `create` | the schedule's name, up to 120 characters; also its conversation's title |
-| `content` | string | `create` | what to do each time, up to 4,000 characters; written as a complete request, because nobody is there to answer when it runs |
+| `content` | string | `create` | what to do each time, up to 4,000 characters; written as a complete request, because nobody is there to answer when it runs; `update` replaces it whole |
 | `recurrence` | `"daily"`, `"weekdays"`, `"weekly"`, `"interval"`, or `"once"` | `create` | `daily` and `weekdays` take `time_of_day`; `weekly` takes `time_of_day` and `weekdays`; `interval` takes `interval_minutes`; `once` takes `run_date` and `time_of_day`, runs a single time, then switches itself off |
 | `time_of_day` | string | with a calendar preset or `once` | local `HH:MM` (24-hour) in `time_zone` |
 | `run_date` | string | `once` only | local `YYYY-MM-DD` in `time_zone`; a date and time already past is refused |
@@ -881,11 +881,11 @@ page). The codes and their fixes are in
 
 `create` needs `title`, `content`, and `recurrence` with its time fields; `update` changes only the fields given (a new `recurrence` starts from the time fields of the same call); an argument the action does not use is rejected (`invalid_tool_arguments`).
 
-**Result.** `list` returns `<schedules count limit page>` with one `<schedule id name recurrence time_zone enabled next_run auto_approve page>` per schedule, its instruction as text (clipped to 600 characters in a listing). `recurrence` is the timetable in plain words ("every day at 15:00"), `next_run` the next regular run as ISO 8601 in the schedule's own zone (absent while paused), and `page` the schedule's address on the Schedules page (`/schedules/<id>`). `create` and `update` return `<schedule_created>` / `<schedule_updated>` with the whole schedule and a note that it is on the Schedules page; `delete` returns `<schedule_deleted id name>` and a note that its conversation stays in Chat. The chat card refreshes the Schedules page.
+**Result.** `list` returns `<schedules count limit page>` with one `<schedule id name recurrence time_zone enabled next_run auto_approve page>` per schedule, its instruction as text (clipped to 600 characters in a listing, ending in `<truncated limit_chars original_chars/>`; the listing's note says to read it whole with `get` before changing it, because `update` replaces the whole content). `get` returns `<schedule_read>` with one schedule and its whole instruction. `recurrence` is the timetable in plain words ("every day at 15:00"), `next_run` the next regular run as ISO 8601 in the schedule's own zone (absent while paused), and `page` the schedule's address on the Schedules page (`/schedules/<id>`). `create` and `update` return `<schedule_created>` / `<schedule_updated>` with the whole schedule and a note that it is on the Schedules page; `delete` returns `<schedule_deleted id name>` and a note that its conversation stays in Chat. The chat card refreshes the Schedules page.
 
 **Mail and calendar permissions.** A schedule's runs can be allowed to take each of the five Google actions that normally ask (`gmail_send`, `gmail_trash`, `calendar_create_event`, `calendar_update_event`, `calendar_delete_event`) without a card; see [approvals in scheduled runs](./agent.md#approvals-in-scheduled-runs). The model can never grant them: the tool has no such argument. With `request_mail_calendar_writes: true` the call waits for **one approval card for the whole request**. The card shows the schedule as the call would leave it (name, instruction, timetable, time zone, state, next run; an update shows each changed field as before and after) and the five actions, all ticked because the agent asked, with the risk warning the Schedules page shows. You untick what you do not want and press **Approve** once: the schedule is created or changed with exactly the ticked actions (none ticked applies it without any). **Decline** applies nothing; the model is told it may make the call again without the request. `false` needs no card, because taking permissions away is always safe.
 
-**A schedule's own run may only list.** In a run a schedule started (`agent_run.origin = 'schedule'`), `create`, `update`, and `delete` return an error and change nothing, so a schedule can never create or change schedules on its own. The backend decides this from the run row, never from an argument.
+**A schedule's own run may only list and read.** In a run a schedule started (`agent_run.origin = 'schedule'`), `create`, `update`, and `delete` return an error and change nothing, so a schedule can never create or change schedules on its own. The backend decides this from the run row, never from an argument.
 
 **Errors.** `invalid_tool_arguments` (the shape for the action), `agent_schedule_invalid_error` (a field the Schedules API refuses: time zone, time format, the fields a preset takes, lengths), `agent_schedule_limit_error` (already 50), `agent_schedule_not_found_error` (no such schedule in your account), `agent_schedule_run_write_error` (a schedule's own run), `approval_required` (a permission request that reached the tool without your approval), and `schedule_request_rejected` (you declined the card).
 

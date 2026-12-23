@@ -276,11 +276,11 @@ class AgentScheduleToolUnavailableError(AgentError):
 
 
 class AgentScheduleRunWriteError(AgentError):
-    """A run a schedule started may list schedules but never change them."""
+    """A run a schedule started may list and read schedules but never change them."""
 
     def __init__(self) -> None:
         super().__init__(
-            "This run was started by a schedule, so it may only list schedules. "
+            "This run was started by a schedule, so it may only list and read schedules. "
             "Creating, changing, or deleting one needs the person: say in your reply "
             "what you would change, and they can ask you in a conversation or edit it "
             "on the Schedules page."

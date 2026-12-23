@@ -150,10 +150,10 @@ stateDiagram-v2
 
 ### 代理管理定时任务
 
-`manage_schedule` 工具（[参考](./agent-tools.md#manage_schedule)）按 id 列出、创建、修改、暂停、恢复与删除账号的定时任务，使用与 `/api/v1/agent/schedules` 相同的 `AgentScheduleService` 与 schema，因此预设、时区、限制与每个账号 50 个的上限都完全相同。没有 `time_zone` 的新定时任务会采用本轮消息上存储的浏览器时区（`data.client_timezone`），否则采用 `APSOR_TIMEZONE`。结果会显示每个定时任务的 id、名称、通俗的时间表、时区、状态，以及以其自身时区表示的下一次运行，并附上它的 `/schedules/<id>` 地址。有两条规则：
+`manage_schedule` 工具（[参考](./agent-tools.md#manage_schedule)）按 id 列出、读取、创建、修改、暂停、恢复与删除账号的定时任务，使用与 `/api/v1/agent/schedules` 相同的 `AgentScheduleService` 与 schema，因此预设、时区、限制与每个账号 50 个的上限都完全相同。没有 `time_zone` 的新定时任务会采用本轮消息上存储的浏览器时区（`data.client_timezone`），否则采用 `APSOR_TIMEZONE`。结果会显示每个定时任务的 id、名称、通俗的时间表、时区、状态，以及以其自身时区表示的下一次运行，并附上它的 `/schedules/<id>` 地址。有两条规则：
 
 - **模型绝不授予邮件与日历操作。** 工具没有 `auto_approve` 参数。`request_mail_calendar_writes: true` 会让整个创建或修改等待一张批准卡片：卡片显示定时任务将呈现的样子（修改会把每个变更的字段以修改前与修改后并列）以及预先勾选的五个操作。用户取消勾选不想要的操作，并批准一次；后端以恰好被勾选的操作应用定时任务，这些操作以 `grants` 放在 `POST /api/v1/agent/approvals/{id}/approve` 的请求体中发送，且只有这种批准接受它（否则为 `400 invalid_request`）。拒绝则什么都不应用（`schedule_request_rejected`）。`request_mail_calendar_writes: false` 会一次清除所有操作，不需卡片。
-- **定时任务自己的运行只能列出。** 在 `origin = 'schedule'` 的运行中（依据运行行判断），`create`、`update` 与 `delete` 会以 `agent_schedule_run_write_error` 失败且不做任何修改，因此定时任务永远无法自行创建或修改定时任务。
+- **定时任务自己的运行只能列出与读取。** 在 `origin = 'schedule'` 的运行中（依据运行行判断），`create`、`update` 与 `delete` 会以 `agent_schedule_run_write_error` 失败且不做任何修改，因此定时任务永远无法自行创建或修改定时任务。
 
 其他调用都会立即执行，不需卡片。运行过这个工具的聊天会刷新定时任务页面。
 

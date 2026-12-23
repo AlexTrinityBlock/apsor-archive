@@ -493,6 +493,7 @@ export const chat = {
   },
   scheduleStep: {
     list: "排程",
+    get: "查看排程",
     create: "建立排程",
     update: "修改排程",
     delete: "刪除排程",

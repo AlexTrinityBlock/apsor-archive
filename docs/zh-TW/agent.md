@@ -150,10 +150,10 @@ stateDiagram-v2
 
 ### 代理管理排程
 
-`manage_schedule` 工具（[參考](./agent-tools.md#manage_schedule)）以 id 列出、建立、修改、暫停、恢復與刪除帳號的排程，使用與 `/api/v1/agent/schedules` 相同的 `AgentScheduleService` 與 schema，因此預設、時區、限制與每個帳號 50 個的上限都完全相同。沒有 `time_zone` 的新排程會採用本輪訊息上儲存的瀏覽器時區（`data.client_timezone`），否則採用 `APSOR_TIMEZONE`。結果會顯示每個排程的 id、名稱、白話的時間表、時區、狀態，以及以其自身時區表示的下一次執行，並附上它的 `/schedules/<id>` 位址。有兩條規則：
+`manage_schedule` 工具（[參考](./agent-tools.md#manage_schedule)）以 id 列出、讀取、建立、修改、暫停、恢復與刪除帳號的排程，使用與 `/api/v1/agent/schedules` 相同的 `AgentScheduleService` 與 schema，因此預設、時區、限制與每個帳號 50 個的上限都完全相同。沒有 `time_zone` 的新排程會採用本輪訊息上儲存的瀏覽器時區（`data.client_timezone`），否則採用 `APSOR_TIMEZONE`。結果會顯示每個排程的 id、名稱、白話的時間表、時區、狀態，以及以其自身時區表示的下一次執行，並附上它的 `/schedules/<id>` 位址。有兩條規則：
 
 - **模型絕不授予郵件與日曆動作。** 工具沒有 `auto_approve` 引數。`request_mail_calendar_writes: true` 會讓整個建立或修改等待一張核准卡片：卡片顯示排程將呈現的樣子（修改會把每個變更的欄位以修改前與修改後並列）以及預先勾選的五個動作。使用者取消勾選不想要的動作，並核准一次；後端以恰好被勾選的動作套用排程，這些動作以 `grants` 放在 `POST /api/v1/agent/approvals/{id}/approve` 的請求本文中送出，且只有這種核准接受它（否則為 `400 invalid_request`）。拒絕則什麼都不套用（`schedule_request_rejected`）。`request_mail_calendar_writes: false` 會一次清除所有動作，不需卡片。
-- **排程自己的執行只能列出。** 在 `origin = 'schedule'` 的執行中（依執行列判斷），`create`、`update` 與 `delete` 會以 `agent_schedule_run_write_error` 失敗且不做任何修改，因此排程永遠無法自行建立或修改排程。
+- **排程自己的執行只能列出與讀取。** 在 `origin = 'schedule'` 的執行中（依執行列判斷），`create`、`update` 與 `delete` 會以 `agent_schedule_run_write_error` 失敗且不做任何修改，因此排程永遠無法自行建立或修改排程。
 
 其他呼叫都會立即執行，不需卡片。執行過這個工具的聊天會重新整理排程頁面。
 

@@ -493,6 +493,7 @@ export const chat = {
   },
   scheduleStep: {
     list: "定时任务",
+    get: "查看定时任务",
     create: "创建定时任务",
     update: "修改定时任务",
     delete: "删除定时任务",
