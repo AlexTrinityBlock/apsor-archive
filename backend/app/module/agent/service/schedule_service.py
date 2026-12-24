@@ -7,8 +7,14 @@ the schedule is switched on, and cleared while it is paused. "Run now" sets
 ``run_now_requested_at`` and never moves ``next_run_at``. A ``once``
 schedule can only be saved switched on while its date and time are still
 ahead; the dispatcher switches it off when it fires.
+
+An instruction is checked against the stored limit
+(``agent_config.schedule_instruction_max_chars``, read when needed) on create
+and on an update that changes it. Lowering the limit never touches an existing
+schedule: it keeps firing whole, and its other fields can still be changed.
 """
 
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -23,6 +29,7 @@ from app.module.agent.domain.schedule_domain import (
     normalize_grants,
 )
 from app.module.agent.exception.domain_error import (
+    AgentScheduleInstructionTooLongError,
     AgentScheduleInvalidError,
     AgentScheduleLimitError,
     AgentScheduleNotFoundError,
@@ -266,8 +273,19 @@ def _run_ids(history: object) -> list[int]:
 class AgentScheduleService:
     """One account's schedules (owner-only RLS on the request transaction)."""
 
-    def __init__(self, repository: AgentScheduleRepositoryProtocol) -> None:
+    def __init__(
+        self,
+        repository: AgentScheduleRepositoryProtocol,
+        *,
+        instruction_limit: Callable[[], Awaitable[int]],
+    ) -> None:
         self.repository = repository
+        # Reads the stored limit (``agent_config``, read-all) in the same session.
+        self._instruction_limit = instruction_limit
+
+    async def instruction_limit(self) -> int:
+        """The longest instruction a schedule may be saved with now."""
+        return await self._instruction_limit()
 
     async def list(self) -> list[AgentScheduleSchema]:
         schedules = await self.repository.list_owned()
@@ -281,6 +299,7 @@ class AgentScheduleService:
     async def create(self, payload: AgentScheduleCreateSchema) -> AgentScheduleDetailSchema:
         await self.repository.lock_account()
         await self._check_limit()
+        await self._check_instruction(payload.instruction)
         now = utcnow()
         schedule = _new_schedule(payload, now)
         return await self._detail(await self.repository.add(schedule))
@@ -288,12 +307,14 @@ class AgentScheduleService:
     async def preview_create(self, payload: AgentScheduleCreateSchema) -> ScheduleDraft:
         """What ``create`` would store now, without storing it (the limit is checked)."""
         await self._check_limit()
+        await self._check_instruction(payload.instruction)
         return _draft(_new_schedule(payload, utcnow()))
 
     async def update(
         self, schedule_id: int, payload: AgentScheduleUpdateSchema
     ) -> AgentScheduleDetailSchema:
         schedule = await self._owned(schedule_id, lock=True)
+        await self._check_changed_instruction(schedule, payload)
         now = utcnow()
         plan = _plan_update(schedule, payload, now)
         renamed = plan.draft.name != schedule.name
@@ -326,6 +347,7 @@ class AgentScheduleService:
     ) -> tuple[ScheduleDraft, ScheduleDraft]:
         """The schedule now and as ``update`` would leave it, without changing it."""
         schedule = await self._owned(schedule_id)
+        await self._check_changed_instruction(schedule, payload)
         return _draft(schedule), _plan_update(schedule, payload, utcnow()).draft
 
     async def run_facts(self, run_id: int) -> ScheduleRunFacts | None:
@@ -350,6 +372,18 @@ class AgentScheduleService:
     async def _check_limit(self) -> None:
         if await self.repository.count() >= MAX_SCHEDULES_PER_ACCOUNT:
             raise AgentScheduleLimitError(MAX_SCHEDULES_PER_ACCOUNT)
+
+    async def _check_instruction(self, instruction: str) -> None:
+        limit = await self._instruction_limit()
+        if len(instruction) > limit:
+            raise AgentScheduleInstructionTooLongError(len(instruction), limit)
+
+    async def _check_changed_instruction(
+        self, schedule: AgentScheduleModel, payload: AgentScheduleUpdateSchema
+    ) -> None:
+        """Check only an instruction the update changes; the stored one stays as it is."""
+        if payload.instruction is not None and payload.instruction != schedule.instruction:
+            await self._check_instruction(payload.instruction)
 
     async def _owned(self, schedule_id: int, *, lock: bool = False) -> AgentScheduleModel:
         schedule = await self.repository.get(schedule_id, lock=lock)

@@ -6,6 +6,7 @@ import { Icon } from "../../component/Icon";
 import { Panel } from "../../component/Panel";
 import { useToast } from "../../component/Toast";
 import {
+  getGetAgentScheduleLimitsQueryKey,
   getGetAgentSettingsQueryKey,
   getGetIngestSettingsQueryKey,
   getGetUploadLimitQueryKey,
@@ -36,6 +37,8 @@ export function AgentRuntimeSettingsPanel() {
       queryKey: getGetAgentSettingsQueryKey(),
       refetchType: "active",
     });
+    // The Schedules form reads its instruction limit separately.
+    await queryClient.invalidateQueries({ queryKey: getGetAgentScheduleLimitsQueryKey() });
   };
 
   const updateSettings = useUpdateAgentSettings({

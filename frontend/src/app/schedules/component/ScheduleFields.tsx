@@ -6,14 +6,15 @@ import { useListConnectors } from "../../generated-apis-types/connectors/connect
 import { useI18n, type TranslationKey } from "../../i18n";
 import { useScheduleCopy } from "../hook/useScheduleCopy";
 import {
-  INSTRUCTION_COUNTER_FROM,
-  INSTRUCTION_MAX_CHARS,
   NAME_MAX_CHARS,
   PRESETS,
   costWarningMinutes,
   draftTiming,
   firstDayOfWeek,
+  instructionChanged,
+  instructionCounterFrom,
   runsPerDay,
+  savedOverLimit,
   timeZoneOptions,
   validateDraft,
   weekdayOrder,
@@ -21,6 +22,7 @@ import {
   type DraftErrorCode,
   type DraftErrors,
   type DraftField,
+  type InstructionLimit,
   type IntervalUnit,
   type Preset,
   type ScheduleDraft,
@@ -40,6 +42,7 @@ const PRESET_KEYS: Readonly<Record<Preset, TranslationKey>> = {
 const ERROR_KEYS: Readonly<Record<DraftErrorCode, TranslationKey>> = {
   nameRequired: "schedules.error.nameRequired",
   instructionRequired: "schedules.error.instructionRequired",
+  instructionTooLong: "schedules.error.instructionTooLong",
   timeRequired: "schedules.error.timeRequired",
   daysRequired: "schedules.error.daysRequired",
   intervalMin: "schedules.error.intervalMin",
@@ -74,10 +77,13 @@ function FieldError({
   field,
   code,
   alert,
+  max,
 }: {
   readonly field: DraftField;
   readonly code: DraftErrorCode | undefined;
   readonly alert: boolean;
+  /** The formatted limit an over-limit error names. */
+  readonly max?: string;
 }) {
   const { t } = useI18n();
   if (code === undefined) {
@@ -86,7 +92,7 @@ function FieldError({
   return (
     <p className="field-error schedule-field__error" id={errorId(field)} role={alert ? "alert" : undefined}>
       <Icon name="info" size={12} />
-      {t(ERROR_KEYS[code])}
+      {t(ERROR_KEYS[code], { max: max ?? "" })}
     </p>
   );
 }
@@ -96,6 +102,63 @@ function describedBy(...ids: ReadonlyArray<string | false | null | undefined>): 
   return value.length > 0 ? value : undefined;
 }
 
+/** The instruction textarea with its help, the near-limit counter, and its error. */
+function InstructionField({
+  draft,
+  error,
+  alert,
+  limit,
+  autofocus,
+  onBlur,
+  onChange,
+}: {
+  readonly draft: ScheduleDraft;
+  readonly error: DraftErrorCode | undefined;
+  readonly alert: boolean;
+  readonly limit: InstructionLimit;
+  readonly autofocus: string | undefined;
+  readonly onBlur: () => void;
+  readonly onChange: (instruction: string) => void;
+}) {
+  const { t, formatNumber } = useI18n();
+  const ids = useId();
+  const max = formatNumber(limit.max);
+  // A schedule saved under a higher limit: it runs whole, and only a change must fit.
+  const keptLong = savedOverLimit(limit) && !instructionChanged(draft, limit.saved);
+  return (
+    <div className="field">
+      <label className="field-label" htmlFor={fieldId("instruction")}>
+        {t("schedules.form.instruction")}
+      </label>
+      <textarea
+        id={fieldId("instruction")}
+        className="textarea schedule-instruction"
+        rows={instructionRows(draft.instruction)}
+        maxLength={keptLong ? undefined : limit.max}
+        value={draft.instruction}
+        placeholder={t("schedules.form.instructionPlaceholder")}
+        aria-invalid={error ? true : undefined}
+        aria-describedby={describedBy(`${ids}-instruction-help`, error && errorId("instruction"))}
+        data-autofocus={autofocus}
+        onBlur={onBlur}
+        onChange={(event) => onChange(event.currentTarget.value)}
+      />
+      <span className="field-help" id={`${ids}-instruction-help`}>
+        {t("schedules.form.instructionHelp")}
+      </span>
+      {keptLong ? (
+        <span className="field-help">{t("schedules.form.instructionOverLimit", { max })}</span>
+      ) : null}
+      {draft.instruction.length >= instructionCounterFrom(limit.max) ? (
+        <span className="field-help schedule-counter" aria-live="polite">
+          {t("schedules.form.counter", { used: formatNumber(draft.instruction.length), max })}
+        </span>
+      ) : null}
+      <FieldError field="instruction" code={error} alert={alert} max={max} />
+    </div>
+  );
+}
+
 interface ScheduleFieldsProps {
   readonly draft: ScheduleDraft;
   /** Errors to show: set on blur and on submit, cleared once fixed. */
@@ -103,6 +166,8 @@ interface ScheduleFieldsProps {
   /** Announce errors (`role="alert"`) only after a submit. */
   readonly alert: boolean;
   readonly now: Date;
+  /** The stored instruction limit and the instruction as saved. */
+  readonly limit: InstructionLimit;
   readonly focusField: DraftField | null;
   readonly onChange: (draft: ScheduleDraft) => void;
   readonly onBlur: (field: DraftField) => void;
@@ -119,11 +184,12 @@ export function ScheduleFields({
   errors,
   alert,
   now,
+  limit,
   focusField,
   onChange,
   onBlur,
 }: ScheduleFieldsProps) {
-  const { t, tp, formatNumber } = useI18n();
+  const { t, tp } = useI18n();
   const copy = useScheduleCopy();
   const ids = useId();
   const set = (patch: Partial<ScheduleDraft>) => onChange({ ...draft, ...patch });
@@ -163,39 +229,15 @@ export function ScheduleFields({
         <FieldError field="name" code={errors.name} alert={alert} />
       </div>
 
-      <div className="field">
-        <label className="field-label" htmlFor={fieldId("instruction")}>
-          {t("schedules.form.instruction")}
-        </label>
-        <textarea
-          id={fieldId("instruction")}
-          className="textarea schedule-instruction"
-          rows={instructionRows(draft.instruction)}
-          maxLength={INSTRUCTION_MAX_CHARS}
-          value={draft.instruction}
-          placeholder={t("schedules.form.instructionPlaceholder")}
-          aria-invalid={errors.instruction ? true : undefined}
-          aria-describedby={describedBy(
-            `${ids}-instruction-help`,
-            errors.instruction && errorId("instruction"),
-          )}
-          data-autofocus={autofocus("instruction")}
-          onBlur={() => onBlur("instruction")}
-          onChange={(event) => set({ instruction: event.currentTarget.value })}
-        />
-        <span className="field-help" id={`${ids}-instruction-help`}>
-          {t("schedules.form.instructionHelp")}
-        </span>
-        {draft.instruction.length >= INSTRUCTION_COUNTER_FROM ? (
-          <span className="field-help schedule-counter" aria-live="polite">
-            {t("schedules.form.counter", {
-              used: formatNumber(draft.instruction.length),
-              max: formatNumber(INSTRUCTION_MAX_CHARS),
-            })}
-          </span>
-        ) : null}
-        <FieldError field="instruction" code={errors.instruction} alert={alert} />
-      </div>
+      <InstructionField
+        draft={draft}
+        error={errors.instruction}
+        alert={alert}
+        limit={limit}
+        autofocus={autofocus("instruction")}
+        onBlur={() => onBlur("instruction")}
+        onChange={(instruction) => set({ instruction })}
+      />
 
       <div className="field">
         <label className="field-label" htmlFor={`${ids}-repeats`}>

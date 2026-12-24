@@ -11,7 +11,7 @@ from pydantic_core import PydanticCustomError
 
 from app.module.agent.domain.calculation_domain import MAX_EXPRESSION_CHARS
 from app.module.agent.domain.schedule_domain import (
-    MAX_INSTRUCTION_CHARS,
+    INSTRUCTION_HARD_MAX_CHARS,
     MAX_NAME_CHARS,
     MAX_TIME_ZONE_CHARS,
     MIN_INTERVAL_MINUTES,
@@ -1119,10 +1119,10 @@ class ManageScheduleArgs(_ToolArgs):
     )
     content: str | None = Field(
         default=None,
-        max_length=MAX_INSTRUCTION_CHARS,
+        max_length=INSTRUCTION_HARD_MAX_CHARS,
         description=(
             "The complete task for each run; nobody is there to answer questions. "
-            "update replaces it whole."
+            "update replaces it whole. Its length limit is root's setting; list shows it."
         ),
     )
     recurrence: Literal["daily", "weekdays", "weekly", "interval", "once"] | None = Field(

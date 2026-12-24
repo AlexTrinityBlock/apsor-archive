@@ -13,7 +13,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.module.agent.domain.schedule_domain import (
-    MAX_INSTRUCTION_CHARS,
+    INSTRUCTION_HARD_MAX_CHARS,
     MAX_INTERVAL_MINUTES,
     MAX_NAME_CHARS,
     MAX_TIME_ZONE_CHARS,
@@ -88,7 +88,7 @@ class AgentScheduleCreateSchema(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str = Field(min_length=1, max_length=MAX_NAME_CHARS)
-    instruction: str = Field(min_length=1, max_length=MAX_INSTRUCTION_CHARS)
+    instruction: str = Field(min_length=1, max_length=INSTRUCTION_HARD_MAX_CHARS)
     recurrence: AgentScheduleRecurrence
     time_of_day: time | None = Field(
         default=None,
@@ -152,7 +152,9 @@ class AgentScheduleUpdateSchema(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str | None = Field(default=None, min_length=1, max_length=MAX_NAME_CHARS)
-    instruction: str | None = Field(default=None, min_length=1, max_length=MAX_INSTRUCTION_CHARS)
+    instruction: str | None = Field(
+        default=None, min_length=1, max_length=INSTRUCTION_HARD_MAX_CHARS
+    )
     recurrence: AgentScheduleRecurrence | None = None
     time_of_day: time | None = None
     run_date: date | None = None
@@ -278,10 +280,24 @@ class AgentScheduleDetailSchema(AgentScheduleSchema):
     recent_runs: list[AgentScheduleRunSchema]
 
 
+class AgentScheduleLimitsSchema(BaseModel):
+    """The limits the Schedules page checks before it saves."""
+
+    model_config = ConfigDict(frozen=True)
+
+    instruction_max_chars: int = Field(
+        description=(
+            "The longest instruction a schedule may be saved with now (root sets it "
+            "in Settings); an existing longer schedule keeps running unchanged."
+        )
+    )
+
+
 __all__ = [
     "AgentScheduleCreateSchema",
     "AgentScheduleDetailSchema",
     "AgentScheduleGrant",
+    "AgentScheduleLimitsSchema",
     "AgentScheduleRunSchema",
     "AgentScheduleSchema",
     "AgentScheduleUpdateSchema",

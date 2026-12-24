@@ -1770,7 +1770,7 @@
             "type": "boolean"
           },
           "instruction": {
-            "maxLength": 4000,
+            "maxLength": 100000,
             "minLength": 1,
             "title": "Instruction",
             "type": "string"
@@ -2071,6 +2071,21 @@
           "recent_runs"
         ],
         "title": "AgentScheduleDetailSchema",
+        "type": "object"
+      },
+      "AgentScheduleLimitsSchema": {
+        "description": "The limits the Schedules page checks before it saves.",
+        "properties": {
+          "instruction_max_chars": {
+            "description": "The longest instruction a schedule may be saved with now (root sets it in Settings); an existing longer schedule keeps running unchanged.",
+            "title": "Instruction Max Chars",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "instruction_max_chars"
+        ],
+        "title": "AgentScheduleLimitsSchema",
         "type": "object"
       },
       "AgentScheduleRunSchema": {
@@ -2389,7 +2404,7 @@
           "instruction": {
             "anyOf": [
               {
-                "maxLength": 4000,
+                "maxLength": 100000,
                 "minLength": 1,
                 "type": "string"
               },
@@ -2633,6 +2648,12 @@
           "save_memory_requires_approval": {
             "title": "Save Memory Requires Approval",
             "type": "boolean"
+          },
+          "schedule_instruction_max_chars": {
+            "maximum": 100000.0,
+            "minimum": 1000.0,
+            "title": "Schedule Instruction Max Chars",
+            "type": "integer"
           }
         },
         "required": [
@@ -2649,7 +2670,8 @@
           "save_memory_requires_approval",
           "max_plot_points",
           "max_plot_bytes",
-          "max_plot_nodes"
+          "max_plot_nodes",
+          "schedule_instruction_max_chars"
         ],
         "title": "AgentSettingsUpdateSchema",
         "type": "object"
@@ -2733,6 +2755,12 @@
           "save_memory_requires_approval": {
             "title": "Save Memory Requires Approval",
             "type": "boolean"
+          },
+          "schedule_instruction_max_chars": {
+            "maximum": 100000.0,
+            "minimum": 1000.0,
+            "title": "Schedule Instruction Max Chars",
+            "type": "integer"
           }
         },
         "required": [
@@ -2749,7 +2777,8 @@
           "save_memory_requires_approval",
           "max_plot_points",
           "max_plot_bytes",
-          "max_plot_nodes"
+          "max_plot_nodes",
+          "schedule_instruction_max_chars"
         ],
         "title": "AgentSettingsValuesSchema",
         "type": "object"
@@ -20840,6 +20869,28 @@
           }
         },
         "summary": "Create Schedule",
+        "tags": [
+          "agent"
+        ]
+      }
+    },
+    "/api/v1/agent/schedules/limits": {
+      "get": {
+        "description": "The longest instruction a schedule may be saved with now (root sets it).",
+        "operationId": "getAgentScheduleLimits",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgentScheduleLimitsSchema"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Get Schedule Limits",
         "tags": [
           "agent"
         ]

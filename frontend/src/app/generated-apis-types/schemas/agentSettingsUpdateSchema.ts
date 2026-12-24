@@ -63,4 +63,9 @@ export interface AgentSettingsUpdateSchema {
   model_escalation_enabled: boolean;
   parallel_tools_enabled: boolean;
   save_memory_requires_approval: boolean;
+  /**
+     * @minimum 1000
+     * @maximum 100000
+     */
+  schedule_instruction_max_chars: number;
 }

@@ -15,6 +15,10 @@ from app.module.agent.domain.agent_domain import (
     MIN_COMPACTION_LAST_USER_PERCENT,
     MIN_COMPACTION_TRIGGER_PERCENT,
 )
+from app.module.agent.domain.schedule_domain import (
+    INSTRUCTION_HARD_MAX_CHARS,
+    MIN_INSTRUCTION_MAX_CHARS,
+)
 
 AgentSettingsSource = Literal["database", "default"]
 
@@ -59,6 +63,11 @@ class AgentSettingsValuesSchema(BaseModel):
     max_plot_points: int = Field(ge=100, le=50_000)
     max_plot_bytes: int = Field(ge=10_000, le=2_000_000)
     max_plot_nodes: int = Field(ge=1_000, le=500_000)
+    # The longest instruction a schedule may be saved with; lowering it never
+    # changes or stops an existing longer schedule.
+    schedule_instruction_max_chars: int = Field(
+        ge=MIN_INSTRUCTION_MAX_CHARS, le=INSTRUCTION_HARD_MAX_CHARS
+    )
 
     @model_validator(mode="after")
     def _cross_field_ranges(self) -> Self:

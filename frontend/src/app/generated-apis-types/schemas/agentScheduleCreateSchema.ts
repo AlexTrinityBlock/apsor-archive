@@ -20,7 +20,7 @@ export interface AgentScheduleCreateSchema {
   enabled?: boolean;
   /**
      * @minLength 1
-     * @maxLength 4000
+     * @maxLength 100000
      */
   instruction: string;
   /** interval only: minutes between runs, counted from when it is saved. */

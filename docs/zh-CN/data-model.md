@@ -466,7 +466,7 @@ agent_schedule 1 --- * agent_run.schedule_id（该定时任务启动的运行）
 
 - **用途：** 一个账号的每日定时任务：代理在设定的时间、于定时任务自己的对话中执行的常驻指令（[代理](./agent.md#每日定时任务)）。每个账号最多 50 个。
 - **访问：** 仅所有者（`agent_schedule_owner`，强制 RLS）。worker 的定时任务调度器在维护会话中认领到期的数据行（只有 id 与一个防护令牌），并在所有者的会话中触发它们。
-- **列：** `name`（1 到 120 个字符，也是对话的标题）、`instruction`（1 到 4,000 个字符）、`recurrence`（`daily`、`weekdays`、`weekly`、`interval` 或 `once`）、`time_of_day`（本地时间，日历型预设与 `once` 使用）、`run_date`（仅 `once`：本地日期；触发后定时任务自动关闭）、`weekdays`（仅 `weekly`：位掩码，第 0 位为星期一）、`interval_minutes`（仅 `interval`，5 到 1,440）、`time_zone`（IANA 名称）、`locale`（新对话使用的界面语言）、`enabled`、`auto_approve`（文本数组：此定时任务的运行不经卡片即可执行的 Google 操作，以工具名称表示；默认为空）、`conversation_id`、`next_run_at`（下一次定期时间；暂停时为 NULL）、`anchor_at`（间隔的起算点）、`run_now_requested_at`（待处理的“立即运行”）、`retry_after`（被推迟的触发在此时再查看）、`history`（JSON：最近 10 次触发，`{at, scheduled_for, manual, merged_count, entry_id, conversation_id, run_id, error_code}`）、`attempt_token`、`lease_expires_at`、`created_at`、`updated_at`。
+- **列：** `name`（1 到 120 个字符，也是对话的标题）、`instruction`（数据库中为 1 到 100,000 个字符；新的或修改过的指令必须符合 `agent_config.schedule_instruction_max_chars`）、`recurrence`（`daily`、`weekdays`、`weekly`、`interval` 或 `once`）、`time_of_day`（本地时间，日历型预设与 `once` 使用）、`run_date`（仅 `once`：本地日期；触发后定时任务自动关闭）、`weekdays`（仅 `weekly`：位掩码，第 0 位为星期一）、`interval_minutes`（仅 `interval`，5 到 1,440）、`time_zone`（IANA 名称）、`locale`（新对话使用的界面语言）、`enabled`、`auto_approve`（文本数组：此定时任务的运行不经卡片即可执行的 Google 操作，以工具名称表示；默认为空）、`conversation_id`、`next_run_at`（下一次定期时间；暂停时为 NULL）、`anchor_at`（间隔的起算点）、`run_now_requested_at`（待处理的“立即运行”）、`retry_after`（被推迟的触发在此时再查看）、`history`（JSON：最近 10 次触发，`{at, scheduled_for, manual, merged_count, entry_id, conversation_id, run_id, error_code}`）、`attempt_token`、`lease_expires_at`、`created_at`、`updated_at`。
 - **不变式：** CHECK 约束固定周期的取值、每个预设使用哪些字段、文本长度、`enabled = (next_run_at IS NOT NULL)`，以及 `auto_approve` 只能列出 `gmail_send`、`gmail_trash`、`calendar_create_event`、`calendar_update_event` 或 `calendar_delete_event`（migration `c3f7a2e9d5b1` 取代了单一的 `allow_mail_calendar_writes` 开关：true 变成全部五个）。部分索引 `ix_agent_schedule_due`（`next_run_at WHERE enabled`）与 `ix_agent_schedule_run_now` 供认领使用。
 - **关联：** `user_id` 指向 `app_user`（`ON DELETE CASCADE`，所以账号硬删除会一并移除）；`(conversation_id, user_id)` 指向 `agent_conversation`（`SET NULL (conversation_id)`）。删除定时任务会保留它的对话与运行。
 
@@ -733,7 +733,7 @@ provider_error_notice：运维中断记录
 ### `agent_config`
 
 - **用途：** 代理运行时限制的单例（`id = 1`）。它不含模型、上下文窗口或输出上限；这些来自模型目录或端点数据行。
-- **列：** `compaction_threshold_tokens`（1,000 到 1,000,000）、`compaction_trigger_percent`（50 到 95；达到阈值的这个比例时，会要求代理撰写自己的交接笔记）、`compaction_budget_chars`、`compaction_last_user_percent`、`compaction_display_summary_chars`、`max_parallel_tools`（1 到 24）、`max_page_context_chars`、绘图限制（`max_plot_points`、`max_plot_bytes`、`max_plot_nodes`），以及开关 `model_escalation_enabled`、`auto_compaction_enabled`、`parallel_tools_enabled` 与 `save_memory_requires_approval`。
+- **列：** `compaction_threshold_tokens`（1,000 到 1,000,000）、`compaction_trigger_percent`（50 到 95；达到阈值的这个比例时，会要求代理撰写自己的交接笔记）、`compaction_budget_chars`、`compaction_last_user_percent`、`compaction_display_summary_chars`、`max_parallel_tools`（1 到 24）、`max_page_context_chars`、绘图限制（`max_plot_points`、`max_plot_bytes`、`max_plot_nodes`）、`schedule_instruction_max_chars`（1,000 到 100,000，默认 10,000；定时任务可保存的最长指令），以及开关 `model_escalation_enabled`、`auto_compaction_enabled`、`parallel_tools_enabled` 与 `save_memory_requires_approval`。
 
 ### `ingest_config`
 

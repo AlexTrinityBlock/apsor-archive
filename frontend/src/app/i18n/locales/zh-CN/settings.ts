@@ -85,7 +85,11 @@ export const settings = {
     groupToolsTitle: "工具执行",
     groupToolsDescription:
       "可以同时运行多少工具。单个工具结果最多可使用压缩阈值的四分之一；同时运行的调用平均分配。",
-    groupCompactionSlot: "分组 03",
+    groupSchedulesSlot: "分组 03",
+    groupSchedulesTitle: "日常排程",
+    groupSchedulesDescription:
+      "日常排程的常驻指示最多可以多长，适用于所有账号。",
+    groupCompactionSlot: "分组 04",
     groupCompactionTitle: "压缩细节",
     groupCompactionDescription:
       "较旧的轮次被折叠收起时，你的馆员给自己写的交接笔记会保留多少内容。",
@@ -113,6 +117,10 @@ export const settings = {
     fieldPlotNodesUnit: "个节点",
     fieldPlotNodesHint:
       "单个图表可遍历的最大 JSON 节点数；必须至少等于数据点上限。默认 100,000。",
+    fieldScheduleInstructionLabel: "排程指示长度",
+    fieldScheduleInstructionUnit: "字符",
+    fieldScheduleInstructionHint:
+      "在排程页面或由代理保存排程时，指示可用的最大长度。调低它不会改变或停止已有的较长排程；只有新的或修改过的指示必须符合。默认 10,000。",
     compactionBudgetLabel: "逐字保留请求的空间",
     compactionBudgetValue: "{chars} 个字符",
     compactionBudgetHint:

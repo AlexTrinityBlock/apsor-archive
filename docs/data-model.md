@@ -948,7 +948,8 @@ image that could not be moved keeps its old `{id, ...}` shape.
   schedule dispatcher claims due rows in the maintenance session (ids and a
   fence token only) and fires them in the owner's session.
 - **Columns:** `name` (1 to 120 characters, also the conversation's title),
-  `instruction` (1 to 4,000 characters), `recurrence` (`daily`, `weekdays`,
+  `instruction` (1 to 100,000 characters in the database; a new or changed one
+  must fit `agent_config.schedule_instruction_max_chars`), `recurrence` (`daily`, `weekdays`,
   `weekly`, `interval`, or `once`), `time_of_day` (local time, calendar
   presets and `once`), `run_date` (`once` only: the local date; the firing
   switches the schedule off), `weekdays` (`weekly` only: a bitmask, bit 0 is
@@ -1422,7 +1423,9 @@ and `web_fetch_provider_config` store one saved provider per row.
   agent is asked to write its own handoff note), `compaction_budget_chars`,
   `compaction_last_user_percent`, `compaction_display_summary_chars`,
   `max_parallel_tools` (1 to 24), `max_page_context_chars`,
-  plot limits (`max_plot_points`, `max_plot_bytes`, `max_plot_nodes`), and the
+  plot limits (`max_plot_points`, `max_plot_bytes`, `max_plot_nodes`),
+  `schedule_instruction_max_chars` (1,000 to 100,000, default 10,000; the
+  longest instruction a schedule may be saved with), and the
   switches `model_escalation_enabled`, `auto_compaction_enabled`,
   `parallel_tools_enabled`, and `save_memory_requires_approval`.
 
