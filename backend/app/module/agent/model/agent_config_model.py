@@ -21,6 +21,7 @@ from app.module.agent.domain.agent_domain import (
     PARALLEL_TOOLS_ENABLED,
     SAVE_MEMORY_REQUIRES_APPROVAL,
 )
+from app.module.agent.domain.schedule_domain import DEFAULT_INSTRUCTION_MAX_CHARS
 from app.shared.time import utcnow
 
 
@@ -77,6 +78,10 @@ class AgentConfigModel(Base):
         CheckConstraint(
             "max_plot_nodes >= max_plot_points",
             name="plot_nodes_at_least_points",
+        ),
+        CheckConstraint(
+            "schedule_instruction_max_chars BETWEEN 1000 AND 100000",
+            name="schedule_instruction_max_chars_range",
         ),
     )
 
@@ -171,6 +176,14 @@ class AgentConfigModel(Base):
         nullable=False,
         default=MAX_PLOT_NODES,
         server_default=text(str(MAX_PLOT_NODES)),
+    )
+    # The longest instruction a schedule may be saved with (create, or an
+    # update that changes it); the hard cap is agent_schedule's own constraint.
+    schedule_instruction_max_chars: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=DEFAULT_INSTRUCTION_MAX_CHARS,
+        server_default=text(str(DEFAULT_INSTRUCTION_MAX_CHARS)),
     )
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

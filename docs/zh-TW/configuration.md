@@ -836,6 +836,7 @@ Google 連接器**沒有環境變數，也不在 `.env` 裡設定**。root 在�
 | `max_plot_points` | 10,000 | 100–50,000；每張繪製圖表的資料點數 |
 | `max_plot_bytes` | 600,000 | 10,000–2,000,000；序列化後的圖表大小 |
 | `max_plot_nodes` | 100,000 | 1,000–500,000；每張圖表的 JSON 節點數 |
+| `schedule_instruction_max_chars` | 10,000 | 1,000–100,000；排程可儲存的最長指示 |
 
 Pydantic 與對應的 PostgreSQL 檢查條件約束會強制執行範圍與一項跨欄位規則：
 `max_plot_nodes` 至少要等於 `max_plot_points`。門檻沒有「低於脈絡視窗」的
@@ -1182,7 +1183,7 @@ agent 啟動的背景工作（`download_url` 的下載）結束時，worker 可�
 
 #### Agent 排程
 
-每個帳號最多可保留 50 個排程，由 worker 在設定的時間以無頭執行觸發（[代理](./agent.md#每日排程)）。週期、時區與逐項的 Google 選擇開放是每個排程各自的設定，在排程頁面設定（或透過代理的 `manage_schedule`，它只能請求這些選擇開放）；迴圈的時間是每個部署各自的設定。
+每個帳號最多可保留 50 個排程，由 worker 在設定的時間以無頭執行觸發（[代理](./agent.md#每日排程)）。週期、時區與逐項的 Google 選擇開放是每個排程各自的設定，在排程頁面設定（或透過代理的 `manage_schedule`，它只能請求這些選擇開放）；迴圈的時間是每個部署各自的設定。最長的指示是 root 在上方代理設定中的 `schedule_instruction_max_chars`（預設 10,000，最多 100,000），每個帳號都透過 `GET /api/v1/agent/schedules/limits`（`getAgentScheduleLimits`）讀取。建立排程或修改其指示時會檢查它，排程頁面與 `manage_schedule` 皆同；調低它不會改變或停止既有的較長排程，它會繼續完整觸發，其他欄位也仍可編輯。
 
 | 變數 | 預設值 | 意義 |
 |---|---|---|

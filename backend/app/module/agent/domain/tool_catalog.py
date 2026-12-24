@@ -452,7 +452,11 @@ _PROMPT_VERSION_PREFIX = "archive-agent-v"
 # with its whole content (list still clips each to 600 characters, and its
 # note says so); a schedule's own run may list and get. content says that an
 # update replaces it whole.
-TOOLS_VERSION = "archive-tools-v50"
+# v51 (stored schedule limit): manage_schedule's content maxLength is the
+# 100,000-character hard cap instead of 4,000; the effective limit is root's
+# agent_config.schedule_instruction_max_chars (default 10,000), which list shows
+# as content_limit and a longer content's error names. content says list shows the limit.
+TOOLS_VERSION = "archive-tools-v51"
 # The first tools version whose conversations replay strict, well-formed XML
 # context wrappers. Earlier conversations keep their legacy rendering so their
 # replayed history, and the provider prompt cache, stay byte-identical.

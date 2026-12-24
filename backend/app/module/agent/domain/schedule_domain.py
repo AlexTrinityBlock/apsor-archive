@@ -48,7 +48,13 @@ ALL_DAYS_MASK = 0b1111111
 MIN_INTERVAL_MINUTES = 5
 MAX_INTERVAL_MINUTES = 24 * 60
 MAX_NAME_CHARS = 120
-MAX_INSTRUCTION_CHARS = 4000
+# A schedule's instruction is checked against the root-editable
+# ``agent_config.schedule_instruction_max_chars`` (default, lowest, and highest
+# allowed value below); the request schemas, the tool arguments, and the
+# ``agent_schedule`` check constraint only enforce the hard cap.
+DEFAULT_INSTRUCTION_MAX_CHARS = 10_000
+MIN_INSTRUCTION_MAX_CHARS = 1_000
+INSTRUCTION_HARD_MAX_CHARS = 100_000
 MAX_TIME_ZONE_CHARS = 64
 # Schedules one account may keep.
 MAX_SCHEDULES_PER_ACCOUNT = 50
@@ -362,13 +368,15 @@ NOTIFICATION_DATA_KEYS = (WAKEUP_DATA_KEY, SCHEDULE_DATA_KEY)
 __all__ = [
     "ALL_DAYS_MASK",
     "AUTO_APPROVED_BY_SCHEDULE",
+    "DEFAULT_INSTRUCTION_MAX_CHARS",
     "EXPIRED_NEWER_RUN",
     "EXPIRED_SCHEDULE_DELETED",
-    "MAX_INSTRUCTION_CHARS",
+    "INSTRUCTION_HARD_MAX_CHARS",
     "MAX_INTERVAL_MINUTES",
     "MAX_NAME_CHARS",
     "MAX_SCHEDULES_PER_ACCOUNT",
     "MAX_TIME_ZONE_CHARS",
+    "MIN_INSTRUCTION_MAX_CHARS",
     "MIN_INTERVAL_MINUTES",
     "NOTICE_SCHEDULE_FAILED",
     "NOTIFICATION_DATA_KEYS",

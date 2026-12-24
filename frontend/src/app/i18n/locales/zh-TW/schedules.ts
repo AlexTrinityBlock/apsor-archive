@@ -56,6 +56,7 @@ export const schedules = {
     instructionPlaceholder: "整理過去一天的未讀郵件，並列出需要回覆的信。",
     instructionHelp: "像在對話中提問一樣寫下來。執行時你不在場，所以請說明沒有新消息時該怎麼做。",
     counter: "{used} / {max} 字",
+    instructionOverLimit: "這個指示超過目前 {max} 字的上限。它會照原樣繼續執行；修改後的內容必須符合上限。",
     repeats: "重複",
     repeatDaily: "每天",
     repeatWeekdays: "每個平日（週一至週五）",
@@ -95,6 +96,7 @@ export const schedules = {
   error: {
     nameRequired: "請為排程命名。",
     instructionRequired: "請告訴助理要做什麼。",
+    instructionTooLong: "指示最多 {max} 字。",
     timeRequired: "請選擇時間。",
     daysRequired: "請至少選一天。",
     intervalMin: "最短間隔為 5 分鐘。",

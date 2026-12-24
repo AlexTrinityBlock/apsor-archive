@@ -63,6 +63,7 @@ export * from './agentScheduleDetailSchema';
 export * from './agentScheduleDetailSchemaAutoApproveItem';
 export * from './agentScheduleDetailSchemaLocale';
 export * from './agentScheduleDetailSchemaRecurrence';
+export * from './agentScheduleLimitsSchema';
 export * from './agentScheduleRunSchema';
 export * from './agentScheduleRunSchemaStatus';
 export * from './agentScheduleSchema';

@@ -1026,6 +1026,7 @@ is `400 invalid_request`.
 | `max_plot_points` | 10,000 | 100–50,000; data points per rendered figure |
 | `max_plot_bytes` | 600,000 | 10,000–2,000,000; serialized figure size |
 | `max_plot_nodes` | 100,000 | 1,000–500,000; JSON nodes per figure |
+| `schedule_instruction_max_chars` | 10,000 | 1,000–100,000; the longest instruction a schedule may be saved with |
 
 Pydantic and matching PostgreSQL check constraints enforce the ranges and one
 cross-field rule: `max_plot_nodes` must be at least `max_plot_points`. The
@@ -1435,7 +1436,7 @@ When background work the agent started (a `download_url` download) finishes, the
 
 #### Agent schedules
 
-Each account can keep up to 50 schedules that the worker fires at set times as headless runs ([the agent](./agent.md#daily-schedules)). The recurrence, time zone, and per-action Google opt-ins are per schedule, set on the Schedules page (or through the agent's `manage_schedule`, which can only ask for the opt-ins); timing of the loop is per deployment.
+Each account can keep up to 50 schedules that the worker fires at set times as headless runs ([the agent](./agent.md#daily-schedules)). The recurrence, time zone, and per-action Google opt-ins are per schedule, set on the Schedules page (or through the agent's `manage_schedule`, which can only ask for the opt-ins); timing of the loop is per deployment. The longest instruction is root's `schedule_instruction_max_chars` in the agent settings above (default 10,000, at most 100,000), read by every account through `GET /api/v1/agent/schedules/limits` (`getAgentScheduleLimits`). It is checked when a schedule is created or its instruction changes, on the page and through `manage_schedule` alike; lowering it never changes or stops an existing longer schedule, which keeps firing whole and whose other fields stay editable.
 
 | Variable | Default | Meaning |
 |---|---|---|

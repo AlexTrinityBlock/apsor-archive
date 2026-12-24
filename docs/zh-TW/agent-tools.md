@@ -774,14 +774,14 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 
 ### `manage_schedule`
 
-**用途。** 你的[每日排程](./agent.md#每日排程)：代理在設定的時間、各自在自己的對話中自行執行的常駐指示。代理可以在聊天中列出、建立、修改、暫停、恢復與刪除它們，例如「每天下午 3 點幫我收集關於 AI、Python 與 TypeScript 的英文新聞」。它們與**排程**頁面上的是同一批排程，規則也相同：只有預設（`daily`、`weekdays`、`weekly`、至少 5 分鐘的 `interval`、`once`）、一個 IANA 時區、每個帳號最多 50 個、名稱最多 120 個字元、指示最多 4,000 個字元。這個工具呼叫的是排程 API 本身的服務，所以頁面會拒絕的呼叫在這裡也會被拒絕，並附上相同的說明。
+**用途。** 你的[每日排程](./agent.md#每日排程)：代理在設定的時間、各自在自己的對話中自行執行的常駐指示。代理可以在聊天中列出、建立、修改、暫停、恢復與刪除它們，例如「每天下午 3 點幫我收集關於 AI、Python 與 TypeScript 的英文新聞」。它們與**排程**頁面上的是同一批排程，規則也相同：只有預設（`daily`、`weekdays`、`weekly`、至少 5 分鐘的 `interval`、`once`）、一個 IANA 時區、每個帳號最多 50 個、名稱最多 120 個字元、指示不超過 root 在代理設定中設定的上限（`schedule_instruction_max_chars`，預設 10,000，最多 100,000）。這個工具呼叫的是排程 API 本身的服務，所以頁面會拒絕的呼叫在這裡也會被拒絕，並附上相同的說明。
 
 | 參數 | 型別 | 必填 | 預設／範圍 |
 |---|---|---|---|
 | `action` | `"list"`、`"get"`、`"create"`、`"update"` 或 `"delete"` | 是 | 無 |
 | `schedule_id` | integer | `get`、`update` 與 `delete` | `list` 顯示的 id |
 | `title` | string | `create` | 排程的名稱，最多 120 個字元；也是它的對話的標題 |
-| `content` | string | `create` | 每次要做的事，最多 4,000 個字元；要寫成完整的請求，因為執行時沒有人會回答問題；`update` 會整段取代它 |
+| `content` | string | `create` | 每次要做的事，最多為 `list` 顯示的上限（`content_limit`）；更長的內容會被拒絕並附上上限，而在較高上限下儲存的排程會繼續完整執行；要寫成完整的請求，因為執行時沒有人會回答問題；`update` 會整段取代它 |
 | `recurrence` | `"daily"`、`"weekdays"`、`"weekly"`、`"interval"` 或 `"once"` | `create` | `daily` 與 `weekdays` 使用 `time_of_day`；`weekly` 使用 `time_of_day` 與 `weekdays`；`interval` 使用 `interval_minutes`；`once` 使用 `run_date` 與 `time_of_day`，只執行一次，之後自動關閉 |
 | `time_of_day` | string | 日曆型預設或 `once` 時 | `time_zone` 中的當地 `HH:MM`（24 小時制） |
 | `run_date` | string | 僅 `once` | `time_zone` 中的當地 `YYYY-MM-DD`；已經過去的日期與時間會被拒絕 |
@@ -793,7 +793,7 @@ Archive agent 就是你與之對話的助理（或其中一位館員）。它本
 
 `create` 需要 `title`、`content` 與 `recurrence` 及其時間欄位；`update` 只修改給定的欄位（新的 `recurrence` 從同一次呼叫的時間欄位開始）；所選動作不使用的引數會被拒絕（`invalid_tool_arguments`）。
 
-**結果。** `list` 回傳 `<schedules count limit page>`，每個排程一個 `<schedule id name recurrence time_zone enabled next_run auto_approve page>`，其指示為文字內容（列表中截至 600 個字元，結尾是 `<truncated limit_chars original_chars/>`；列表的註記說明修改前要先用 `get` 讀取全文，因為 `update` 會整段取代內容）。`get` 回傳 `<schedule_read>`，內含一個排程與其完整指示。`recurrence` 是白話的時間表（「每天 15:00」），`next_run` 是以排程自身時區表示的下一次定期執行，格式為 ISO 8601（暫停時不存在），`page` 是該排程在排程頁面上的位址（`/schedules/<id>`）。`create` 與 `update` 回傳 `<schedule_created>`／`<schedule_updated>`，附上完整的排程與一則說明它已在排程頁面上的註記；`delete` 回傳 `<schedule_deleted id name>` 與一則說明它的對話仍留在聊天中的註記。聊天卡片會重新整理排程頁面。
+**結果。** `list` 回傳 `<schedules count limit content_limit page>`（`content_limit` 是新的或修改過的排程目前可用的最長內容），每個排程一個 `<schedule id name recurrence time_zone enabled next_run auto_approve page>`，其指示為文字內容（列表中截至 600 個字元，結尾是 `<truncated limit_chars original_chars/>`；列表的註記說明修改前要先用 `get` 讀取全文，因為 `update` 會整段取代內容）。`get` 回傳 `<schedule_read>`，內含一個排程與其完整指示。`recurrence` 是白話的時間表（「每天 15:00」），`next_run` 是以排程自身時區表示的下一次定期執行，格式為 ISO 8601（暫停時不存在），`page` 是該排程在排程頁面上的位址（`/schedules/<id>`）。`create` 與 `update` 回傳 `<schedule_created>`／`<schedule_updated>`，附上完整的排程與一則說明它已在排程頁面上的註記；`delete` 回傳 `<schedule_deleted id name>` 與一則說明它的對話仍留在聊天中的註記。聊天卡片會重新整理排程頁面。
 
 **郵件與日曆權限。** 可以允許排程的執行不經卡片採取平常會詢問的五個 Google 動作（`gmail_send`、`gmail_trash`、`calendar_create_event`、`calendar_update_event`、`calendar_delete_event`）中的每一項；見[排程執行中的核准](./agent.md#排程執行中的核准)。模型永遠無法授予它們：這個工具沒有這樣的引數。使用 `request_mail_calendar_writes: true` 時，呼叫會等待**整個請求一張核准卡片**。卡片顯示呼叫完成後排程的樣子（名稱、指示、時間表、時區、狀態、下一次執行；修改會把每個變更的欄位以修改前與修改後並列），以及五個動作，因為是代理請求的，所以全部已勾選，並附上排程頁面所顯示的風險警告。你取消勾選不想要的項目，然後按一次**核准**：排程會以恰好被勾選的動作建立或修改（全部不勾選則不帶任何動作套用）。**拒絕**則什麼都不套用；模型會被告知它可以不帶這個請求再呼叫一次。`false` 不需要卡片，因為收回權限永遠是安全的。
 

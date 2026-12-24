@@ -61,6 +61,8 @@ export const schedules = {
     instructionHelp:
       "Write it as you would in chat. It runs without you there, so say what to do when there is nothing new.",
     counter: "{used} / {max} characters",
+    instructionOverLimit:
+      "This instruction is longer than the current limit of {max} characters. It keeps running as it is; a change must fit the limit.",
     repeats: "Repeats",
     repeatDaily: "Every day",
     repeatWeekdays: "Every weekday (Mon–Fri)",
@@ -101,6 +103,7 @@ export const schedules = {
   error: {
     nameRequired: "Give the schedule a name.",
     instructionRequired: "Tell the assistant what to do.",
+    instructionTooLong: "Keep the instruction to {max} characters or fewer.",
     timeRequired: "Choose a time.",
     daysRequired: "Choose at least one day.",
     intervalMin: "The shortest interval is 5 minutes.",

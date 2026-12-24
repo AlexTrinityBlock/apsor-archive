@@ -1,5 +1,9 @@
 """Run the agent's ``manage_schedule`` tool (archive-tools-v45): the person's schedules.
 
+``content`` is checked against the stored limit root sets in Settings
+(``agent_config.schedule_instruction_max_chars``); list shows it as
+``content_limit`` and a longer content fails with the limit named.
+
 Every action goes through the Schedules API's own service and schemas, so the
 presets, the time zone check, the field limits, and the per-account limit are
 the same as on the Schedules page. Two rules are decided here from the run
@@ -17,7 +21,7 @@ actions the person ticks there arrive as ``granted`` when the approved call
 runs. ``false`` clears every grant at once (narrowing needs no card).
 """
 
-from collections.abc import Sequence
+from collections.abc import Awaitable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -37,6 +41,7 @@ from app.module.agent.domain.tool_args import ManageScheduleArgs
 from app.module.agent.domain.xml_domain import attributes, clipped_text, xml_text
 from app.module.agent.exception.domain_error import (
     AgentScheduleApprovalRequiredError,
+    AgentScheduleInstructionTooLongError,
     AgentScheduleInvalidError,
     AgentScheduleRunWriteError,
     AgentScheduleToolUnavailableError,
@@ -62,7 +67,9 @@ LIST_NOTE = (
     f"The person sees and edits these on the Schedules page ({SCHEDULES_PAGE}); each "
     "schedule runs in its own conversation. Change one with action update and its id. "
     "A clipped content ends in <truncated/>: action get with its id shows it whole; "
-    "read it whole before an update of content, which replaces it."
+    "read it whole before an update of content, which replaces it. content_limit is the "
+    "most characters a new or changed content may have (root sets it); a longer "
+    "existing content keeps running unchanged."
 )
 SAVED_NOTE = (
     "It is on the Schedules page ({page}), where the person can run, pause, edit, or "
@@ -117,6 +124,17 @@ def _invalid(exc: ValidationError) -> AgentScheduleInvalidError:
         message = str(error.get("msg", "invalid value")).removeprefix("Value error, ")
         messages.append(f"{location}: {message}" if location else message)
     return AgentScheduleInvalidError("; ".join(messages) or "The schedule is not valid.")
+
+
+async def _saving[T](call: Awaitable[T]) -> T:
+    """Run a save or its preview; a too-long instruction is named as the content."""
+    try:
+        return await call
+    except AgentScheduleInstructionTooLongError as exc:
+        raise AgentScheduleInvalidError(
+            f"content: {exc.length:,} characters is over the limit of {exc.limit:,} "
+            "characters a schedule's content may have now; shorten it."
+        ) from exc
 
 
 def _create_payload(
@@ -189,7 +207,7 @@ async def run_manage_schedule(
     schedules = _service(services)
     context = await _run_context(schedules, services, run_id)
     if args.action == "list":
-        return _list_result(await schedules.list())
+        return _list_result(await schedules.list(), await schedules.instruction_limit())
     if args.action == "get":
         assert args.schedule_id is not None
         found = await schedules.get(args.schedule_id)
@@ -199,11 +217,11 @@ async def run_manage_schedule(
         raise AgentScheduleRunWriteError()
     grants = _checked_grants(args, granted)
     if args.action == "create":
-        created = await schedules.create(_create_payload(args, context, grants))
+        created = await _saving(schedules.create(_create_payload(args, context, grants)))
         return _saved_result("schedule_created", "create", created, grants)
     assert args.schedule_id is not None
     if args.action == "update":
-        updated = await schedules.update(args.schedule_id, _update_payload(args, grants))
+        updated = await _saving(schedules.update(args.schedule_id, _update_payload(args, grants)))
         return _saved_result("schedule_updated", "update", updated, grants)
     gone = await schedules.get(args.schedule_id)
     await schedules.delete(args.schedule_id)
@@ -232,11 +250,11 @@ async def schedule_request_preview(
     requested = list(SCHEDULE_GRANTS)
     before: ScheduleDraft | None = None
     if args.action == "create":
-        after = await schedules.preview_create(_create_payload(args, context, requested))
+        after = await _saving(schedules.preview_create(_create_payload(args, context, requested)))
     else:
         assert args.schedule_id is not None
-        before, after = await schedules.preview_update(
-            args.schedule_id, _update_payload(args, requested)
+        before, after = await _saving(
+            schedules.preview_update(args.schedule_id, _update_payload(args, requested))
         )
     return {
         "tool": "manage_schedule",
@@ -295,9 +313,16 @@ def _schedule_data(schedule: AgentScheduleSchema) -> dict[str, Any]:
     }
 
 
-def _list_result(schedules: list[AgentScheduleSchema]) -> tuple[str, dict[str, Any], None]:
+def _list_result(
+    schedules: list[AgentScheduleSchema], content_limit: int
+) -> tuple[str, dict[str, Any], None]:
     head = attributes(
-        {"count": len(schedules), "limit": MAX_SCHEDULES_PER_ACCOUNT, "page": SCHEDULES_PAGE}
+        {
+            "count": len(schedules),
+            "limit": MAX_SCHEDULES_PER_ACCOUNT,
+            "content_limit": content_limit,
+            "page": SCHEDULES_PAGE,
+        }
     )
     if not schedules:
         content = (

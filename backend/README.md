@@ -787,6 +787,7 @@ is `400 invalid_request`.
 | `max_plot_points` | 10,000 | 100–50,000; `render_plot` data points |
 | `max_plot_bytes` | 600,000 | 10,000–2,000,000; `render_plot` serialized size |
 | `max_plot_nodes` | 100,000 | 1,000–500,000; `>= max_plot_points` |
+| `schedule_instruction_max_chars` | 10,000 | 1,000–100,000; checked on a schedule's create and on an update that changes its instruction (`GET /agent/schedules/limits` gives it to every account) |
 
 Pydantic validates the request and `AgentRuntimeConfig` repeats the same
 checks; PostgreSQL check constraints enforce the ranges and the one cross-field

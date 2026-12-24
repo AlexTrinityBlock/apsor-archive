@@ -601,7 +601,7 @@ class _ToolServiceScope:
                     conversation_id=conversation_id,
                     wakes_agent=cast(Settings, state.settings).agent_wakeup_enabled,
                 ),
-                schedules=AgentScheduleService(AgentScheduleRepository(session, self.user_id)),
+                schedules=build_schedule_service(session, self.user_id),
                 server_timezone=cast(Settings, state.settings).timezone,
             )
             yield services
@@ -1830,12 +1830,30 @@ def build_schedule_dispatcher(
     )
 
 
+async def load_schedule_instruction_limit(session: AsyncSession) -> int:
+    """The stored schedule instruction limit, read in the caller's session.
+
+    ``agent_config`` is read-all, so any account's session may read it; the
+    read never creates the row, and while none exists the default applies.
+    """
+    service = AgentSettingsService(AgentConfigRepository(session))
+    return (await service.peek_runtime_config()).schedule_instruction_max_chars
+
+
+def build_schedule_service(session: AsyncSession, user_id: int) -> AgentScheduleService:
+    """One owner's schedules on ``session``; the instruction limit is read when needed."""
+    return AgentScheduleService(
+        AgentScheduleRepository(session, user_id),
+        instruction_limit=lambda: load_schedule_instruction_limit(session),
+    )
+
+
 def get_schedule_service(
     user: UserSchema = Depends(require_authenticated),
     session: AsyncSession = Depends(get_db_session),
 ) -> AgentScheduleService:
     """The signed-in account's own schedules on the request transaction (owner-only RLS)."""
-    return AgentScheduleService(AgentScheduleRepository(session, user.user_id))
+    return build_schedule_service(session, user.user_id)
 
 
 def _available_web_provider(
@@ -1905,6 +1923,7 @@ __all__ = [
     "build_headless_run_executor",
     "build_run_attach_service",
     "build_schedule_dispatcher",
+    "build_schedule_service",
     "build_wakeup_dispatcher",
     "get_agent_chat_generator",
     "get_agent_model_plan",
@@ -1922,5 +1941,6 @@ __all__ = [
     "get_system_prompt_admin_service",
     "get_user_generator",
     "load_agent_runtime_config",
+    "load_schedule_instruction_limit",
     "with_account_limits",
 ]
