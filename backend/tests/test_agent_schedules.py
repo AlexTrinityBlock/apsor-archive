@@ -236,7 +236,7 @@ def test_create_list_get_update_and_delete(client: TestClient) -> None:
         {**DAILY, "recurrence": "cron"},
         {**DAILY, "name": "   "},
         {**DAILY, "name": "x" * 121},
-        {**DAILY, "instruction": "x" * 4001},
+        {**DAILY, "instruction": "x" * 100_001},
         {**DAILY, "surprise": True},
     ],
 )

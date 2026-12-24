@@ -43,6 +43,7 @@ export interface AgentRuntimeValues {
   readonly max_plot_points: number;
   readonly max_plot_bytes: number;
   readonly max_plot_nodes: number;
+  readonly schedule_instruction_max_chars: number;
   readonly model_escalation_enabled: boolean;
 }
 
@@ -139,6 +140,18 @@ const TOOL_FIELDS: readonly NumericFieldSpec[] = [
   },
 ];
 
+const SCHEDULE_FIELDS: readonly NumericFieldSpec[] = [
+  {
+    key: "schedule_instruction_max_chars",
+    labelKey: "settings.agent.fieldScheduleInstructionLabel",
+    unitKey: "settings.agent.fieldScheduleInstructionUnit",
+    min: 1000,
+    max: 100000,
+    step: 1000,
+    hintKey: "settings.agent.fieldScheduleInstructionHint",
+  },
+];
+
 // Edited by the two sliders of CompactionBudgetField; listed here so they are
 // validated like every other numeric field.
 const COMPACTION_BUDGET_FIELDS: readonly NumericFieldSpec[] = [
@@ -198,6 +211,7 @@ function localizeSpec(
 const ALL_FIELD_SPECS: readonly NumericFieldSpec[] = [
   ...CONTEXT_FIELDS,
   ...TOOL_FIELDS,
+  ...SCHEDULE_FIELDS,
   ...COMPACTION_BUDGET_FIELDS,
   ...COMPACTION_FIELDS,
 ];
@@ -216,6 +230,7 @@ const VALUE_KEYS: readonly (keyof AgentRuntimeValues)[] = [
   "max_plot_points",
   "max_plot_bytes",
   "max_plot_nodes",
+  "schedule_instruction_max_chars",
   "model_escalation_enabled",
 ];
 
@@ -236,6 +251,7 @@ function toDraft(values: AgentRuntimeValues): DraftValues {
     max_plot_points: String(values.max_plot_points),
     max_plot_bytes: String(values.max_plot_bytes),
     max_plot_nodes: String(values.max_plot_nodes),
+    schedule_instruction_max_chars: String(values.schedule_instruction_max_chars),
     model_escalation_enabled: values.model_escalation_enabled,
   };
 }
@@ -257,6 +273,7 @@ function fromDraft(draft: DraftValues): AgentRuntimeValues {
     max_plot_points: Number(draft.max_plot_points),
     max_plot_bytes: Number(draft.max_plot_bytes),
     max_plot_nodes: Number(draft.max_plot_nodes),
+    schedule_instruction_max_chars: Number(draft.schedule_instruction_max_chars),
     model_escalation_enabled: draft.model_escalation_enabled,
   };
 }
@@ -407,6 +424,7 @@ export function AgentRuntimePanel({
 
   const contextFields = CONTEXT_FIELDS.map((spec) => localizeSpec(spec, t));
   const toolFields = TOOL_FIELDS.map((spec) => localizeSpec(spec, t));
+  const scheduleFields = SCHEDULE_FIELDS.map((spec) => localizeSpec(spec, t));
   const compactionFields = COMPACTION_FIELDS.map((spec) => localizeSpec(spec, t));
 
   const updateNumber = (field: NumericField, next: string) => {
@@ -612,6 +630,23 @@ export function AgentRuntimePanel({
               disabled={saving}
               error={validation.fieldErrors.max_plot_nodes}
               onValueChange={(next) => updateNumber("max_plot_nodes", next)}
+            />
+          </RuntimeGroup>
+
+          <RuntimeGroup
+            slot={t("settings.agent.groupSchedulesSlot")}
+            title={t("settings.agent.groupSchedulesTitle")}
+            description={t("settings.agent.groupSchedulesDescription")}
+          >
+            <RuntimeNumberField
+              spec={scheduleFields[0]}
+              value={draft.schedule_instruction_max_chars}
+              defaultValue={defaults.schedule_instruction_max_chars}
+              disabled={saving}
+              error={validation.fieldErrors.schedule_instruction_max_chars}
+              onValueChange={(next) =>
+                updateNumber("schedule_instruction_max_chars", next)
+              }
             />
           </RuntimeGroup>
 

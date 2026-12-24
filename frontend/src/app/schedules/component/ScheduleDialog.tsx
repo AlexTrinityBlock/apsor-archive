@@ -10,6 +10,7 @@ import {
 } from "../../generated-apis-types/agent/agent";
 import type { AgentScheduleSchema } from "../../generated-apis-types/schemas";
 import { translateApiError, useI18n } from "../../i18n";
+import { useInstructionLimit } from "../hook/useInstructionLimit";
 import { useScheduleCopy } from "../hook/useScheduleCopy";
 import { useStoreSchedule } from "../hook/useStoreSchedule";
 import {
@@ -21,9 +22,11 @@ import {
   needsCostConfirm,
   newDraft,
   runsPerDay,
+  updatePayload,
   validateDraft,
   type DraftErrors,
   type DraftField,
+  type InstructionLimit,
   type ScheduleDraft,
 } from "../schedule-rules";
 import { formatRunTime } from "../schedule-text";
@@ -52,6 +55,10 @@ export function ScheduleDialog({ schedule, onClose }: ScheduleDialogProps) {
   const create = useCreateAgentSchedule();
   const update = useUpdateAgentSchedule();
   const saving = create.isPending || update.isPending;
+  const limit: InstructionLimit = {
+    max: useInstructionLimit(),
+    saved: schedule?.instruction ?? null,
+  };
 
   const [now] = useState(() => new Date());
   const [initial] = useState<ScheduleDraft>(() =>
@@ -85,7 +92,7 @@ export function ScheduleDialog({ schedule, onClose }: ScheduleDialogProps) {
   const change = (next: ScheduleDraft) => {
     setDraft(next);
     // A field's error clears as soon as it is fixed; a new one waits for blur or submit.
-    const current = validateDraft(next, checkTime(next));
+    const current = validateDraft(next, checkTime(next), limit);
     setShown((errors) => {
       const kept: DraftErrors = {};
       for (const field of Object.keys(errors) as DraftField[]) {
@@ -98,7 +105,7 @@ export function ScheduleDialog({ schedule, onClose }: ScheduleDialogProps) {
   };
 
   const blur = (field: DraftField) => {
-    const error = validateDraft(draft, checkTime(draft))[field];
+    const error = validateDraft(draft, checkTime(draft), limit)[field];
     setSubmitted(false);
     setShown((errors) => {
       const next = { ...errors };
@@ -125,10 +132,12 @@ export function ScheduleDialog({ schedule, onClose }: ScheduleDialogProps) {
   const save = async () => {
     setServerError(null);
     try {
-      const data = draftPayload(draft, locale);
       const saved = schedule
-        ? await update.mutateAsync({ scheduleId: schedule.id, data })
-        : await create.mutateAsync({ data });
+        ? await update.mutateAsync({
+            scheduleId: schedule.id,
+            data: updatePayload(draft, locale, schedule),
+          })
+        : await create.mutateAsync({ data: draftPayload(draft, locale) });
       await store(saved);
       onClose();
       if (schedule) {
@@ -151,7 +160,7 @@ export function ScheduleDialog({ schedule, onClose }: ScheduleDialogProps) {
   };
 
   const submit = () => {
-    const errors = validateDraft(draft, checkTime(draft));
+    const errors = validateDraft(draft, checkTime(draft), limit);
     const first = firstInvalidField(errors);
     if (first !== null) {
       setShown(errors);
@@ -266,6 +275,7 @@ export function ScheduleDialog({ schedule, onClose }: ScheduleDialogProps) {
           errors={shown}
           alert={submitted}
           now={now}
+          limit={limit}
           focusField={focusField}
           onChange={change}
           onBlur={blur}

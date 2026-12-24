@@ -486,6 +486,8 @@ class ScheduleToolServiceProtocol(Protocol):
 
     async def run_facts(self, run_id: int) -> ScheduleRunFacts | None: ...
 
+    async def instruction_limit(self) -> int: ...
+
 
 @dataclass(frozen=True)
 class AgentToolServices:

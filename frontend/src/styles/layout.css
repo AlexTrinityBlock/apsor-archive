@@ -62,8 +62,11 @@
 }
 
 .app-shell.rail-collapsed .rail-header {
-  padding: 0;
+  height: auto;
+  flex-direction: column;
   justify-content: center;
+  gap: 10px;
+  padding: 12px 0;
 }
 
 .brand-cluster {
@@ -158,6 +161,11 @@
   border: 0.7px solid var(--mono-grid);
   border-radius: 4px;
   transition: all var(--transition-smooth);
+}
+
+.app-shell.rail-collapsed .rail-toggle-btn {
+  width: 40px;
+  height: 40px;
 }
 
 .rail-toggle-btn:hover {
@@ -351,6 +359,7 @@
 
 .app-shell.rail-collapsed .rail-footer {
   align-items: center;
+  gap: 10px;
   padding: 12px 0;
 }
 
@@ -367,11 +376,11 @@
 
 .app-shell.rail-collapsed .rail-account {
   width: 44px;
-  height: auto;
+  height: 44px;
   flex-direction: column;
   justify-content: center;
-  gap: 3px;
-  padding: 4px 0;
+  gap: 0;
+  padding: 0;
 }
 
 .rail-account__mark {
@@ -696,6 +705,9 @@
   }
 
   .app-shell.rail-collapsed .rail-header {
+    height: 60px;
+    flex-direction: row;
+    gap: 0;
     padding: 0 16px;
     justify-content: space-between;
   }
@@ -755,6 +767,7 @@
 
   .app-shell.rail-collapsed .rail-footer {
     align-items: stretch;
+    gap: 8px;
     padding: 12px 10px;
   }
 

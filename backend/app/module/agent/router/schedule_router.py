@@ -12,6 +12,7 @@ from app.module.agent.dependencies import get_schedule_service
 from app.module.agent.schema.schedule_schema import (
     AgentScheduleCreateSchema,
     AgentScheduleDetailSchema,
+    AgentScheduleLimitsSchema,
     AgentScheduleSchema,
     AgentScheduleUpdateSchema,
 )
@@ -55,6 +56,18 @@ async def create_schedule(
 ) -> AgentScheduleDetailSchema:
     """Create a schedule; its conversation is created when it first runs."""
     return await service.create(payload)
+
+
+@router.get(
+    "/limits",
+    response_model=AgentScheduleLimitsSchema,
+    operation_id="getAgentScheduleLimits",
+)
+async def get_schedule_limits(
+    service: AgentScheduleService = Depends(get_schedule_service),
+) -> AgentScheduleLimitsSchema:
+    """The longest instruction a schedule may be saved with now (root sets it)."""
+    return AgentScheduleLimitsSchema(instruction_max_chars=await service.instruction_limit())
 
 
 @router.get(

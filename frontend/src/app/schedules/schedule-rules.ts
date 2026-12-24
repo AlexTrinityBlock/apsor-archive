@@ -6,6 +6,7 @@
 import type {
   AgentScheduleCreateSchema,
   AgentScheduleSchema,
+  AgentScheduleUpdateSchema,
 } from "../generated-apis-types/schemas";
 
 /** The recurrence presets the backend accepts; never cron. */
@@ -20,9 +21,13 @@ export const MAX_INTERVAL_MINUTES = 1440;
 /** Below this interval the form warns about cost and asks once on save. */
 export const COST_WARNING_BELOW_MINUTES = 30;
 export const NAME_MAX_CHARS = 80;
-export const INSTRUCTION_MAX_CHARS = 4000;
-/** The instruction counter appears from this many characters. */
-export const INSTRUCTION_COUNTER_FROM = 3600;
+/**
+ * The server's default instruction limit, used until the stored one (root's
+ * setting, `GET /agent/schedules/limits`) loads; the server enforces it either way.
+ */
+export const DEFAULT_INSTRUCTION_MAX_CHARS = 10_000;
+/** The instruction counter appears from this share of the limit. */
+export const INSTRUCTION_COUNTER_SHARE = 0.9;
 export const DEFAULT_TIME = "08:00";
 
 /** The Google actions a schedule may take without asking, each granted on its own. */
@@ -287,6 +292,7 @@ export type DraftField = "name" | "instruction" | "date" | "time" | "days" | "ev
 export type DraftErrorCode =
   | "nameRequired"
   | "instructionRequired"
+  | "instructionTooLong"
   | "timeRequired"
   | "daysRequired"
   | "intervalMin"
@@ -404,17 +410,56 @@ function intervalError(draft: ScheduleDraft): DraftErrorCode | null {
   return minutes > MAX_INTERVAL_MINUTES ? "intervalMax" : null;
 }
 
+/** The stored instruction limit and, when editing, the instruction as saved. */
+export interface InstructionLimit {
+  readonly max: number;
+  /** The saved schedule's instruction; `null` for a new schedule. */
+  readonly saved: string | null;
+}
+
+/** The instruction counter appears from this many characters. */
+export function instructionCounterFrom(max: number): number {
+  return Math.floor(max * INSTRUCTION_COUNTER_SHARE);
+}
+
+/**
+ * Whether the draft's instruction differs from the saved one (always for a
+ * new schedule). Only a changed instruction is sent and checked against the
+ * limit, so a schedule saved under a higher limit keeps its other fields
+ * editable.
+ */
+export function instructionChanged(draft: ScheduleDraft, saved: string | null): boolean {
+  return saved === null || draft.instruction.trim() !== saved.trim();
+}
+
+/** Whether a saved instruction is longer than the limit now (it still runs whole). */
+export function savedOverLimit(limit: InstructionLimit): boolean {
+  return limit.saved !== null && limit.saved.trim().length > limit.max;
+}
+
 /**
  * Every problem with the draft, one per field. With `now`, a one-time run
- * whose date and time have passed is an error too.
+ * whose date and time have passed is an error too; with `limit`, a new or
+ * changed instruction over it is.
  */
-export function validateDraft(draft: ScheduleDraft, now?: Date): DraftErrors {
+export function validateDraft(
+  draft: ScheduleDraft,
+  now?: Date,
+  limit?: InstructionLimit,
+): DraftErrors {
   const errors: DraftErrors = {};
   if (draft.name.trim().length === 0) {
     errors.name = "nameRequired";
   }
-  if (draft.instruction.trim().length === 0) {
+  const instruction = draft.instruction.trim();
+  if (instruction.length === 0) {
     errors.instruction = "instructionRequired";
+  } else if (
+    limit !== undefined &&
+    instruction.length > limit.max &&
+    instructionChanged(draft, limit.saved)
+  ) {
+    errors.instruction = "instructionTooLong";
   }
   if (draft.preset === "interval") {
     const every = intervalError(draft);
@@ -497,6 +542,20 @@ export function draftPayload(draft: ScheduleDraft, locale: AgentScheduleCreateSc
     locale,
     auto_approve: normalizeGrants(draft.grants),
   } satisfies AgentScheduleCreateSchema;
+}
+
+/**
+ * The PATCH body for an edited schedule: the whole draft, without the
+ * instruction when it is unchanged (a longer one saved under a higher limit
+ * stays as it is).
+ */
+export function updatePayload(
+  draft: ScheduleDraft,
+  locale: AgentScheduleCreateSchema["locale"],
+  saved: AgentScheduleSchema,
+): AgentScheduleUpdateSchema {
+  const { instruction, ...rest } = draftPayload(draft, locale);
+  return instructionChanged(draft, saved.instruction) ? { ...rest, instruction } : rest;
 }
 
 /** Whether the draft differs from where it started, so closing must ask. */

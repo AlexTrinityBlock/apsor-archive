@@ -86,7 +86,11 @@ export const settings = {
     groupToolsTitle: "Tool execution",
     groupToolsDescription:
       "How many tools may run at once. One tool result may use up to a quarter of the compaction threshold; calls that run at once split it evenly.",
-    groupCompactionSlot: "Group 03",
+    groupSchedulesSlot: "Group 03",
+    groupSchedulesTitle: "Schedules",
+    groupSchedulesDescription:
+      "How long the standing instruction of a daily schedule may be, for every account.",
+    groupCompactionSlot: "Group 04",
     groupCompactionTitle: "Compaction detail",
     groupCompactionDescription:
       "How much material your librarian keeps in the handoff note it writes for itself when older turns are folded away.",
@@ -114,6 +118,10 @@ export const settings = {
     fieldPlotNodesUnit: "nodes",
     fieldPlotNodesHint:
       "Maximum JSON nodes walked in one figure; must be at least the data point limit. Default 100,000.",
+    fieldScheduleInstructionLabel: "Schedule instruction length",
+    fieldScheduleInstructionUnit: "characters",
+    fieldScheduleInstructionHint:
+      "The longest instruction a schedule may be saved with, on the Schedules page or by the agent. Lowering it never changes or stops an existing longer schedule; only a new or changed instruction must fit. Default 10,000.",
     compactionBudgetLabel: "Room for carried requests",
     compactionBudgetValue: "{chars} characters",
     compactionBudgetHint:

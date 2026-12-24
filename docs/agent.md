@@ -125,7 +125,7 @@ An account that is out of its chat allowance gets a `ui.notice` with the reason 
 
 ## Daily schedules
 
-A **schedule** is a standing instruction the agent carries out on its own at set times, such as "summarise new mail every weekday at 08:00". Schedules live on the **Schedules** page (`/api/v1/agent/schedules`); each account keeps at most 50. A schedule fires the agent with its full toolset through the same wake-up path: one notification entry and one headless run.
+A **schedule** is a standing instruction the agent carries out on its own at set times, such as "summarise new mail every weekday at 08:00". Schedules live on the **Schedules** page (`/api/v1/agent/schedules`); each account keeps at most 50. An instruction may be as long as root's `schedule_instruction_max_chars` agent setting (default 10,000, at most 100,000; [configuration](./configuration.md#agent-schedules)); lowering it never touches an existing schedule, which keeps firing whole. A schedule fires the agent with its full toolset through the same wake-up path: one notification entry and one headless run.
 
 ### When a schedule fires
 

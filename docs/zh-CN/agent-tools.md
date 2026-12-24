@@ -774,14 +774,14 @@
 
 ### `manage_schedule`
 
-**用途。** 你的[每日定时任务](./agent.md#每日定时任务)：代理在设定的时间、各自在自己的对话中自行执行的常驻指令。代理可以在聊天中列出、创建、修改、暂停、恢复与删除它们，例如“每天下午 3 点帮我收集关于 AI、Python 与 TypeScript 的英文新闻”。它们与**定时任务**页面上的是同一批定时任务，规则也相同：只有预设（`daily`、`weekdays`、`weekly`、至少 5 分钟的 `interval`、`once`）、一个 IANA 时区、每个账号最多 50 个、名称最多 120 个字符、指令最多 4,000 个字符。这个工具调用的是定时任务 API 本身的服务，所以页面会拒绝的调用在这里也会被拒绝，并附上相同的说明。
+**用途。** 你的[每日定时任务](./agent.md#每日定时任务)：代理在设定的时间、各自在自己的对话中自行执行的常驻指令。代理可以在聊天中列出、创建、修改、暂停、恢复与删除它们，例如“每天下午 3 点帮我收集关于 AI、Python 与 TypeScript 的英文新闻”。它们与**定时任务**页面上的是同一批定时任务，规则也相同：只有预设（`daily`、`weekdays`、`weekly`、至少 5 分钟的 `interval`、`once`）、一个 IANA 时区、每个账号最多 50 个、名称最多 120 个字符、指令不超过 root 在代理设置中设置的上限（`schedule_instruction_max_chars`，默认 10,000，最多 100,000）。这个工具调用的是定时任务 API 本身的服务，所以页面会拒绝的调用在这里也会被拒绝，并附上相同的说明。
 
 | 参数 | 类型 | 必填 | 默认／范围 |
 |---|---|---|---|
 | `action` | `"list"`、`"get"`、`"create"`、`"update"` 或 `"delete"` | 是 | 无 |
 | `schedule_id` | integer | `get`、`update` 与 `delete` | `list` 显示的 id |
 | `title` | string | `create` | 定时任务的名称，最多 120 个字符；也是它的对话的标题 |
-| `content` | string | `create` | 每次要做的事，最多 4,000 个字符；要写成完整的请求，因为运行时没有人会回答问题；`update` 会整段替换它 |
+| `content` | string | `create` | 每次要做的事，最多为 `list` 显示的上限（`content_limit`）；更长的内容会被拒绝并附上上限，而在较高上限下保存的定时任务会继续完整运行；要写成完整的请求，因为运行时没有人会回答问题；`update` 会整段替换它 |
 | `recurrence` | `"daily"`、`"weekdays"`、`"weekly"`、`"interval"` 或 `"once"` | `create` | `daily` 与 `weekdays` 使用 `time_of_day`；`weekly` 使用 `time_of_day` 与 `weekdays`；`interval` 使用 `interval_minutes`；`once` 使用 `run_date` 与 `time_of_day`，只运行一次，之后自动关闭 |
 | `time_of_day` | string | 日历型预设或 `once` 时 | `time_zone` 中的本地 `HH:MM`（24 小时制） |
 | `run_date` | string | 仅 `once` | `time_zone` 中的本地 `YYYY-MM-DD`；已经过去的日期与时间会被拒绝 |
@@ -793,7 +793,7 @@
 
 `create` 需要 `title`、`content` 与 `recurrence` 及其时间字段；`update` 只修改给定的字段（新的 `recurrence` 从同一次调用的时间字段开始）；所选操作不使用的参数会被拒绝（`invalid_tool_arguments`）。
 
-**结果。** `list` 返回 `<schedules count limit page>`，每个定时任务一个 `<schedule id name recurrence time_zone enabled next_run auto_approve page>`，其指令为文本内容（列表中截至 600 个字符，结尾是 `<truncated limit_chars original_chars/>`；列表的注记说明修改前要先用 `get` 读取全文，因为 `update` 会整段替换内容）。`get` 返回 `<schedule_read>`，内含一个定时任务与其完整指令。`recurrence` 是通俗的时间表（“每天 15:00”），`next_run` 是以定时任务自身时区表示的下一次定期运行，格式为 ISO 8601（暂停时不存在），`page` 是该定时任务在定时任务页面上的地址（`/schedules/<id>`）。`create` 与 `update` 返回 `<schedule_created>`／`<schedule_updated>`，附上完整的定时任务与一条说明它已在定时任务页面上的注记；`delete` 返回 `<schedule_deleted id name>` 与一条说明它的对话仍留在聊天中的注记。聊天卡片会刷新定时任务页面。
+**结果。** `list` 返回 `<schedules count limit content_limit page>`（`content_limit` 是新的或修改过的定时任务当前可用的最长内容），每个定时任务一个 `<schedule id name recurrence time_zone enabled next_run auto_approve page>`，其指令为文本内容（列表中截至 600 个字符，结尾是 `<truncated limit_chars original_chars/>`；列表的注记说明修改前要先用 `get` 读取全文，因为 `update` 会整段替换内容）。`get` 返回 `<schedule_read>`，内含一个定时任务与其完整指令。`recurrence` 是通俗的时间表（“每天 15:00”），`next_run` 是以定时任务自身时区表示的下一次定期运行，格式为 ISO 8601（暂停时不存在），`page` 是该定时任务在定时任务页面上的地址（`/schedules/<id>`）。`create` 与 `update` 返回 `<schedule_created>`／`<schedule_updated>`，附上完整的定时任务与一条说明它已在定时任务页面上的注记；`delete` 返回 `<schedule_deleted id name>` 与一条说明它的对话仍留在聊天中的注记。聊天卡片会刷新定时任务页面。
 
 **邮件与日历权限。** 可以允许定时任务的运行不经卡片执行平常会询问的五个 Google 操作（`gmail_send`、`gmail_trash`、`calendar_create_event`、`calendar_update_event`、`calendar_delete_event`）中的每一项；见[定时任务运行中的批准](./agent.md#定时任务运行中的批准)。模型永远无法授予它们：这个工具没有这样的参数。使用 `request_mail_calendar_writes: true` 时，调用会等待**整个请求一张批准卡片**。卡片显示调用完成后定时任务的样子（名称、指令、时间表、时区、状态、下一次运行；修改会把每个变更的字段以修改前与修改后并列），以及五个操作，因为是代理请求的，所以全部已勾选，并附上定时任务页面所显示的风险警告。你取消勾选不想要的项目，然后按一次**批准**：定时任务会以恰好被勾选的操作创建或修改（全部不勾选则不带任何操作应用）。**拒绝**则什么都不应用；模型会被告知它可以不带这个请求再调用一次。`false` 不需要卡片，因为收回权限永远是安全的。
 

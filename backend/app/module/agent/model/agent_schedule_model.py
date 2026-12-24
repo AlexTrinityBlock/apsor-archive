@@ -69,7 +69,8 @@ class AgentScheduleModel(Base):
             name="recurrence_fields",
         ),
         CheckConstraint("char_length(name) BETWEEN 1 AND 120", name="name_length"),
-        CheckConstraint("char_length(instruction) BETWEEN 1 AND 4000", name="instruction_length"),
+        # The hard cap; the effective limit is agent_config's, checked on save.
+        CheckConstraint("char_length(instruction) BETWEEN 1 AND 100000", name="instruction_length"),
         CheckConstraint("char_length(time_zone) BETWEEN 1 AND 64", name="time_zone_length"),
         CheckConstraint("locale IN ('en', 'zh-TW', 'zh-CN')", name="locale_valid"),
         CheckConstraint("enabled = (next_run_at IS NOT NULL)", name="next_run_when_enabled"),

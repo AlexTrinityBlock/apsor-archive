@@ -42,6 +42,21 @@ class AgentSettingsService:
         config, _row, _source = await self._effective()
         return config
 
+    async def peek_runtime_config(self) -> AgentRuntimeConfig:
+        """Return the stored snapshot without creating or repairing the row.
+
+        Any account's session may call this (``agent_config`` is read-all,
+        root-write): the schedules read their instruction limit here, and an
+        absent or unreadable row means the domain defaults.
+        """
+        row = await self.repository.get_singleton()
+        if row is None:
+            return AgentRuntimeConfig()
+        try:
+            return _config_from_model(row)
+        except ValueError:
+            return AgentRuntimeConfig()
+
     async def update_settings(
         self,
         values: AgentSettingsUpdateSchema,
@@ -103,6 +118,7 @@ def _config_from_model(row: AgentConfigModel) -> AgentRuntimeConfig:
         max_plot_points=row.max_plot_points,
         max_plot_bytes=row.max_plot_bytes,
         max_plot_nodes=row.max_plot_nodes,
+        schedule_instruction_max_chars=row.schedule_instruction_max_chars,
     )
 
 
@@ -126,6 +142,7 @@ def _apply_config(
     row.max_plot_points = config.max_plot_points
     row.max_plot_bytes = config.max_plot_bytes
     row.max_plot_nodes = config.max_plot_nodes
+    row.schedule_instruction_max_chars = config.schedule_instruction_max_chars
     row.updated_at = now
 
 
@@ -145,6 +162,7 @@ def _values_schema(config: AgentRuntimeConfig) -> AgentSettingsValuesSchema:
         max_plot_points=config.max_plot_points,
         max_plot_bytes=config.max_plot_bytes,
         max_plot_nodes=config.max_plot_nodes,
+        schedule_instruction_max_chars=config.schedule_instruction_max_chars,
     )
 
 

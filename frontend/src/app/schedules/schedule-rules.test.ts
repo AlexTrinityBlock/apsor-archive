@@ -3,19 +3,24 @@ import { describe, expect, test } from "bun:test";
 
 import type { AgentScheduleSchema } from "../generated-apis-types/schemas";
 import {
+  DEFAULT_INSTRUCTION_MAX_CHARS,
   costWarningMinutes,
   draftFromSchedule,
   draftMinutes,
   draftPayload,
   normalizeGrants,
   firstInvalidField,
+  instructionChanged,
+  instructionCounterFrom,
   isDraftDirty,
   lastRunState,
   needsCostConfirm,
   newDraft,
   nextRunPreview,
   runsPerDay,
+  savedOverLimit,
   sortSchedules,
+  updatePayload,
   validateDraft,
   weekdayOrder,
   zonedParts,
@@ -177,6 +182,50 @@ describe("short-interval cost", () => {
       ),
     ).toBe(false);
     expect(needsCostConfirm(draft({ preset: "interval", every: "30", unit: "minutes" }), null)).toBe(false);
+  });
+});
+
+describe("the instruction limit", () => {
+  test("a new instruction over the stored limit is an error; at the limit it is not", () => {
+    const limit = { max: 1000, saved: null };
+    expect(validateDraft(draft({ instruction: "x".repeat(1000) }), undefined, limit)).toEqual({});
+    expect(validateDraft(draft({ instruction: "x".repeat(1001) }), undefined, limit)).toEqual({
+      instruction: "instructionTooLong",
+    });
+    // Surrounding spaces are trimmed before saving, so they do not count.
+    expect(validateDraft(draft({ instruction: ` ${"x".repeat(1000)} ` }), undefined, limit)).toEqual({});
+    // Without a limit only the server checks the length.
+    expect(validateDraft(draft({ instruction: "x".repeat(200_000) }))).toEqual({});
+  });
+
+  test("a saved instruction over a lowered limit stays editable until it changes", () => {
+    const long = "y".repeat(5000);
+    const limit = { max: 2000, saved: long };
+    expect(savedOverLimit(limit)).toBe(true);
+    expect(savedOverLimit({ max: 2000, saved: "short" })).toBe(false);
+    expect(savedOverLimit({ max: 2000, saved: null })).toBe(false);
+    expect(validateDraft(draft({ instruction: long, name: "Renamed" }), undefined, limit)).toEqual({});
+    expect(validateDraft(draft({ instruction: `${long}!` }), undefined, limit)).toEqual({
+      instruction: "instructionTooLong",
+    });
+    expect(validateDraft(draft({ instruction: "Shorter." }), undefined, limit)).toEqual({});
+  });
+
+  test("an update sends the instruction only when it changed", () => {
+    const saved = schedule({ instruction: "Summarise unread mail." });
+    const same = updatePayload(draft({ name: "Renamed", instruction: " Summarise unread mail. " }), "en", saved);
+    expect("instruction" in same).toBe(false);
+    expect(same.name).toBe("Renamed");
+    const changed = updatePayload(draft({ instruction: "Read the calendar." }), "en", saved);
+    expect(changed.instruction).toBe("Read the calendar.");
+    expect(instructionChanged(draft(), null)).toBe(true);
+    expect(instructionChanged(draft(), "Summarise unread mail.")).toBe(false);
+  });
+
+  test("the counter appears near the limit", () => {
+    expect(DEFAULT_INSTRUCTION_MAX_CHARS).toBe(10_000);
+    expect(instructionCounterFrom(10_000)).toBe(9000);
+    expect(instructionCounterFrom(1000)).toBe(900);
   });
 });
 

@@ -37,6 +37,11 @@ from app.module.agent.domain.agent_domain import (
     TOOL_RESULT_SHARE_OF_THRESHOLD,
     split_compaction_budget,
 )
+from app.module.agent.domain.schedule_domain import (
+    DEFAULT_INSTRUCTION_MAX_CHARS,
+    INSTRUCTION_HARD_MAX_CHARS,
+    MIN_INSTRUCTION_MAX_CHARS,
+)
 
 
 @dataclass(frozen=True)
@@ -57,6 +62,9 @@ class AgentRuntimeConfig:
     max_plot_points: int = MAX_PLOT_POINTS
     max_plot_bytes: int = MAX_PLOT_BYTES
     max_plot_nodes: int = MAX_PLOT_NODES
+    # The longest instruction a schedule may be saved with; existing schedules
+    # are never re-checked, only a create or a change of the instruction.
+    schedule_instruction_max_chars: int = DEFAULT_INSTRUCTION_MAX_CHARS
 
     def __post_init__(self) -> None:
         """Reject values the database constraints also reject."""
@@ -96,6 +104,12 @@ class AgentRuntimeConfig:
             ("max_plot_points", self.max_plot_points, 100, 50_000),
             ("max_plot_bytes", self.max_plot_bytes, 10_000, 2_000_000),
             ("max_plot_nodes", self.max_plot_nodes, 1_000, 500_000),
+            (
+                "schedule_instruction_max_chars",
+                self.schedule_instruction_max_chars,
+                MIN_INSTRUCTION_MAX_CHARS,
+                INSTRUCTION_HARD_MAX_CHARS,
+            ),
         )
         for name, value, minimum, maximum in ranges:
             if not isinstance(value, int) or isinstance(value, bool):

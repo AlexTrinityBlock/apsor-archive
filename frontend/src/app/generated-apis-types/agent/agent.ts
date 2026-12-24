@@ -40,6 +40,7 @@ import type {
   AgentRunSchema,
   AgentScheduleCreateSchema,
   AgentScheduleDetailSchema,
+  AgentScheduleLimitsSchema,
   AgentScheduleUpdateSchema,
   AgentSettingsReadSchema,
   AgentSettingsUpdateSchema,
@@ -2893,7 +2894,108 @@ export const useCreateAgentSchedule = <TError = HTTPValidationError,
       > => {
       return useMutation(getCreateAgentScheduleMutationOptions(options), queryClient);
     }
-    export const getDeleteAgentScheduleUrl = (scheduleId: number,) => {
+    export const getGetAgentScheduleLimitsUrl = () => {
+
+
+
+
+  return `/api/v1/agent/schedules/limits`
+}
+
+/**
+ * The longest instruction a schedule may be saved with now (root sets it).
+ * @summary Get Schedule Limits
+ */
+export const getAgentScheduleLimits = async ( options?: Parameters<typeof apiFetch>[1]): Promise<AgentScheduleLimitsSchema> => {
+
+  return apiFetch<AgentScheduleLimitsSchema>(getGetAgentScheduleLimitsUrl(),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetAgentScheduleLimitsQueryKey = () => {
+    return [
+    `/api/v1/agent/schedules/limits`
+    ] as const;
+    }
+
+
+export const getGetAgentScheduleLimitsQueryOptions = <TData = Awaited<ReturnType<typeof getAgentScheduleLimits>>, TError = unknown>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAgentScheduleLimits>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getGetAgentScheduleLimitsQueryKey();
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof getAgentScheduleLimits>>> = ({ signal }) => getAgentScheduleLimits({ signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof getAgentScheduleLimits>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type GetAgentScheduleLimitsQueryResult = NonNullable<Awaited<ReturnType<typeof getAgentScheduleLimits>>>
+export type GetAgentScheduleLimitsQueryError = unknown
+
+
+export function useGetAgentScheduleLimits<TData = Awaited<ReturnType<typeof getAgentScheduleLimits>>, TError = unknown>(
+  options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAgentScheduleLimits>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAgentScheduleLimits>>,
+          TError,
+          Awaited<ReturnType<typeof getAgentScheduleLimits>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetAgentScheduleLimits<TData = Awaited<ReturnType<typeof getAgentScheduleLimits>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAgentScheduleLimits>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof getAgentScheduleLimits>>,
+          TError,
+          Awaited<ReturnType<typeof getAgentScheduleLimits>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useGetAgentScheduleLimits<TData = Awaited<ReturnType<typeof getAgentScheduleLimits>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAgentScheduleLimits>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Get Schedule Limits
+ */
+
+export function useGetAgentScheduleLimits<TData = Awaited<ReturnType<typeof getAgentScheduleLimits>>, TError = unknown>(
+  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof getAgentScheduleLimits>>, TError, TData>>, request?: SecondParameter<typeof apiFetch>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getGetAgentScheduleLimitsQueryOptions(options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+
+
+
+
+
+export const getDeleteAgentScheduleUrl = (scheduleId: number,) => {
 
 
 

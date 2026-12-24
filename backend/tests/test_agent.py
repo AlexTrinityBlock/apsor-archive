@@ -90,7 +90,7 @@ READ_USAGE = {
     "prompt_cache_miss_tokens": 7,
 }
 PROMPT_VERSION = "archive-agent-v36"
-TOOLS_VERSION = "archive-tools-v50"
+TOOLS_VERSION = "archive-tools-v51"
 PAGE_KEY = "/library"
 PAGE_PATH = "/library"
 PAGE_TITLE = "File Library"
@@ -372,6 +372,7 @@ def test_agent_entry_log_tool_loop_and_cache_usage(
         "max_plot_points": 10_000,
         "max_plot_bytes": 600_000,
         "max_plot_nodes": 100_000,
+        "schedule_instruction_max_chars": 10_000,
     }
 
     invalid_threshold_cap = client.put(
@@ -401,6 +402,8 @@ def test_agent_entry_log_tool_loop_and_cache_usage(
         ("max_plot_bytes", 2_000_001),
         ("max_plot_nodes", 999),
         ("max_plot_nodes", 500_001),
+        ("schedule_instruction_max_chars", 999),
+        ("schedule_instruction_max_chars", 100_001),
     ):
         invalid_plot_budget = client.put(
             "/api/v1/agent/settings",

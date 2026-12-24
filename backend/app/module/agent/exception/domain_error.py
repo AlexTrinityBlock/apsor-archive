@@ -270,6 +270,18 @@ class AgentScheduleInvalidError(AgentError):
     """A schedule whose fields do not fit its recurrence (``400 invalid_request``)."""
 
 
+class AgentScheduleInstructionTooLongError(AgentScheduleInvalidError):
+    """An instruction longer than the stored limit (``400 invalid_request``)."""
+
+    def __init__(self, length: int, limit: int) -> None:
+        self.length = length
+        self.limit = limit
+        super().__init__(
+            f"instruction: {length:,} characters is over the limit of {limit:,} characters "
+            "a schedule's instruction may have; shorten it."
+        )
+
+
 class AgentScheduleToolUnavailableError(AgentError):
     def __init__(self) -> None:
         super().__init__("Schedules are not available in this conversation right now.")
