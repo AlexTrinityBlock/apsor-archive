@@ -4,9 +4,10 @@
  * into ordinary Markdown link nodes before rendering. Full-width brackets are
  * accepted too, because pasted briefs and IMEs commonly emit them. Code,
  * existing links, and images are left untouched, so the transform cannot
- * create nested links. The one exception is a code span holding exactly one
- * citation (`` `[memory:63]` ``): models sometimes wrap a citation in
- * backticks, and the reader still expects the chip.
+ * create nested links. The one exception is a code span holding only
+ * citations (`` `[memory:63]` `` or `` `[web:w3][web:w7]` ``, optionally
+ * separated by spaces or commas): models sometimes wrap citations in
+ * backticks, and the reader still expects the chips.
  */
 import type { Parent, PhrasingContent, Root, RootContent, Text } from "mdast";
 
@@ -44,11 +45,23 @@ function citationLink(label: string): PhrasingContent | null {
   };
 }
 
-/** A code span that is one whole citation token, and nothing else. */
-function codeSpanCitation(value: string): PhrasingContent | null {
-  const label = value.trim();
-  const match = label.match(CITATION);
-  return match?.length === 1 && match[0] === label ? citationLink(label) : null;
+// What may sit between citations in a citation-only code span.
+const CITATION_SEPARATORS = /^[\s,，、;；]*$/;
+
+/**
+ * A code span made only of citation tokens and separators becomes those
+ * citations; any other code span stays code.
+ */
+function codeSpanCitations(value: string): PhrasingContent[] | null {
+  const body = value.trim();
+  const labels = body.match(CITATION);
+  if (!labels || !CITATION_SEPARATORS.test(body.replace(CITATION, ""))) {
+    return null;
+  }
+  if (!labels.every((label) => parseCitationLabel(label))) {
+    return null;
+  }
+  return splitText({ type: "text", value: body });
 }
 
 function splitText(node: Text): PhrasingContent[] {
@@ -86,8 +99,12 @@ function transform(parent: Parent): void {
       continue;
     }
     if (child.type === "inlineCode") {
-      const link = codeSpanCitation(child.value);
-      next.push(link ?? child);
+      const links = codeSpanCitations(child.value);
+      if (links) {
+        next.push(...links);
+      } else {
+        next.push(child);
+      }
       continue;
     }
     if ("children" in child && !SKIP.has(child.type)) {

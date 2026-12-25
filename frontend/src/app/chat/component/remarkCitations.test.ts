@@ -86,6 +86,39 @@ describe("remarkCitations", () => {
     expect(links(tree).map((link) => link.label)).toEqual(["[memory:63]", "[file:10#2]"]);
   });
 
+  test("turns a code span holding only citations into those citations", () => {
+    const tree: Root = {
+      type: "root",
+      children: [
+        {
+          type: "paragraph",
+          children: [
+            { type: "inlineCode", value: "[web:w33][web:w273]" },
+            { type: "text", value: " and " },
+            { type: "inlineCode", value: "[memory:7], [memory:8]" },
+          ],
+        },
+      ],
+    };
+
+    remarkCitations()(tree);
+
+    expect(links(tree)).toEqual([
+      { url: "#citation-web-33", label: "[web:w33]" },
+      { url: "#citation-web-273", label: "[web:w273]" },
+      { url: "/library/memories/7", label: "[memory:7]" },
+      { url: "/library/memories/8", label: "[memory:8]" },
+    ]);
+  });
+
+  test("converts adjacent citations in text", () => {
+    const tree = rootWithText("Cold [web:w33][web:w273].");
+
+    remarkCitations()(tree);
+
+    expect(links(tree).map((link) => link.label)).toEqual(["[web:w33]", "[web:w273]"]);
+  });
+
   test("keeps other code spans as code", () => {
     const tree: Root = {
       type: "root",
@@ -95,7 +128,8 @@ describe("remarkCitations", () => {
           children: [
             { type: "inlineCode", value: "[memory:id]" },
             { type: "inlineCode", value: "see [memory:7]" },
-            { type: "inlineCode", value: "[memory:7] [memory:8]" },
+            { type: "inlineCode", value: "[memory:7] or [memory:8]" },
+            { type: "inlineCode", value: "[web:w0]" },
           ],
         },
       ],
@@ -105,6 +139,7 @@ describe("remarkCitations", () => {
 
     const paragraph = tree.children[0] as Paragraph;
     expect(paragraph.children.map((child) => child.type)).toEqual([
+      "inlineCode",
       "inlineCode",
       "inlineCode",
       "inlineCode",
