@@ -584,7 +584,7 @@ export const settings = {
     baseUrlHelp: "Leave blank to use the provider default.",
     fieldDimension: "Dimension",
     dimensionHelp:
-      "16–4096. Blank uses the provider default, 384 for hashing.",
+      "16–4096. Required for an OpenAI or OpenAI-compatible endpoint; it must match the model's vector size. Blank uses 384 for hashing.",
     fieldApiKey: "API key",
     keyPlaceholderNoKey: "No key required",
     keyPlaceholderKeep: "Leave blank to keep {hint}",

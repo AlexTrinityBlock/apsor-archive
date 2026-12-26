@@ -2,8 +2,8 @@
 
 This is an offline, deterministic vectorizer. It is not a semantic model, but it
 provides real vector recall for lexical neighbors and keeps the vector path
-usable without downloading a model. Configure ``APSOR_EMBEDDING_PROVIDER=openai``
-to use a hosted embedding model instead.
+usable without downloading a model. It runs only when an embedding row in
+Settings selects the ``hashing`` provider; a model server is a stronger choice.
 """
 
 import hashlib

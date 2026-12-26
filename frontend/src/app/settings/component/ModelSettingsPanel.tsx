@@ -6,6 +6,7 @@ import { useGetMyModelAssignment } from "../../generated-apis-types";
 import type {
   ModelAssignmentSchema,
   ModelPricingSchema,
+  MyModelAssignmentSchema,
 } from "../../generated-apis-types/schemas";
 import {
   useApiErrorMessage,
@@ -19,6 +20,7 @@ const WARNING_KEYS: Readonly<Record<string, TranslationKey>> = {
   threshold_above_window: "core.settings.model.warningThresholdAboveWindow",
   long_prompt_step: "core.settings.model.warningLongPromptStep",
   aux_inherited_from_primary: "core.settings.model.warningAuxInherited",
+  schedule_inherited_from_primary: "core.settings.model.warningScheduleInherited",
   backup_unusable: "core.settings.model.warningBackupUnusable",
 };
 
@@ -42,54 +44,102 @@ function pricingLabel(
   });
 }
 
+type Slot = "primary" | "schedule" | "auxiliary";
+
 interface AssignmentSlotProps {
-  readonly slot: "primary" | "auxiliary";
+  readonly slot: Slot;
   readonly assignment: ModelAssignmentSchema;
+}
+
+const SLOT_TITLES: Readonly<Record<Slot, TranslationKey>> = {
+  primary: "core.settings.model.primary",
+  schedule: "core.settings.model.schedule",
+  auxiliary: "core.settings.model.auxiliary",
+};
+
+/** The read-only facts of one slot; an inherited slot shows the primary's label. */
+function slotFacts(slot: Slot, assignment: ModelAssignmentSchema) {
+  switch (slot) {
+    case "primary":
+      return {
+        inherited: false,
+        label: assignment.chat_provider_label,
+        provider: assignment.effective_chat_provider,
+        model: assignment.effective_chat_model,
+        effort: assignment.effective_chat_effort,
+        tier: assignment.chat_tier,
+        pricing: assignment.chat_pricing,
+        backupModel: assignment.effective_chat_backup_model,
+        backupLabel: assignment.chat_backup_provider_label,
+        priced: true,
+      };
+    case "schedule":
+      return {
+        inherited: assignment.schedule_inherited,
+        label:
+          assignment.schedule_provider_label ??
+          (assignment.schedule_inherited ? assignment.chat_provider_label : null),
+        provider: assignment.effective_schedule_provider,
+        model: assignment.effective_schedule_model,
+        effort: assignment.effective_schedule_effort,
+        // The assignment prices only the primary and auxiliary models; an
+        // inherited schedule slot runs the primary's.
+        tier: assignment.schedule_inherited ? assignment.chat_tier : null,
+        pricing: assignment.schedule_inherited ? assignment.chat_pricing : null,
+        backupModel: assignment.effective_schedule_backup_model,
+        backupLabel:
+          assignment.schedule_backup_provider_label ??
+          (assignment.schedule_backup_inherited
+            ? assignment.chat_backup_provider_label
+            : null),
+        priced: assignment.schedule_inherited,
+      };
+    case "auxiliary":
+      return {
+        inherited: assignment.aux_inherited,
+        label:
+          assignment.aux_provider_label ??
+          (assignment.aux_inherited ? assignment.chat_provider_label : null),
+        provider: assignment.effective_aux_provider,
+        model: assignment.effective_aux_model,
+        effort: assignment.effective_aux_effort,
+        tier: assignment.aux_tier,
+        pricing: assignment.aux_pricing,
+        backupModel: assignment.effective_aux_backup_model,
+        backupLabel:
+          assignment.aux_backup_provider_label ??
+          assignment.chat_backup_provider_label,
+        priced: true,
+      };
+  }
 }
 
 /** One read-only endpoint slot: label, model, effort, tier, and price. */
 function AssignmentSlot({ slot, assignment }: AssignmentSlotProps) {
   const { t } = useI18n();
-  const primary = slot === "primary";
-  const inherited = assignment.aux_inherited;
-  let label = assignment.chat_provider_label;
-  if (!primary) {
-    label = assignment.aux_provider_label;
-    if (label === null && inherited) {
-      label = assignment.chat_provider_label;
-    }
-  }
-  const provider = primary
-    ? assignment.effective_chat_provider
-    : assignment.effective_aux_provider;
-  const model = primary
-    ? assignment.effective_chat_model
-    : assignment.effective_aux_model;
-  const effort = primary
-    ? assignment.effective_chat_effort
-    : assignment.effective_aux_effort;
-  const tier = primary ? assignment.chat_tier : assignment.aux_tier;
-  const pricing = primary ? assignment.chat_pricing : assignment.aux_pricing;
-  const backupModel = primary
-    ? assignment.effective_chat_backup_model
-    : assignment.effective_aux_backup_model;
-  const backupLabel = primary
-    ? assignment.chat_backup_provider_label
-    : (assignment.aux_backup_provider_label ??
-      assignment.chat_backup_provider_label);
+  const {
+    inherited,
+    label,
+    provider,
+    model,
+    effort,
+    tier,
+    pricing,
+    backupModel,
+    backupLabel,
+    priced,
+  } = slotFacts(slot, assignment);
 
   return (
     <section className="model-settings__slot">
       <header className="model-settings__slot-head">
-        <h3>
-          {primary
-            ? t("core.settings.model.primary")
-            : t("core.settings.model.auxiliary")}
-        </h3>
-        <Badge tone={tier === null ? "ochre" : "moss"}>
-          {tier ?? t("core.settings.model.tierUnpriced")}
-        </Badge>
-        {!primary && inherited ? (
+        <h3>{t(SLOT_TITLES[slot])}</h3>
+        {priced ? (
+          <Badge tone={tier === null ? "ochre" : "moss"}>
+            {tier ?? t("core.settings.model.tierUnpriced")}
+          </Badge>
+        ) : null}
+        {inherited ? (
           <Badge tone="neutral">{t("core.settings.model.inherited")}</Badge>
         ) : null}
       </header>
@@ -118,10 +168,12 @@ function AssignmentSlot({ slot, assignment }: AssignmentSlotProps) {
             {effort ?? t("core.settings.model.effortEmpty")}
           </dd>
         </div>
-        <div className="meta-item">
-          <dt className="meta-key">{t("core.settings.model.price")}</dt>
-          <dd className="meta-value">{pricingLabel(pricing, t)}</dd>
-        </div>
+        {priced ? (
+          <div className="meta-item">
+            <dt className="meta-key">{t("core.settings.model.price")}</dt>
+            <dd className="meta-value">{pricingLabel(pricing, t)}</dd>
+          </div>
+        ) : null}
         <div className="meta-item">
           <dt className="meta-key">{t("core.settings.model.backupEndpoint")}</dt>
           <dd className="meta-value">
@@ -139,6 +191,52 @@ function AssignmentSlot({ slot, assignment }: AssignmentSlotProps) {
           </div>
         )}
       </dl>
+    </section>
+  );
+}
+
+/** The endpoints this account may choose for a conversation or a schedule. */
+function SelectableEndpoints({
+  assignment,
+}: {
+  readonly assignment: MyModelAssignmentSchema;
+}) {
+  const { t } = useI18n();
+  const assigned = new Set(
+    [
+      assignment.chat_provider_config_id,
+      assignment.chat_backup_provider_config_id,
+      assignment.schedule_provider_config_id,
+      assignment.schedule_backup_provider_config_id,
+      assignment.aux_provider_config_id,
+      assignment.aux_backup_provider_config_id,
+    ].filter((id): id is number => id !== null),
+  );
+  const extra = assignment.selectable_endpoints.some(
+    (endpoint) => !assigned.has(endpoint.id),
+  );
+  return (
+    <section
+      className="model-settings__selectable"
+      aria-labelledby="model-settings-selectable-title"
+    >
+      <h3 id="model-settings-selectable-title">
+        {t("core.settings.model.selectableTitle")}
+      </h3>
+      {assignment.selectable_endpoints.length > 0 ? (
+        <ul>
+          {assignment.selectable_endpoints.map((endpoint) => (
+            <li key={endpoint.id}>
+              {endpoint.label} · <code>{endpoint.model}</code>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+      <p className="settings-hint">
+        {extra
+          ? t("core.settings.model.selectableHint")
+          : t("core.settings.model.selectableNone")}
+      </p>
     </section>
   );
 }
@@ -256,9 +354,12 @@ export function ModelSettingsPanel() {
       ) : (
         <div className="model-settings__slots">
           <AssignmentSlot slot="primary" assignment={assignment} />
+          <AssignmentSlot slot="schedule" assignment={assignment} />
           <AssignmentSlot slot="auxiliary" assignment={assignment} />
         </div>
       )}
+
+      {unassigned ? null : <SelectableEndpoints assignment={assignment} />}
 
       <section
         className="model-settings__budget"

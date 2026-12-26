@@ -42,6 +42,7 @@ from sqlalchemy.pool import NullPool
 from alembic import command
 from app.bootstrap import build_state_ingest_worker
 from app.infrastructure.ai.probe import ProbeOutcome
+from app.infrastructure.ai.runtime import AiRuntime
 from app.infrastructure.config.settings import Settings
 from app.infrastructure.security.password_hasher import Argon2PasswordHasher
 from app.main import create_app
@@ -58,6 +59,7 @@ from app.module.companion.model.companion_world_model import (
     CompanionWorldDocModel,
 )
 from app.module.companion.service.seed_catalog import load_seed_bundle
+from app.module.knowledge.domain.provider_config_domain import ProviderCapability
 from app.module.knowledge.domain.provider_runtime_domain import ProviderConfig
 
 BACKEND_ROOT = Path(__file__).resolve().parents[1]
@@ -158,6 +160,10 @@ ADMIN_MANAGED_PRIVATE_TABLES: tuple[str, ...] = (
     "companion_admin_story_override",
     "companion_user_config",
 )
+# Account settings root writes and the account may only read
+# (``{table}_owner_read`` + ``{table}_root_write``): the extra chat endpoints an
+# account may choose per conversation.
+ROOT_MANAGED_PRIVATE_TABLES: tuple[str, ...] = ("account_chat_endpoint_grant",)
 # Append-only audit: root reads and inserts under the companion admin scope.
 AUDIT_TABLES: tuple[str, ...] = ("companion_admin_access_log",)
 # Root-only tables: no read-all, no owner; every command requires
@@ -217,6 +223,7 @@ APPLICATION_TABLES = frozenset(
     (
         *PRIVATE_TABLES,
         *ADMIN_MANAGED_PRIVATE_TABLES,
+        *ROOT_MANAGED_PRIVATE_TABLES,
         *AUDIT_TABLES,
         *ROOT_ONLY_TABLES,
         *GLOBAL_TABLES,
@@ -487,6 +494,7 @@ def _verify_rls_flags(connection: Connection) -> None:
     for table in (
         *PRIVATE_TABLES,
         *ADMIN_MANAGED_PRIVATE_TABLES,
+        *ROOT_MANAGED_PRIVATE_TABLES,
         *AUDIT_TABLES,
         *ROOT_ONLY_TABLES,
         *GLOBAL_TABLES,
@@ -702,6 +710,28 @@ def _verify_policies(connection: Connection) -> None:
             f"{table}_owner_read USING clause is not owner-scoped",
         )
         _verify_admin_policy(policies.get(f"{table}_companion_admin"), table, "ALL")
+
+    for table in ROOT_MANAGED_PRIVATE_TABLES:
+        policies = {entry["policyname"]: entry for entry in by_table.get(table, [])}
+        _require(
+            set(policies) == {f"{table}_owner_read", f"{table}_root_write"},
+            f"{table} must have only {table}_owner_read and {table}_root_write",
+        )
+        read = policies[f"{table}_owner_read"]
+        _require(read["cmd"] == "SELECT", f"{table}_owner_read must be SELECT")
+        _require(set(read["roles"]) == {APP_ROLE}, f"{table}_owner_read has the wrong role")
+        _require(
+            "app.user_id" in (read["qual"] or ""),
+            f"{table}_owner_read USING clause is not owner-scoped",
+        )
+        write = policies[f"{table}_root_write"]
+        _require(write["cmd"] == "ALL", f"{table}_root_write must be FOR ALL")
+        _require(set(write["roles"]) == {APP_ROLE}, f"{table}_root_write has the wrong role")
+        for clause in (write["qual"] or "", write["with_check"] or ""):
+            _require(
+                "app.user_role" in clause and "'root'" in clause,
+                f"{table}_root_write must require the root role",
+            )
 
     for table in AUDIT_TABLES:
         policies = {entry["policyname"]: entry for entry in by_table.get(table, [])}
@@ -1223,7 +1253,10 @@ def settings(tmp_path: Path) -> Settings:
         ai_summary_enabled=False,
         auto_summary_threshold=999,
         gzip_minimum_size=1,
-        embedding_provider="hashing",
+        # Models come only from provider rows: the app would seed the bundled
+        # local model's row, which is unreachable offline. ``app_client`` keeps
+        # the offline hashing embedder while no embedding row is active.
+        embedding_seed_enabled=False,
         cookie_secure=False,
         login_attempt_limit=100,
         ingest_worker_enabled=False,
@@ -1263,6 +1296,34 @@ class OfflineProviderProbe:
         return ProbeOutcome(ok=True, latency_ms=1, resolved_model=model)
 
 
+TEST_EMBEDDING_MODEL = "apsor-hash-384"
+TEST_EMBEDDING_DIMENSION = 384
+_UNCONFIGURED = AiRuntime._unconfigured
+
+
+def _offline_unconfigured(capability: ProviderCapability) -> ProviderConfig:
+    """Test seam: an app with no active embedding row embeds offline by hashing.
+
+    Production has no embedder until a row is active (models come only from
+    rows). Tests keep the deterministic hashing embedder in that empty state so
+    search and ingestion tests need no row, while every embedding row a test
+    saves still replaces it exactly as a production row would.
+    """
+    if capability != "embedding":
+        return _UNCONFIGURED(capability)
+    return ProviderConfig(
+        capability="embedding",
+        provider="hashing",
+        label="hashing",
+        model=TEST_EMBEDDING_MODEL,
+        base_url=None,
+        api_key=None,
+        dimension=TEST_EMBEDDING_DIMENSION,
+        enabled=True,
+        source="default",
+    )
+
+
 @contextmanager
 def app_client(settings: Settings) -> Iterator[TestClient]:
     """Start the app and attach an ingestion worker as a test seam.
@@ -1272,6 +1333,14 @@ def app_client(settings: Settings) -> Iterator[TestClient]:
     directly (``run_once`` / ``process_job``), so this attaches one built over
     the same process state, with environment defaults and no polling loop.
     """
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(AiRuntime, "_unconfigured", staticmethod(_offline_unconfigured))
+        with _started_app(settings) as test_client:
+            yield test_client
+
+
+@contextmanager
+def _started_app(settings: Settings) -> Iterator[TestClient]:
     with TestClient(create_app(settings)) as test_client:
         state = test_client.app.state
         state.provider_probe = OfflineProviderProbe()

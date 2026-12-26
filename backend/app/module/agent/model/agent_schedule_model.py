@@ -132,6 +132,19 @@ class AgentScheduleModel(Base):
         ARRAY(Text), nullable=False, default=list, server_default=text("'{}'::text[]")
     )
     conversation_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    # The endpoint this schedule's conversation chose. It lives on the schedule
+    # because the conversation may not exist before the first firing; choosing
+    # a model in that conversation writes here too. NULL follows the account's
+    # schedule slot. Deleting the endpoint sets it to NULL.
+    chat_provider_config_id: Mapped[int | None] = mapped_column(
+        BigInteger,
+        ForeignKey(
+            "chat_provider_config.id",
+            ondelete="SET NULL",
+            name="fk_agent_schedule_chat_provider_config",
+        ),
+        nullable=True,
+    )
     # The next regular occurrence (NULL while the schedule is paused).
     next_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     # Interval schedules count from here (creation or the last timing edit).

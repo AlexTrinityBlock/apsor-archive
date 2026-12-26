@@ -113,12 +113,12 @@ docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --build
 - **更强的本地模型。**在 `.env` 中设置
   `COMPOSE_FILE=docker-compose.yml:docker-compose.embedding-a8m.yml`
   （在家使用时再加上 `docker-compose.local.yml`），然后运行 `docker compose up -d --build`。
-  它占用约 1 GiB 内存（处理长分块后峰值约 2.5 GiB），在我们的 200 条查询测试中 nDCG@10 高约 4 分。
+  它占用约 1 GiB 内存（处理长分块后峰值约 2.5 GiB），在我们的 200 条查询测试中 nDCG@10 高约 4 分。之后以 root 身份在**设置**把内置的嵌入行改成 `bekko-embedding-v1-a8m`、维度 384。
 - **外部 API。**在 `COMPOSE_FILE` 中加入 `docker-compose.embedding-external.yml` 以关闭本地模型，
   再以 root 身份在**设置 → 供应商注册表 → 嵌入**中添加任何兼容 OpenAI 的嵌入 API
-  （或写在 `.secrets/openai.env`）。
+  （其密钥可留在 `.secrets/openai.env`）。
 
-在设置中选定的供应商始终优先。更换模型后，请运行一次**重新嵌入文件库**。详见
+模型只在设置中选定；环境变量只提供 API 密钥，从不提供模型名称。更换模型后，请运行一次**重新嵌入文件库**。详见
 [选择嵌入模型](docs/zh-CN/configuration.md#选择嵌入模型)。
 
 **安全地放上互联网：**在设置向导中粘贴 Cloudflare Tunnel 令牌，然后执行 `docker compose up -d --build`。

@@ -98,3 +98,36 @@
 .context-menu__item:disabled .context-menu__icon {
   color: var(--mono-faint);
 }
+
+/* Radio items with a second line (for example a model id under its label). */
+.context-menu__item--detail {
+  align-items: flex-start;
+}
+
+.context-menu__item--detail .context-menu__icon {
+  margin-top: 2px;
+}
+
+.context-menu__text {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+}
+
+.context-menu__detail {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--mono-muted);
+  font-size: 10.5px;
+  text-overflow: ellipsis;
+}
+
+.context-menu__item:disabled .context-menu__detail {
+  color: var(--mono-faint);
+}
+
+@media (pointer: coarse) {
+  .context-menu__item {
+    min-height: 44px;
+  }
+}

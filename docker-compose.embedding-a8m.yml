@@ -6,9 +6,11 @@
 #
 # Turn it on in .env:
 #   COMPOSE_FILE=docker-compose.yml:docker-compose.embedding-a8m.yml
-# then `docker compose up -d --build`. An embedding provider chosen in Settings
-# still takes precedence. After switching models, root runs "Re-embed library"
-# once.
+# then `docker compose up -d --build`. This file only swaps the model the
+# `embedding` service runs: models are chosen in Settings, so root then edits
+# the embedding row for http://embedding:8000/v1 to model
+# bekko-embedding-v1-a8m and dimension 384. The archive re-embeds the library
+# in the background after the model changes.
 services:
   embedding:
     build:
@@ -18,11 +20,3 @@ services:
     # model's 8192-token window (one or four in a request), staying near that
     # afterwards.
     mem_limit: 3g
-
-  api:
-    environment: &a8m-embedding-env
-      APSOR_EMBEDDING_MODEL: bekko-embedding-v1-a8m
-      APSOR_EMBEDDING_DIMENSION: "384"
-
-  worker:
-    environment: *a8m-embedding-env

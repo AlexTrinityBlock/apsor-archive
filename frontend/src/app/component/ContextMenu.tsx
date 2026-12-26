@@ -8,7 +8,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 
-import { clampMenuPosition, nextMenuIndex } from "./context-menu";
+import { anchorMenuPosition, clampMenuPosition, nextMenuIndex } from "./context-menu";
 import { Icon, type IconName } from "./Icon";
 import "./ContextMenu.css";
 
@@ -21,6 +21,10 @@ export interface ContextMenuItem {
   readonly disabled?: boolean;
   /** Explains why the item is disabled; shown as its tooltip. */
   readonly hint?: string;
+  /** When defined, the item is a radio: `role="menuitemradio"` with `aria-checked`. */
+  readonly checked?: boolean;
+  /** A muted second line (for example a model id); part of the accessible name. */
+  readonly detail?: string;
   readonly onSelect: () => void;
 }
 
@@ -31,6 +35,11 @@ export interface ContextMenuProps {
   readonly label: string;
   readonly onClose: () => void;
   readonly returnFocus?: HTMLElement | null;
+  /**
+   * Place the menu against this rect instead of the pointer: below it, or
+   * above it when there is no room below. `x` and `y` are then ignored.
+   */
+  readonly anchor?: DOMRect;
 }
 
 /** Collect the enabled (not disabled) item buttons, in the same order as the filtered items. */
@@ -58,6 +67,7 @@ export function ContextMenu({
   label,
   onClose,
   returnFocus,
+  anchor,
 }: ContextMenuProps) {
   const menuRef = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
@@ -95,27 +105,39 @@ export function ContextMenu({
       return;
     }
     const rect = menu.getBoundingClientRect();
-    const { left, top } = clampMenuPosition(
-      x,
-      y,
-      rect.width,
-      rect.height,
-      window.innerWidth,
-      window.innerHeight,
-    );
+    const { left, top } = anchor
+      ? anchorMenuPosition(
+          anchor,
+          rect.width,
+          rect.height,
+          window.innerWidth,
+          window.innerHeight,
+        )
+      : clampMenuPosition(
+          x,
+          y,
+          rect.width,
+          rect.height,
+          window.innerWidth,
+          window.innerHeight,
+        );
 
     setPosition({ left, top });
     setMeasured(true);
-  }, [x, y]);
+  }, [x, y, anchor]);
 
-  // On open, focus the first enabled item; if all are disabled, focus the menu itself.
+  // On open, focus the checked enabled item of a radio menu, else the first
+  // enabled item; if all are disabled, focus the menu itself.
   useEffect(() => {
     if (!measured) {
       return;
     }
     const menu = menuRef.current;
-    const firstItem = menu ? enabledElements(menu)[0] : undefined;
-    (firstItem ?? menu)?.focus({ preventScroll: true });
+    const enabled = menu ? enabledElements(menu) : [];
+    const checkedItem = enabled.find(
+      (element) => element.getAttribute("aria-checked") === "true",
+    );
+    (checkedItem ?? enabled[0] ?? menu)?.focus({ preventScroll: true });
   }, [measured]);
 
   // Close the menu on an outside click, a viewport resize, or a scroll.
@@ -218,32 +240,49 @@ export function ContextMenu({
       onKeyDown={handleKeyDown}
       onContextMenu={(event) => event.preventDefault()}
     >
-      {items.map((item) => (
-        <button
-          key={item.id}
-          type="button"
-          role="menuitem"
-          tabIndex={-1}
-          className={[
-            "context-menu__item",
-            item.danger ? "context-menu__item--danger" : null,
-          ]
-            .filter(Boolean)
-            .join(" ")}
-          disabled={item.disabled}
-          title={item.disabled ? item.hint : undefined}
-          aria-disabled={item.disabled || undefined}
-          onClick={() => selectItem(item)}
-        >
-          <Icon name={item.icon} size={15} className="context-menu__icon" />
-          <span className="context-menu__label">{item.label}</span>
-          {item.shortcut ? (
-            <span className="context-menu__shortcut" aria-hidden="true">
-              {item.shortcut}
-            </span>
-          ) : null}
-        </button>
-      ))}
+      {items.map((item) => {
+        const radio = item.checked !== undefined;
+        return (
+          <button
+            key={item.id}
+            type="button"
+            role={radio ? "menuitemradio" : "menuitem"}
+            aria-checked={radio ? item.checked : undefined}
+            tabIndex={-1}
+            className={[
+              "context-menu__item",
+              item.danger ? "context-menu__item--danger" : null,
+              item.detail ? "context-menu__item--detail" : null,
+            ]
+              .filter(Boolean)
+              .join(" ")}
+            disabled={item.disabled}
+            title={item.disabled ? item.hint : undefined}
+            aria-disabled={item.disabled || undefined}
+            aria-description={item.disabled ? item.hint : undefined}
+            onClick={() => selectItem(item)}
+          >
+            <Icon
+              name={item.checked ? "check" : item.icon}
+              size={15}
+              className="context-menu__icon"
+            />
+            {item.detail ? (
+              <span className="context-menu__text">
+                <span className="context-menu__label">{item.label}</span>
+                <span className="context-menu__detail">{item.detail}</span>
+              </span>
+            ) : (
+              <span className="context-menu__label">{item.label}</span>
+            )}
+            {item.shortcut ? (
+              <span className="context-menu__shortcut" aria-hidden="true">
+                {item.shortcut}
+              </span>
+            ) : null}
+          </button>
+        );
+      })}
     </div>,
     document.body,
   );

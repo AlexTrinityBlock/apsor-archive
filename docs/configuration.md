@@ -31,8 +31,10 @@ tables, so one capability can never overwrite another:
   Anthropic, OpenAI, or Gemini endpoint; the agent's `read_file` attaches images only when
   the assigned model can see them.
 - **Embedding** — `embedding_provider_config`: `hashing` (offline, weak, not recommended), `openai`, or
-  `openai-compatible`. Several rows may form one chain, but every active row
-  must use the same model and dimension.
+  `openai-compatible`. A hosted row (`openai`, `openai-compatible`) requires a
+  dimension. Several rows may form one chain, but every active row
+  must use the same model and dimension. With no active embedding row, startup
+  seeds one for the bundled local service (see **Choose an embedding model**).
 - **Web search** — `web_search_provider_config`: Tavily, Exa, or DeepSeek.
   Several rows may be active as one ordered chain.
 - **Web fetch** — `web_fetch_provider_config`: Tavily `extract`, Exa
@@ -151,11 +153,13 @@ dependencies are a hash-pinned uv lock (`docker/embedding/blink/uv.lock`) that
 moment while it loads; capped at 1 GiB) and re-embeds thousands of chunks per
 second. It answers
 only inside the Compose network, publishes no port, needs no key, and needs no
-internet after the image is built. Compose gives the API and the worker
-`APSOR_EMBEDDING_PROVIDER=openai`, `APSOR_EMBEDDING_BASE_URL=http://embedding:8000/v1`,
-`APSOR_EMBEDDING_MODEL=blink-multilingual-64M`, and
-`APSOR_EMBEDDING_DIMENSION=256`. There is nothing to configure: run
-`docker compose up -d --build`.
+internet after the image is built. No environment variable names the model:
+with no active embedding row, startup (the API and the worker) adds one for this
+service (`openai-compatible`, `http://embedding:8000/v1`,
+`blink-multilingual-64M`, 256 dimensions), unless a row with that base URL
+already exists (so a row you deactivated is not overruled). Set
+`APSOR_EMBEDDING_SEED_ENABLED=false` to turn the seed off. There is nothing to
+configure: run `docker compose up -d --build`.
 
 **Stronger local model: bekko-embedding-v1-a8m.** If you can spare about 2.5 GiB
 of memory and slower indexing, swap the service for
@@ -181,9 +185,11 @@ reads each text up to the model's full 8192-token window.
 2. Run `docker compose up -d --build`. The first build downloads about 165 MB
    of model files, fetched from a pinned revision and checked by SHA-256, and
    the Python packages (PyTorch among them); the image is about 2.6 GB.
-3. If **Settings → Provider registry → Embedding** lists an active provider,
-   remove it (see the precedence note below). Then run **Re-embed library**
-   once.
+3. The override swaps only the container. As root, open **Settings → Provider
+   registry → Embedding** and edit the bundled row (`http://embedding:8000/v1`)
+   to model `bekko-embedding-v1-a8m` and dimension 384; the library then
+   re-embeds automatically. If you switched models any other way, run
+   **Re-embed library** once.
 
 It uses about 1 GiB of memory when idle and about 2.5 GiB at its peak once it
 has embedded long chunks, staying near that afterwards, within its 3 GiB limit;
@@ -204,39 +210,33 @@ Add `docker-compose.embedding-external.yml` to `COMPOSE_FILE`:
 COMPOSE_FILE=docker-compose.yml:docker-compose.embedding-external.yml
 ```
 
-It keeps the `embedding` service from starting (a Compose profile) and removes
-the `APSOR_EMBEDDING_*` defaults (`!reset`). You must then configure the API,
-either:
+It keeps the `embedding` service from starting (a Compose profile) and sets
+`APSOR_EMBEDDING_SEED_ENABLED=false`, so no bundled row is added. You must then
+configure the API as a row: as root, open **Settings → Provider registry →
+Embedding**, add the endpoint, model, dimension (required for a hosted model),
+and key, and activate it. The key is stored encrypted, or the row may be saved
+without one and use `APSOR_EMBEDDING_API_KEY` from `.secrets/openai.env`, which
+is mounted read-only into the containers:
 
-- as root, open **Settings → Provider registry → Embedding**, add the endpoint,
-  model, dimension, and key, and activate it (recommended; the key is stored
-  encrypted); or
-- put the variables in `.secrets/openai.env`, which is mounted read-only into
-  the containers (the dimension must match the model):
+```bash
+APSOR_EMBEDDING_API_KEY=<your key>
+```
 
-  ```bash
-  APSOR_EMBEDDING_PROVIDER=openai
-  APSOR_EMBEDDING_BASE_URL=https://api.openai.com/v1
-  APSOR_EMBEDDING_MODEL=text-embedding-3-small
-  APSOR_EMBEDDING_DIMENSION=1536
-  APSOR_EMBEDDING_API_KEY=<your key>
-  ```
-
-  Setting `APSOR_EMBEDDING_*` in the root `.env` does **not** work: that file
-  is only Compose's own variable file and never reaches the containers.
+Setting `APSOR_EMBEDDING_API_KEY` in the root `.env` does **not** work: that file
+is only Compose's own variable file and never reaches the containers.
 
 Until the API is configured, search returns nothing and uploads wait to be
 embedded.
 
 Then run `docker compose up -d --build`.
 
-**Precedence.** A provider chosen in **Settings → Provider registry →
-Embedding** always wins over the Compose defaults. After you switch models by
-any route, root runs **Re-embed library** once so existing chunks get vectors
-from the new model.
+**Where models live.** The embedding model and dimension come only from the
+row in **Settings → Provider registry → Embedding**; the environment supplies at
+most its API key. After you switch models by any route, the worker re-embeds
+existing chunks automatically (root can also run **Re-embed library**).
 
-The built-in offline `hashing` embedder is only the code default for a bare
-install outside Compose. It matches words, not meaning, and measured clearly
+The built-in offline `hashing` embedder is only an option you can choose on a
+row. It matches words, not meaning, and measured clearly
 worse, so it is not recommended.
 
 What to expect on a 6-core home server:
@@ -261,9 +261,10 @@ run **Re-embed library** again.
 
 ### Per-account model assignment
 
-Every account has two chat slots. The **primary** slot serves agent chat. The
+Every account has three chat slots. The **primary** slot serves agent chat. The
 **auxiliary** slot serves summaries, memory consolidation, ingest titles, tags
-and document analysis, extraction, and vision. Root assigns both from
+and document analysis, extraction, and vision. The **schedule** slot serves the
+conversations a daily schedule owns. Root assigns them from
 **Accounts → Model** by choosing saved AI endpoints, nothing else: an account
 has no model, reasoning effort, or key of its own. The dialog shows the chosen
 endpoint's name, provider, host, model, and effort read-only, and keeps the
@@ -276,6 +277,8 @@ optional compaction threshold. A normal account reads the same slots from
 | Primary backup | Optional AI endpoint | No backup. |
 | Auxiliary | Optional AI endpoint | **Same as primary**: the primary endpoint, with its model and effort. |
 | Auxiliary backup | Optional AI endpoint | **Same as primary backup** while the auxiliary is the same as primary, otherwise no backup. |
+| Schedule | Optional AI endpoint | **Same as primary**: the primary endpoint, with its model and effort. |
+| Schedule backup | Optional AI endpoint | **Same as primary backup** while the schedule slot is the same as primary, otherwise no backup. |
 
 Because the model and effort belong to the endpoint, editing an endpoint
 changes every account assigned to it on the next call. To run background work
@@ -284,7 +287,25 @@ model and the lower effort, and assign it as the auxiliary. A new account is
 created on the deployment's primary AI endpoint (the first active one) with the
 auxiliary slot **Same as primary**; it starts unassigned only when no chat
 endpoint is active. Deleting an endpoint unassigns every slot that named it (an
-auxiliary slot then becomes **Same as primary**).
+auxiliary or schedule slot then becomes **Same as primary**).
+
+#### Choosing an endpoint for one conversation
+
+Root can also let an account pick the endpoint of a single conversation. The
+endpoints an account may choose are **selectable**: every endpoint already
+assigned to one of its slots, plus the extra endpoints root ticks under
+**Selectable endpoints** in the Model dialog (stored in
+`account_chat_endpoint_grant`; the `PUT` replaces the whole list). The person
+picks one with the model button in the chat composer, and a schedule has the
+same choice on its form. Resolution per conversation is: the chosen endpoint if
+it is still selectable and usable, else the schedule slot when a schedule owns
+the conversation, else the primary. The choice replaces only the endpoint; the
+slot's backup stays behind it. It is keyed on the conversation, so an approval
+resumed or a run retried later uses the same endpoint, and a fork keeps it. If
+root revokes the grant or the endpoint becomes unusable, the conversation
+silently falls back to its slot. Choosing an endpoint that is not selectable
+answers `422 endpoint_not_selectable`. A step's label in the chat names the
+provider of the endpoint that answered.
 
 #### Reasoning effort
 
@@ -708,9 +729,9 @@ it never escalates.
 | Method | Path | Purpose |
 |---|---|---|
 | `GET` | `/api/v1/model-assignments` | Every account's stored, effective, and warning fields (root only) |
-| `GET` | `/api/v1/model-assignments/me` | The caller's own assignment (every authenticated account) |
-| `PUT` | `/api/v1/model-assignments/{user_id}` | Check the named endpoints (probing only a never-verified one), then save the four endpoint ids and the compaction threshold (root only) |
-| `DELETE` | `/api/v1/model-assignments/{user_id}` | Clear every slot, both backups, and the compaction threshold (root only) |
+| `GET` | `/api/v1/model-assignments/me` | The caller's own assignment, with `selectable_endpoints` (every authenticated account) |
+| `PUT` | `/api/v1/model-assignments/{user_id}` | Check the named endpoints (probing only a never-verified one), then save the six endpoint ids (primary, auxiliary, schedule, and their backups), `granted_endpoint_ids`, and the compaction threshold (root only) |
+| `DELETE` | `/api/v1/model-assignments/{user_id}` | Clear every slot, every backup, the selectable-endpoint grants, and the compaction threshold (root only) |
 | `GET` | `/api/v1/chat-endpoints` | Saved chat endpoints, host name only, never a key or full URL |
 | `GET` | `/api/v1/model-catalog` | Advisory catalog in escalation order; other model strings stay legal |
 | `GET` | `/api/v1/model-catalog/reasoning-efforts` | Documented reasoning-effort values per recognised model family (root only) |
@@ -721,6 +742,7 @@ Stable assignment errors:
 |---|---|---|
 | `409` | `model_not_assigned` | The account has no primary endpoint/model |
 | `409` | `provider_inactive` | The assigned endpoint is inactive, disabled, or keyless |
+| `422` | `endpoint_not_selectable` | A conversation or schedule chose (`chat_endpoint_id`) an endpoint the account may not choose |
 | `422` | `invalid_model_assignment` | A named endpoint is missing, inactive, disabled, keyless, or has no model |
 | `422` | `model_probe_failed` | A never-verified endpoint failed its one-time probe; nothing was written |
 | `422` | `endpoint_test_failed` | Saving a chat endpoint failed its connection test; nothing was saved |

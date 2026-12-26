@@ -107,24 +107,115 @@ def test_runtime_keeps_the_single_client_path_for_one_row() -> None:
     assert isinstance(runtime.text_generator, DeepSeekClient)
 
 
-def test_runtime_uses_the_environment_only_when_it_is_enabled() -> None:
-    settings = Settings(deepseek_api_key=None, embedding_provider="hashing")
+def test_runtime_never_builds_chat_or_embedding_from_the_environment() -> None:
+    # Keys alone come from the environment; with no active row there is no
+    # model to call, whatever keys are present.
+    settings = Settings(
+        _env_file=None,
+        deepseek_api_key="ds-environment-key",
+        anthropic_api_key="an-environment-key",
+        embedding_api_key="emb-environment-key",
+    )
     runtime = AiRuntime(
         builder=ProviderFactory(settings),
         cipher=SecretCipher(Fernet.generate_key()),
         defaults=provider_defaults_from_settings(settings),
     )
 
-    asyncio.run(runtime.reload(_ChainRepository({})))  # type: ignore[arg-type]
+    changed = asyncio.run(runtime.reload(_ChainRepository({})))  # type: ignore[arg-type]
 
+    assert changed is False
     assert runtime.chat_chain == ()
+    assert runtime.embedding_chain == ()
     assert isinstance(runtime.text_generator, NullTextGenerator)
-    # Hashing needs no credential, so the environment default remains a chain.
-    assert [config.provider for config in runtime.embedding_chain] == ["hashing"]
+    assert runtime.embedder.dimension == 0
+    assert runtime.vector_enabled is False
+    for config in (runtime.chat_config, runtime.embedding_config):
+        assert config.provider == "none"
+        assert config.model is None
+        assert config.api_key is None
+        assert config.enabled is False
+
+
+def test_settings_have_no_model_fields(monkeypatch: Any) -> None:
+    for name in (
+        "APSOR_DEEPSEEK_MODEL",
+        "APSOR_ANTHROPIC_MODEL",
+        "APSOR_OPENAI_CHAT_MODEL",
+        "APSOR_GEMINI_MODEL",
+        "APSOR_EMBEDDING_PROVIDER",
+        "APSOR_EMBEDDING_MODEL",
+        "APSOR_EMBEDDING_DIMENSION",
+        "APSOR_EMBEDDING_BASE_URL",
+    ):
+        monkeypatch.setenv(name, "from-the-environment")
+    settings = Settings(_env_file=None)
+    for field in (
+        "deepseek_model",
+        "anthropic_model",
+        "openai_chat_model",
+        "gemini_model",
+        "embedding_provider",
+        "embedding_model",
+        "embedding_dimension",
+        "embedding_base_url",
+    ):
+        assert not hasattr(settings, field)
+    defaults = provider_defaults_from_settings(settings)
+    assert "from-the-environment" not in defaults.model_dump_json()
+
+
+def test_a_chat_row_without_a_model_is_unusable() -> None:
+    settings = Settings(_env_file=None, deepseek_api_key="ds-environment-key")
+    config = ProviderConfig(
+        capability="chat",
+        provider="deepseek",
+        label="no model",
+        model=None,
+        base_url="https://api.deepseek.com",
+        api_key="sk-row",
+        dimension=None,
+        enabled=True,
+        source="database",
+        row_id=1,
+    )
+
+    assert isinstance(ProviderFactory(settings).build_text_generator(config), NullTextGenerator)
+
+
+def test_an_embedding_row_needs_its_own_model_and_dimension() -> None:
+    factory = ProviderFactory(Settings(_env_file=None))
+
+    def config(**changes: Any) -> ProviderConfig:
+        values: dict[str, Any] = {
+            "capability": "embedding",
+            "provider": "openai-compatible",
+            "label": "row",
+            "model": "blink-multilingual-64M",
+            "base_url": "http://embedding:8000/v1",
+            "api_key": None,
+            "dimension": 256,
+            "enabled": True,
+            "source": "database",
+            "row_id": 1,
+        }
+        values.update(changes)
+        return ProviderConfig(**values)
+
+    complete = factory.build_embedder(config())
+    assert (complete.model_name, complete.dimension) == ("blink-multilingual-64M", 256)
+    assert factory.build_embedder(config(dimension=None)).dimension == 0
+    assert factory.build_embedder(config(model=None)).dimension == 0
+    assert factory.build_embedder(config(base_url=None)).dimension == 0
+    # Hashing is offline and has a documented size for a blank dimension.
+    hashing = factory.build_embedder(
+        config(provider="hashing", base_url=None, model="apsor-hash-384", dimension=None)
+    )
+    assert (hashing.model_name, hashing.dimension) == ("apsor-hash-384", 384)
 
 
 def test_embedding_chain_skips_a_different_vector_space_defensively() -> None:
-    settings = Settings(embedding_provider="hashing")
+    settings = Settings(_env_file=None)
     repository = _ChainRepository(
         {
             "embedding": [
@@ -190,7 +281,7 @@ def test_row_config_carries_row_identity_and_no_effort() -> None:
     assert config.api_key == "sk-row-key"
 
 
-def test_environment_default_has_no_row_identity() -> None:
+def test_an_empty_runtime_has_no_row_identity_and_no_key() -> None:
     settings = Settings(deepseek_api_key="ds-environment-key")
     runtime = AiRuntime(
         builder=ProviderFactory(settings),
@@ -200,7 +291,9 @@ def test_environment_default_has_no_row_identity() -> None:
 
     assert runtime.chat_config.row_id is None
     assert runtime.chat_config.reasoning_effort is None
-    assert runtime.chat_config.api_key == "ds-environment-key"
+    # The DeepSeek key is lent only to a DeepSeek row, never used on its own.
+    assert runtime.chat_config.api_key is None
+    assert runtime.chat_config.enabled is False
 
 
 def test_anthropic_row_without_ciphertext_gets_only_the_anthropic_key() -> None:

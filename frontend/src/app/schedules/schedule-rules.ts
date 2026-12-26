@@ -286,6 +286,8 @@ export interface ScheduleDraft {
   readonly date: string;
   readonly timeZone: string;
   readonly grants: readonly ScheduleGrant[];
+  /** The chosen AI endpoint; null follows the account's schedule slot. */
+  readonly chatEndpointId: number | null;
 }
 
 export type DraftField = "name" | "instruction" | "date" | "time" | "days" | "every";
@@ -328,6 +330,7 @@ export function newDraft(now: Date, timeZone: string): ScheduleDraft {
     date: zonedDate(now, timeZone, 1),
     timeZone,
     grants: [],
+    chatEndpointId: null,
   };
 }
 
@@ -354,6 +357,7 @@ export function draftFromSchedule(schedule: AgentScheduleSchema, now: Date): Sch
     date: schedule.run_date ?? zonedDate(now, schedule.time_zone, 1),
     timeZone: schedule.time_zone,
     grants: normalizeGrants(schedule.auto_approve),
+    chatEndpointId: schedule.chat_endpoint_id ?? null,
   };
 }
 
@@ -527,8 +531,8 @@ export function needsCostConfirm(
   return !(original.recurrence === "interval" && original.interval_minutes === minutes);
 }
 
-/** The request body for a valid draft. Every timing field is sent, null when unused. */
-export function draftPayload(draft: ScheduleDraft, locale: AgentScheduleCreateSchema["locale"]) {
+/** The fields every save sends. Every timing field is sent, null when unused. */
+function basePayload(draft: ScheduleDraft, locale: AgentScheduleCreateSchema["locale"]) {
   const interval = draft.preset === "interval";
   return {
     name: draft.name.trim().split(/\s+/).join(" "),
@@ -544,18 +548,33 @@ export function draftPayload(draft: ScheduleDraft, locale: AgentScheduleCreateSc
   } satisfies AgentScheduleCreateSchema;
 }
 
+/** The create body for a valid draft; only a real model choice is sent. */
+export function draftPayload(
+  draft: ScheduleDraft,
+  locale: AgentScheduleCreateSchema["locale"],
+): AgentScheduleCreateSchema {
+  const base = basePayload(draft, locale);
+  return draft.chatEndpointId === null ? base : { ...base, chat_endpoint_id: draft.chatEndpointId };
+}
+
 /**
  * The PATCH body for an edited schedule: the whole draft, without the
  * instruction when it is unchanged (a longer one saved under a higher limit
- * stays as it is).
+ * stays as it is), and the model only when it changed (null returns to the
+ * schedule slot).
  */
 export function updatePayload(
   draft: ScheduleDraft,
   locale: AgentScheduleCreateSchema["locale"],
   saved: AgentScheduleSchema,
 ): AgentScheduleUpdateSchema {
-  const { instruction, ...rest } = draftPayload(draft, locale);
-  return instructionChanged(draft, saved.instruction) ? { ...rest, instruction } : rest;
+  const { instruction, ...rest } = basePayload(draft, locale);
+  const body: AgentScheduleUpdateSchema = instructionChanged(draft, saved.instruction)
+    ? { ...rest, instruction }
+    : rest;
+  return draft.chatEndpointId === (saved.chat_endpoint_id ?? null)
+    ? body
+    : { ...body, chat_endpoint_id: draft.chatEndpointId };
 }
 
 /** Whether the draft differs from where it started, so closing must ask. */

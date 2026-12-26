@@ -256,7 +256,9 @@ build, so `docker compose up -d --build` is enough.
 swap in `bekko-embedding-v1-a8m` (384 dimensions, run with the official
 sentence-transformers library on its OpenVINO CPU backend, about 1 GiB of
 memory idle and about 2.5 GiB peak after long chunks, about 10 chunks per second
-when re-embedding):
+when re-embedding). The override only swaps the container; as root, then edit
+the bundled embedding row in Settings to `bekko-embedding-v1-a8m` and dimension
+384, and the library re-embeds on its own:
 
 ```bash
 COMPOSE_FILE=docker-compose.yml:docker-compose.embedding-a8m.yml
@@ -265,18 +267,15 @@ docker compose up -d --build
 
 **An external OpenAI-compatible embedding API.** Add
 `docker-compose.embedding-external.yml` to `COMPOSE_FILE` to stop the local
-service and drop its defaults, then configure the API in Settings -> Provider
-registry -> Embedding (recommended; the key is stored encrypted) or in
-`.secrets/openai.env`, which is mounted read-only. `APSOR_EMBEDDING_*` in the
-root `.env` does not reach the containers.
+service and switch off the bundled row's seed, then add the API as a row in
+Settings -> Provider registry -> Embedding (endpoint, model, and dimension; the
+key is stored encrypted, or it may stay in `.secrets/openai.env`, which is
+mounted read-only). Models are never set by environment variables, and
+`APSOR_EMBEDDING_API_KEY` in the root `.env` does not reach the containers.
 
 ```bash
 mkdir -p .secrets
 cat > .secrets/openai.env <<'EOF'
-APSOR_EMBEDDING_PROVIDER=openai
-APSOR_EMBEDDING_BASE_URL=https://api.openai.com/v1
-APSOR_EMBEDDING_MODEL=text-embedding-3-small
-APSOR_EMBEDDING_DIMENSION=1536
 APSOR_EMBEDDING_API_KEY=sk-...
 EOF
 chmod 755 .secrets
@@ -285,8 +284,8 @@ chmod 640 .secrets/openai.env
 ```
 
 Until the API is configured, search returns nothing and uploads wait to be
-embedded. A provider chosen in Settings always takes precedence over Compose
-defaults. See [Configuration](./configuration.md#choose-an-embedding-model).
+embedded. With no active embedding row, startup seeds one for the bundled local
+service, so an external API is a row you add in Settings. See [Configuration](./configuration.md#choose-an-embedding-model).
 
 After the embedding model changes, the worker re-embeds existing chunks on its
 own and then rebuilds the vector index; search keeps working meanwhile, over the
@@ -295,8 +294,8 @@ chunks already re-embedded. See
 
 ### What is a signed hashing embedder?
 
-It is the offline code default, kept only as a weak fallback; it is **not
-recommended**. It is a deterministic feature-hashing vectorizer, not a trained
+It is an offline embedder you can choose on a row, kept only as a weak option;
+it is **not recommended**. It is a deterministic feature-hashing vectorizer, not a trained
 neural model. Each token (a CJK bigram, a Latin word, or a Latin trigram) is
 hashed with BLAKE2b into one of 384 buckets. One bit of the digest becomes the
 sign, so collisions partially cancel instead of always adding up. The bucket

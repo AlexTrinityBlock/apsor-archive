@@ -1207,6 +1207,7 @@
 }
 
 .model-settings__budget,
+.model-settings__selectable,
 .model-settings__warnings {
   display: flex;
   min-width: 0;
@@ -1220,6 +1221,7 @@
 }
 
 .model-settings__budget h3,
+.model-settings__selectable h3,
 .model-settings__warnings h3 {
   margin: 0;
   color: var(--mono-muted);
@@ -1230,10 +1232,15 @@
   text-transform: uppercase;
 }
 
+.model-settings__selectable .settings-hint {
+  margin: 0;
+}
+
 .model-settings__budget .meta-grid {
   margin: 0;
 }
 
+.model-settings__selectable ul,
 .model-settings__warnings ul {
   display: flex;
   flex-direction: column;

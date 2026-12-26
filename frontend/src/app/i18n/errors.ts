@@ -49,6 +49,7 @@ const ERROR_CODE_KEYS = {
   usage_limit_exceeded: "core.errors.usage_limit_exceeded",
   agent_schedule_limit_reached: "core.errors.agent_schedule_limit_reached",
   agent_schedule_not_found: "core.errors.agent_schedule_not_found",
+  endpoint_not_selectable: "core.errors.endpoint_not_selectable",
   web_usage_limit_exceeded: "core.errors.web_usage_limit_exceeded",
   invalid_usage_quota: "core.errors.invalid_usage_quota",
   model_not_assigned: "core.errors.model_not_assigned",

@@ -119,6 +119,20 @@ export const chat = {
     stopHint: "Esc 停止",
     charCount: "{count} / {max} 个字符",
   },
+  model: {
+    triggerAria: "此对话的模型：{label}",
+    menuLabel: "选择模型",
+    default: "默认",
+    defaultWith: "默认 · {label}",
+    unavailable: "{label}（不可用）",
+    unavailableHint:
+      "你已无法使用此端点。在你改选其他端点之前，回复会使用默认模型。",
+    changed: "模型已改为 {label}，从你的下一条消息开始生效。",
+    saveError: "无法更改模型。",
+    loadError: "无法读取模型列表。",
+    lockedRunning: "这条回复完成后即可更改模型。",
+    lockedArchived: "已归档的对话会保留原来的模型。",
+  },
   leaveGuard: {
     title: "回答仍在流式输出，确定要离开吗？",
     body: "现在离开会停止本次运行。已写入的条目会保留在对话记录中。",

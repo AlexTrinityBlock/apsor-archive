@@ -103,6 +103,9 @@ import { createStreamView } from "./hook/stream-reducer";
 import { useConversationView } from "./hook/useConversationView";
 import { useStickToBottom } from "./hook/useStickToBottom";
 import { useScheduleConversations } from "./hook/useScheduleConversations";
+import { useModelChoice } from "./hook/useModelChoice";
+import { ModelPicker } from "./component/ModelPicker";
+import { createEndpointField } from "./model-choice";
 import { expiredApprovalKey } from "./schedule";
 import {
   readDraft,
@@ -974,6 +977,8 @@ export function ChatPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [conversationId, isStreaming, unread]);
   const archived = conversation?.status === "archived";
+  const modelChoice = useModelChoice(conversationId, conversation, headerSchedule);
+  const resetModelChoice = modelChoice.resetPending;
   const baseEntries = conversation?.entries ?? NO_ENTRIES;
   const historyForCurrent = historyStateId === conversationId;
   const retainedEntries = historyForCurrent ? historyEntries : NO_ENTRIES;
@@ -1347,6 +1352,8 @@ export function ChatPage() {
               t("chat.attachments.fileConversationTitle"),
             // The companion persona and lore are frozen in this language.
             locale,
+            // The model chosen before the first message.
+            ...createEndpointField(modelChoice.pendingEndpointId),
           },
         });
         // A new conversation is empty: its page opens from these caches and
@@ -1460,6 +1467,7 @@ export function ChatPage() {
     setPreviewResource(null);
     setInspectorTab("telemetry");
     setPane("thread");
+    resetModelChoice();
     if (narrow) {
       setDrawerOpen(false);
     }
@@ -1468,6 +1476,7 @@ export function ChatPage() {
   }, [
     clearComposerAttachments,
     focusComposer,
+    resetModelChoice,
     navigate,
     narrow,
     setDraft,
@@ -1890,6 +1899,22 @@ export function ChatPage() {
           }
           blockReason={waitingForApproval ? "approval" : null}
           onStop={stop}
+          modelPicker={
+            modelChoice.visible ? (
+              <ModelPicker
+                options={modelChoice.options}
+                value={modelChoice.value}
+                fallback={modelChoice.fallback}
+                unavailableLabel={modelChoice.unavailableLabel}
+                status={modelChoice.status}
+                lockedReason={
+                  creating || isStreaming || waitingForApproval ? "running" : null
+                }
+                saving={modelChoice.saving}
+                onChange={modelChoice.change}
+              />
+            ) : null
+          }
         />
       </>
     );
@@ -1967,6 +1992,7 @@ export function ChatPage() {
         onNew={startNewConversation}
         onRename={renameConversation}
         schedule={headerSchedule}
+        modelInUse={modelChoice.inUse}
         contextActions={
           <ContextActions
             key={`${conversationId ?? "new"}:${archived ? "archived" : "active"}`}

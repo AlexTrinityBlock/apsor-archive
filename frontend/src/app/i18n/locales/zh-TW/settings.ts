@@ -576,7 +576,7 @@ export const settings = {
     baseUrlHelp: "留白以使用供應商預設值。",
     fieldDimension: "維度",
     dimensionHelp:
-      "16–4096。留白會使用供應商預設值，雜湊供應商為 384。",
+      "16–4096。OpenAI 或 OpenAI 相容端點必須填寫，且須與模型的向量大小一致。雜湊供應商留白則為 384。",
     fieldApiKey: "API 金鑰",
     keyPlaceholderNoKey: "不需要金鑰",
     keyPlaceholderKeep: "留白以保留 {hint}",

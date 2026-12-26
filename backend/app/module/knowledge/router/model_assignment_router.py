@@ -16,6 +16,7 @@ from app.module.knowledge.schema.model_assignment_schema import (
     ModelAssignmentSchema,
     ModelAssignmentUpdateSchema,
     ModelCatalogListSchema,
+    MyModelAssignmentSchema,
     ReasoningEffortPresetListSchema,
 )
 from app.module.knowledge.service.model_assignment_service import (
@@ -40,14 +41,14 @@ async def list_model_assignments(
 
 @router.get(
     "/model-assignments/me",
-    response_model=ModelAssignmentSchema,
+    response_model=MyModelAssignmentSchema,
     operation_id="getMyModelAssignment",
 )
 async def get_my_model_assignment(
     user: UserSchema = Depends(require_authenticated),
     service: ModelAssignmentService = Depends(get_model_assignment_service),
-) -> ModelAssignmentSchema:
-    """Return the caller's own read-only assignment view."""
+) -> MyModelAssignmentSchema:
+    """Return the caller's own assignment view and the endpoints it may choose."""
     return await service.get_my_assignment(user.user_id)
 
 
@@ -76,7 +77,7 @@ async def reset_model_assignment(
     _user: UserSchema = Depends(require_root),
     service: ModelAssignmentService = Depends(get_model_assignment_service),
 ) -> ModelAssignmentSchema:
-    """Clear both assignments, leaving the account unassigned."""
+    """Clear every slot, backup, and grant, leaving the account unassigned."""
     return await service.reset_assignment(user_id)
 
 

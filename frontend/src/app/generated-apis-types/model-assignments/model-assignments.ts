@@ -30,6 +30,7 @@ import type {
   ModelAssignmentSchema,
   ModelAssignmentUpdateSchema,
   ModelCatalogListSchema,
+  MyModelAssignmentSchema,
   ReasoningEffortPresetListSchema
 } from '../schemas';
 
@@ -266,12 +267,12 @@ export const getGetMyModelAssignmentUrl = () => {
 }
 
 /**
- * Return the caller's own read-only assignment view.
+ * Return the caller's own assignment view and the endpoints it may choose.
  * @summary Get My Model Assignment
  */
-export const getMyModelAssignment = async ( options?: Parameters<typeof apiFetch>[1]): Promise<ModelAssignmentSchema> => {
+export const getMyModelAssignment = async ( options?: Parameters<typeof apiFetch>[1]): Promise<MyModelAssignmentSchema> => {
 
-  return apiFetch<ModelAssignmentSchema>(getGetMyModelAssignmentUrl(),
+  return apiFetch<MyModelAssignmentSchema>(getGetMyModelAssignmentUrl(),
   {
     ...options,
     method: 'GET'
@@ -367,7 +368,7 @@ export const getResetModelAssignmentUrl = (userId: number,) => {
 }
 
 /**
- * Clear both assignments, leaving the account unassigned.
+ * Clear every slot, backup, and grant, leaving the account unassigned.
  * @summary Reset Model Assignment
  */
 export const resetModelAssignment = async (userId: number, options?: Parameters<typeof apiFetch>[1]): Promise<ModelAssignmentSchema> => {

@@ -52,6 +52,8 @@ interface ChatHeaderProps {
   readonly contextActions: ReactNode;
   /** The schedule that writes into this conversation, if one does. */
   readonly schedule?: AgentScheduleSchema | null;
+  /** The endpoint that answers next (the choice, else Default); falls back to the recorded provider and model. */
+  readonly modelInUse?: { readonly label: string | null; readonly model: string | null } | null;
 }
 
 /**
@@ -74,6 +76,7 @@ export function ChatHeader({
   onRename,
   contextActions,
   schedule = null,
+  modelInUse = null,
 }: ChatHeaderProps) {
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -131,8 +134,9 @@ export function ChatHeader({
     : null;
   const details = conversation
     ? [
-        conversation.provider,
-        conversation.model,
+        ...(modelInUse
+          ? [modelInUse.label, modelInUse.model]
+          : [conversation.provider, conversation.model]),
         updated
           ? t("chat.common.updatedAt", { time: formatRelative(updated) })
           : null,

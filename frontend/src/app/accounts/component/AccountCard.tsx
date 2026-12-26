@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { Badge } from "../../component/Badge";
 import { Button } from "../../component/Button";
 import { UserAvatar } from "../../component/UserAvatar";
+import { useListChatEndpoints } from "../../generated-apis-types";
 import type {
   AccountQuotaSchema,
   AccountSchema,
@@ -10,6 +11,7 @@ import type {
 } from "../../generated-apis-types/schemas";
 import type { TranslationKey } from "../../i18n";
 import { LOCALE_OPTIONS, useI18n } from "../../i18n";
+import { INFORMATIONAL_WARNINGS, selectableSummary } from "../model-assignment";
 import type { AccountAction } from "./ConfirmAccountActionDialog";
 import "../accounts.css";
 
@@ -303,6 +305,123 @@ export function AccountCard({
   );
 }
 
+/** The card's endpoint lines; optional lines appear only when they add information. */
+function ModelSummaryGrid({
+  assignment,
+}: {
+  readonly assignment: ModelAssignmentSchema;
+}) {
+  const { t, formatNumber } = useI18n();
+  // Root only, and the same cached query the Model dialog reads.
+  const endpointsQuery = useListChatEndpoints({
+    query: { retry: false, staleTime: 60_000 },
+  });
+  // The AI endpoint name leads each line; the model and effort follow.
+  const primaryParts = [
+    assignment.chat_provider_label,
+    assignment.effective_chat_model ?? "—",
+  ].filter((part): part is string => Boolean(part));
+  if (assignment.effective_chat_effort) {
+    primaryParts.push(assignment.effective_chat_effort);
+  }
+  if (assignment.effective_compaction_threshold_tokens !== null) {
+    primaryParts.push(
+      t("core.accounts.modelCompactionShort", {
+        tokens: formatNumber(
+          assignment.effective_compaction_threshold_tokens,
+        ),
+      }),
+    );
+  }
+  const auxParts = [
+    assignment.aux_provider_label ?? assignment.chat_provider_label,
+    assignment.effective_aux_model ?? "—",
+  ].filter((part): part is string => Boolean(part));
+  if (assignment.effective_aux_effort) {
+    auxParts.push(assignment.effective_aux_effort);
+  }
+  const backupSummary = (
+    model: string | null,
+    effort: string | null,
+    label: string | null,
+  ): string | null => {
+    if (model === null) {
+      return null;
+    }
+    return [label, model, effort]
+      .filter((part): part is string => Boolean(part))
+      .join(" · ");
+  };
+  const primaryBackup = backupSummary(
+    assignment.effective_chat_backup_model,
+    assignment.effective_chat_backup_effort,
+    assignment.chat_backup_provider_label,
+  );
+  const auxBackup = backupSummary(
+    assignment.effective_aux_backup_model,
+    assignment.effective_aux_backup_effort,
+    assignment.aux_backup_provider_label ??
+      assignment.chat_backup_provider_label,
+  );
+  // The schedule lines appear only when set explicitly; an empty slot
+  // follows the primary, which the card already shows.
+  const schedule =
+    assignment.schedule_provider_config_id === null
+      ? null
+      : backupSummary(
+          assignment.effective_schedule_model ?? "—",
+          assignment.effective_schedule_effort,
+          assignment.schedule_provider_label,
+        );
+  const scheduleBackup =
+    assignment.schedule_backup_provider_config_id === null
+      ? null
+      : backupSummary(
+          assignment.effective_schedule_backup_model,
+          assignment.effective_schedule_backup_effort,
+          assignment.schedule_backup_provider_label,
+        );
+  const endpoints = endpointsQuery.data?.items ?? [];
+  const selectable = selectableSummary(
+    assignment,
+    (id) => endpoints.find((item) => item.id === id)?.label ?? null,
+  );
+  const selectableText =
+    selectable.labels.length === 0
+      ? null
+      : [
+          selectable.labels.join(", "),
+          selectable.more > 0
+            ? t("core.accounts.modelSelectableMore", {
+                count: formatNumber(selectable.more),
+              })
+            : null,
+        ]
+          .filter((part): part is string => Boolean(part))
+          .join(" ");
+  const rows: ReadonlyArray<readonly [TranslationKey, string | null]> = [
+    ["core.accounts.modelPrimary", primaryParts.join(" · ")],
+    ["core.accounts.modelAuxiliary", auxParts.join(" · ")],
+    ["core.accounts.modelPrimaryBackup", primaryBackup],
+    ["core.accounts.modelAuxiliaryBackup", auxBackup],
+    ["core.accounts.modelSchedule", schedule],
+    ["core.accounts.modelScheduleBackup", scheduleBackup],
+    ["core.accounts.modelSelectable", selectableText],
+  ];
+  return (
+    <dl className="account-card__model-grid">
+      {rows.map(([key, text]) =>
+        text === null ? null : (
+          <div key={key}>
+            <dt>{t(key)}</dt>
+            <dd>{text}</dd>
+          </div>
+        ),
+      )}
+    </dl>
+  );
+}
+
 interface AccountModelSectionProps {
   readonly account: AccountSchema;
   readonly assignment: ModelAssignmentSchema | null;
@@ -319,13 +438,14 @@ function AccountModelSection({
   assignmentError,
   onManageModel,
 }: AccountModelSectionProps) {
-  const { t, formatNumber, tp } = useI18n();
+  const { t, tp } = useI18n();
+  // Inheritance is how an empty slot works, not something to fix.
+  const warningCount =
+    assignment?.warnings.filter((warning) => !INFORMATIONAL_WARNINGS.has(warning))
+      .length ?? 0;
   let warningLabel: string | null = null;
-  if (assignment !== null && assignment.warnings.length > 0) {
-    warningLabel = tp(
-      "core.accounts.modelWarningCount",
-      assignment.warnings.length,
-    );
+  if (warningCount > 0) {
+    warningLabel = tp("core.accounts.modelWarningCount", warningCount);
   }
 
   let content: ReactNode;
@@ -346,77 +466,7 @@ function AccountModelSection({
       </div>
     );
   } else {
-    // The AI endpoint name leads each line; the model and effort follow.
-    const primaryParts = [
-      assignment.chat_provider_label,
-      assignment.effective_chat_model ?? "—",
-    ].filter((part): part is string => Boolean(part));
-    if (assignment.effective_chat_effort) {
-      primaryParts.push(assignment.effective_chat_effort);
-    }
-    if (assignment.effective_compaction_threshold_tokens !== null) {
-      primaryParts.push(
-        t("core.accounts.modelCompactionShort", {
-          tokens: formatNumber(
-            assignment.effective_compaction_threshold_tokens,
-          ),
-        }),
-      );
-    }
-    const auxParts = [
-      assignment.aux_provider_label ?? assignment.chat_provider_label,
-      assignment.effective_aux_model ?? "—",
-    ].filter((part): part is string => Boolean(part));
-    if (assignment.effective_aux_effort) {
-      auxParts.push(assignment.effective_aux_effort);
-    }
-    const backupSummary = (
-      model: string | null,
-      effort: string | null,
-      label: string | null,
-    ): string | null => {
-      if (model === null) {
-        return null;
-      }
-      return [label, model, effort]
-        .filter((part): part is string => Boolean(part))
-        .join(" · ");
-    };
-    const primaryBackup = backupSummary(
-      assignment.effective_chat_backup_model,
-      assignment.effective_chat_backup_effort,
-      assignment.chat_backup_provider_label,
-    );
-    const auxBackup = backupSummary(
-      assignment.effective_aux_backup_model,
-      assignment.effective_aux_backup_effort,
-      assignment.aux_backup_provider_label ??
-        assignment.chat_backup_provider_label,
-    );
-    content = (
-      <dl className="account-card__model-grid">
-        <div>
-          <dt>{t("core.accounts.modelPrimary")}</dt>
-          <dd>{primaryParts.join(" · ")}</dd>
-        </div>
-        <div>
-          <dt>{t("core.accounts.modelAuxiliary")}</dt>
-          <dd>{auxParts.join(" · ")}</dd>
-        </div>
-        {primaryBackup === null ? null : (
-          <div>
-            <dt>{t("core.accounts.modelPrimaryBackup")}</dt>
-            <dd>{primaryBackup}</dd>
-          </div>
-        )}
-        {auxBackup === null ? null : (
-          <div>
-            <dt>{t("core.accounts.modelAuxiliaryBackup")}</dt>
-            <dd>{auxBackup}</dd>
-          </div>
-        )}
-      </dl>
-    );
+    content = <ModelSummaryGrid assignment={assignment} />;
   }
 
   return (

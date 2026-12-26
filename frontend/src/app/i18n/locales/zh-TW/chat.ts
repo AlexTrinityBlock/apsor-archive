@@ -119,6 +119,20 @@ export const chat = {
     stopHint: "Esc 停止",
     charCount: "{count} / {max} 個字元",
   },
+  model: {
+    triggerAria: "此對話的模型：{label}",
+    menuLabel: "選擇模型",
+    default: "預設",
+    defaultWith: "預設 · {label}",
+    unavailable: "{label}（無法使用）",
+    unavailableHint:
+      "你已無法使用此端點。在你改選其他端點之前，回覆會使用預設模型。",
+    changed: "模型已改為 {label}，從你的下一則訊息開始生效。",
+    saveError: "無法變更模型。",
+    loadError: "無法讀取模型清單。",
+    lockedRunning: "這則回覆完成後即可變更模型。",
+    lockedArchived: "已封存的對話會保留原本的模型。",
+  },
   leaveGuard: {
     title: "回答仍在串流中，確定要離開嗎？",
     body: "現在離開會停止這次執行。已寫入的項目會保留在對話紀錄中。",

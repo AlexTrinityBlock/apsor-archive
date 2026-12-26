@@ -46,7 +46,7 @@
 | 4 | 记忆与摘要 | `memory`、`memory_summary` |
 | 5 | 摄取与维护任务 | `file_ingest_job`、`file_index_rebuild_job`、`url_download` |
 | 6 | 纸篓、共享与清理 | `trash_entry`、`file_share`、`storage_cleanup_run`、`storage_cleanup_notice`、`storage_cleanup_tombstone` |
-| 7 | 代理对话 | `agent_conversation`、`agent_entry`、`agent_run`、`agent_approval`、`chat_upload_backfill`、`agent_web_source`、`saved_question`、`agent_schedule` |
+| 7 | 代理对话 | `account_chat_endpoint_grant`、`agent_conversation`、`agent_entry`、`agent_run`、`agent_approval`、`chat_upload_backfill`、`agent_web_source`、`saved_question`、`agent_schedule` |
 | 8 | 代理工具与集成 | `mcp_server`、`mcp_server_tool`、`mcp_lan_host`、`connector_oauth_client`、`connector_connection`、`auth_identity`、`connector_oauth_state` |
 | 9 | 伙伴与图书馆员 | 19 张 `companion*` 数据表 |
 | 10 | 供应商与全局设置 | `chat_provider_config`、`embedding_provider_config`、`web_search_provider_config`、`web_fetch_provider_config`、`provider_error_notice`、`agent_config`、`ingest_config`、`file_index_config`、`vector_search_config`、`system_prompt_section` |
@@ -77,6 +77,7 @@
 |------|--------|--------|--------|
 | **私有，仅所有者** | 大多数档案馆、记忆、任务、代理、MCP、Google 连接（`connector_connection`）与伙伴数据表 | 所属账号 | 所属账号 |
 | **身份认证** | `app_user`、`user_session`、`auth_identity`、`connector_oauth_state` | 不受 RLS 管辖（见下文） | 认证服务与 root 的账号管理 |
+| **所有者可读、root 可写** | `account_chat_endpoint_grant` | 所属账号 | 仅 root |
 | **全局设置** | 供应商数据表、`agent_config`、`ingest_config`、`file_index_config`、`vector_search_config`、`system_prompt_section`、`provider_error_notice`、`mcp_lan_host`、`connector_oauth_client`，以及伙伴世界数据表 | 每个已登录的请求 | 仅 root |
 | **仅限 root** | `storage_cleanup_run` | 仅 root | 仅 root |
 | **管理员代管的私有数据** | `companion_account_policy`、`companion_user_config`、`companion_admin_story_override` | 所属账号（只读） | root，须在伙伴管理范围内 |
@@ -154,7 +155,7 @@ app_user 1 ---- * user_session          （cookie 会话，可含代理登录者
   - `story_locale`（`en`、`zh-TW` 或 `zh-CN`）：此账号所读的图书馆员故事所用语言。
   - 用量计数：`prompt_tokens`、`completion_tokens`、`total_tokens`、`cached_tokens`、`api_calls`、`agent_turns`、`embedding_characters`、`web_search_calls`、`web_fetch_calls`、`last_agent_activity_at`（皆为非负数）。
   - 各类别配额（`chat`、`embedding`、`web_search`、`web_fetch`）：`*_enabled`、`*_granted`（NULL 表示无限制），以及 `*_used_before_reset`，即上次管理员重置时记下的终身计数，因此当前周期用量为终身计数减去此值。
-  - AI 端点槽位：`chat_provider_config_id`（主要）、`aux_provider_config_id`（辅助）、`chat_backup_provider_config_id` 与 `aux_backup_provider_config_id`，另有 `chat_compaction_threshold_tokens`（1,000 到 1,000,000）。账号只存储端点 id，绝不存储模型、推理强度或密钥。辅助槽位为 NULL 时继承主要端点；删除端点会把指名它的槽位设为 NULL（`ON DELETE SET NULL`）。
+  - AI 端点槽位：`chat_provider_config_id`（主要）、`aux_provider_config_id`（辅助）、`chat_backup_provider_config_id`、`aux_backup_provider_config_id`、`schedule_provider_config_id`（定时任务槽位）与 `schedule_backup_provider_config_id`，另有 `chat_compaction_threshold_tokens`（1,000 到 1,000,000）。账号只存储端点 id，绝不存储模型、推理强度或密钥。辅助或定时任务槽位为 NULL 时继承主要端点（定时任务备用为 NULL 时，只有在定时任务槽位继承时才继承主要备用）；删除端点会把指名它的槽位设为 NULL（`ON DELETE SET NULL`）。
   - 头像：`avatar_storage_backend`、`avatar_storage_key`、`avatar_sha256`、`avatar_updated_at`，必须全部设置或全部为 NULL。
 - **不变式：** 恰好一个 root，由部分唯一索引 `uq_app_user_single_root`（`role` 且 `role = 'root'`）强制。账号只会停用，不会删除。
 - **关联：** 通过 `user_id` 成为几乎所有其他数据表的父表；它引用 `chat_provider_config`（身份认证切片通往知识切片的唯一结构连接）以及自身（`created_by_user_id`）。
@@ -418,7 +419,7 @@ agent_schedule 1 --- * agent_run.schedule_id（该定时任务启动的运行）
 
 - **用途：** 一场对话的范围，加上可编辑的元数据。提示词与工具存在条目中，不在此处。
 - **访问：** 仅所有者。
-- **列：** `title`、`provider` 与 `model`（回答者）、`provider_session_id`（UUID，每个账号唯一）、`status`（`active` 或 `archived`）、`parent_conversation_id` 与 `fork_at_entry_id`（对话从另一场分叉时设置）、`last_entry_at`、`archived_at`、`deleted_at`（软删除）、`seen_at`（用户上次打开的时间）与 `background_activity_at`（无头运行结算或追加了唤醒通知；API 的 `unread` 在它比 `seen_at` 新时为 true）。
+- **列：** `title`、`provider` 与 `model`（回答者）、`provider_session_id`（UUID，每个账号唯一）、`status`（`active` 或 `archived`）、`parent_conversation_id` 与 `fork_at_entry_id`（对话从另一场分叉时设置）、`last_entry_at`、`archived_at`、`deleted_at`（软删除）、`seen_at`（用户上次打开的时间）与 `background_activity_at`（无头运行结算或追加了唤醒通知；API 的 `unread` 在它比 `seen_at` 新时为 true），以及 `chat_provider_config_id`（所选的 AI 端点，可为 NULL；NULL 表示跟随槽位；定时任务的对话从 `agent_schedule` 读取它的选择；随端点删除而 `ON DELETE SET NULL` 清除）。
 - **关联：** 父链接与分叉条目链接都是使用 `SET NULL (列)` 的复合 `(id, user_id)` 引用。
 
 ### `agent_entry`
@@ -466,7 +467,7 @@ agent_schedule 1 --- * agent_run.schedule_id（该定时任务启动的运行）
 
 - **用途：** 一个账号的每日定时任务：代理在设定的时间、于定时任务自己的对话中执行的常驻指令（[代理](./agent.md#每日定时任务)）。每个账号最多 50 个。
 - **访问：** 仅所有者（`agent_schedule_owner`，强制 RLS）。worker 的定时任务调度器在维护会话中认领到期的数据行（只有 id 与一个防护令牌），并在所有者的会话中触发它们。
-- **列：** `name`（1 到 120 个字符，也是对话的标题）、`instruction`（数据库中为 1 到 100,000 个字符；新的或修改过的指令必须符合 `agent_config.schedule_instruction_max_chars`）、`recurrence`（`daily`、`weekdays`、`weekly`、`interval` 或 `once`）、`time_of_day`（本地时间，日历型预设与 `once` 使用）、`run_date`（仅 `once`：本地日期；触发后定时任务自动关闭）、`weekdays`（仅 `weekly`：位掩码，第 0 位为星期一）、`interval_minutes`（仅 `interval`，5 到 1,440）、`time_zone`（IANA 名称）、`locale`（新对话使用的界面语言）、`enabled`、`auto_approve`（文本数组：此定时任务的运行不经卡片即可执行的 Google 操作，以工具名称表示；默认为空）、`conversation_id`、`next_run_at`（下一次定期时间；暂停时为 NULL）、`anchor_at`（间隔的起算点）、`run_now_requested_at`（待处理的“立即运行”）、`retry_after`（被推迟的触发在此时再查看）、`history`（JSON：最近 10 次触发，`{at, scheduled_for, manual, merged_count, entry_id, conversation_id, run_id, error_code}`）、`attempt_token`、`lease_expires_at`、`created_at`、`updated_at`。
+- **列：** `name`（1 到 120 个字符，也是对话的标题）、`instruction`（数据库中为 1 到 100,000 个字符；新的或修改过的指令必须符合 `agent_config.schedule_instruction_max_chars`）、`recurrence`（`daily`、`weekdays`、`weekly`、`interval` 或 `once`）、`time_of_day`（本地时间，日历型预设与 `once` 使用）、`run_date`（仅 `once`：本地日期；触发后定时任务自动关闭）、`weekdays`（仅 `weekly`：位掩码，第 0 位为星期一）、`interval_minutes`（仅 `interval`，5 到 1,440）、`time_zone`（IANA 名称）、`locale`（新对话使用的界面语言）、`enabled`、`auto_approve`（文本数组：此定时任务的运行不经卡片即可执行的 Google 操作，以工具名称表示；默认为空）、`chat_provider_config_id`（所选的 AI 端点，可为 NULL，会对应到定时任务的对话，因为对话在第一次触发前可能还不存在）、`conversation_id`、`next_run_at`（下一次定期时间；暂停时为 NULL）、`anchor_at`（间隔的起算点）、`run_now_requested_at`（待处理的“立即运行”）、`retry_after`（被推迟的触发在此时再查看）、`history`（JSON：最近 10 次触发，`{at, scheduled_for, manual, merged_count, entry_id, conversation_id, run_id, error_code}`）、`attempt_token`、`lease_expires_at`、`created_at`、`updated_at`。
 - **不变式：** CHECK 约束固定周期的取值、每个预设使用哪些字段、文本长度、`enabled = (next_run_at IS NOT NULL)`，以及 `auto_approve` 只能列出 `gmail_send`、`gmail_trash`、`calendar_create_event`、`calendar_update_event` 或 `calendar_delete_event`（migration `c3f7a2e9d5b1` 取代了单一的 `allow_mail_calendar_writes` 开关：true 变成全部五个）。部分索引 `ix_agent_schedule_due`（`next_run_at WHERE enabled`）与 `ix_agent_schedule_run_now` 供认领使用。
 - **关联：** `user_id` 指向 `app_user`（`ON DELETE CASCADE`，所以账号硬删除会一并移除）；`(conversation_id, user_id)` 指向 `agent_conversation`（`SET NULL (conversation_id)`）。删除定时任务会保留它的对话与运行。
 
@@ -707,13 +708,21 @@ root 为每个账号代管（账号仅能读取）：
 这里所有数据表都是全局的：任何请求都可读，只有 root 可写。四张数据表共用同一种列布局，每种能力一张：聊天、嵌入、网络搜索与网页抓取。刻意没有第五张共用数据表。
 
 ```text
-chat_provider_config <--4 个槽位-- app_user        （账号只指名端点）
+chat_provider_config <--6 个槽位-- app_user        （账号只指名端点）
+chat_provider_config <-- account_chat_endpoint_grant, agent_conversation, agent_schedule
 embedding_provider_config, web_search_provider_config, web_fetch_provider_config
           各自是有序的链；priority 0 为主要，1.. 为备份
 agent_config, ingest_config, file_index_config, vector_search_config,
 system_prompt_section：设置
 provider_error_notice：运维中断记录
 ```
+
+### `account_chat_endpoint_grant`
+
+- **用途：** root 让某个账号可为单个对话选择的额外聊天端点。已分配给账号任一槽位的端点不需要数据行就可选。
+- **访问：** 所有者可读自己的数据行（`account_chat_endpoint_grant_owner_read`）；只有 root 可写（`account_chat_endpoint_grant_root_write`），root 自己的事务可读每一行。
+- **列：** `user_id`、`chat_provider_config_id`、`created_at`；主键为 `(user_id, chat_provider_config_id)`。
+- **关联：** `user_id` 指向 `app_user`，`chat_provider_config_id` 指向 `chat_provider_config`，两者皆为 `ON DELETE CASCADE`（迁移 `b6d2e8f4a1c9`）。
 
 ### 四张供应商数据表
 

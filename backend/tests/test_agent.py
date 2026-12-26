@@ -3456,7 +3456,7 @@ def test_agent_status_is_last_in_the_exact_request_order(
     # saw, including the trailing block that carries the estimate, while no
     # provider call has reported its size yet.
     assignment = client.get("/api/v1/model-assignments/me").json()
-    model = assignment["effective_chat_model"] or settings.deepseek_model
+    model = assignment["effective_chat_model"] or "deepseek-flash"
     chars_per_token = chars_per_token_for(model)
     attributes = _agent_status_attributes(first)
     assert int(attributes["context_window_used_estimated_tokens"]) == (
@@ -3641,7 +3641,7 @@ def test_agent_chat_sends_the_model_maximum(settings: Settings) -> None:
     client = DeepSeekClient(
         api_key="test-key",
         base_url="https://example.invalid",
-        model=settings.deepseek_model,
+        model="deepseek-flash",
         timeout_seconds=1.0,
         max_tokens=settings.deepseek_max_tokens,
         chat_max_tokens=cap,
@@ -3660,7 +3660,7 @@ def test_agent_chat_output_budget_can_be_disabled(settings: Settings) -> None:
     client = DeepSeekClient(
         api_key="test-key",
         base_url="https://example.invalid",
-        model=settings.deepseek_model,
+        model="deepseek-flash",
         timeout_seconds=1.0,
         max_tokens=settings.deepseek_max_tokens,
         chat_max_tokens=0,
@@ -3669,7 +3669,7 @@ def test_agent_chat_output_budget_can_be_disabled(settings: Settings) -> None:
     omitted = DeepSeekClient(
         api_key="test-key",
         base_url="https://example.invalid",
-        model=settings.deepseek_model,
+        model="deepseek-flash",
         timeout_seconds=1.0,
         max_tokens=settings.deepseek_max_tokens,
         temperature=0.0,
