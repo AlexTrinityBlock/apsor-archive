@@ -85,7 +85,7 @@ provider default, recommended value, and source URL, plus the provider kinds
 where omitting the effort turns thinking off.
 
 **Save test.** Every chat endpoint create or update (`POST` / `PUT
-/settings/providers/chat`) runs a 16-token non-streaming generation through
+/settings/providers/chat`) runs a short non-streaming generation (up to 1,024 output tokens, asking for an immediate "OK") through
 `ProviderProbe` with the endpoint's model, effort, and key before anything is
 persisted: a newly entered key, else the stored key, else the provider-scoped
 environment key. A failure, a timeout, or a missing key is

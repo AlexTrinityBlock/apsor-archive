@@ -27,6 +27,11 @@ from app.infrastructure.ai.anthropic_vision import (
     VISION_IMAGE_USER_PROMPT,
     AnthropicVisionExtractor,
 )
+from app.infrastructure.ai.probe_prompt import (
+    PROBE_MAX_TOKENS,
+    PROBE_SYSTEM_PROMPT,
+    PROBE_USER_PROMPT,
+)
 from app.module.agent.protocol.chat_generator_protocol import (
     CallbackStreamListener,
 )
@@ -586,8 +591,8 @@ def test_probe_uses_candidate_model_effort_and_small_cap(
     assert payload["model"] == "claude-sonnet-5-5"
     assert payload["max_tokens"] == 16
     assert payload["output_config"] == {"effort": "high"}
-    assert payload["system"] == "You are a connection test."
-    assert payload["messages"] == [{"role": "user", "content": "Reply with the single word OK."}]
+    assert payload["system"] == PROBE_SYSTEM_PROMPT
+    assert payload["messages"] == [{"role": "user", "content": PROBE_USER_PROMPT}]
 
 
 # ---------------------------------------------------------------------------
@@ -825,6 +830,18 @@ def test_missing_message_stop_is_a_retryable_truncated_stream(
 
     assert info.value.retryable is True
     assert "truncated stream" in str(info.value)
+
+
+def test_probe_that_only_thinks_reports_the_output_limit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=_message_body([], stop_reason="max_tokens"))
+
+    _install_transport(monkeypatch, handler)
+
+    with pytest.raises(AiOutputLimitError):
+        asyncio.run(_make_client().probe())
 
 
 def test_empty_non_streaming_completion_is_retryable(
@@ -1605,7 +1622,7 @@ def test_sdk_client_options(monkeypatch: pytest.MonkeyPatch) -> None:
     assert built[0]["base_url"] == "https://api.anthropic.com"
     assert sent[0].headers["x-api-key"] == "test-key"
     assert "authorization" not in sent[0].headers
-    assert _request_json(sent[0])["max_tokens"] == 16
+    assert _request_json(sent[0])["max_tokens"] == PROBE_MAX_TOKENS
 
 
 # ---------------------------------------------------------------------------

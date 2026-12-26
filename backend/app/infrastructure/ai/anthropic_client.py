@@ -32,6 +32,11 @@ import httpx2
 from anthropic import AsyncAnthropic, DefaultAsyncHttpxClient, Omit, omit
 
 from app.infrastructure.ai.http_deadline import non_stream_deadline, retry_after_seconds
+from app.infrastructure.ai.probe_prompt import (
+    PROBE_MAX_TOKENS,
+    PROBE_SYSTEM_PROMPT,
+    PROBE_USER_PROMPT,
+)
 from app.infrastructure.ai.token_counting import plain_messages_text
 from app.module.agent.protocol.chat_generator_protocol import (
     ChatResult,
@@ -390,12 +395,12 @@ class AnthropicClient:
         *,
         model: str | None = None,
         reasoning_effort: str | None = None,
-        max_tokens: int = 16,
+        max_tokens: int = PROBE_MAX_TOKENS,
     ) -> AiCompletion:
         """Run one tiny non-streaming generation to validate a connection."""
         return await self._complete_textual(
-            system_prompt="You are a connection test.",
-            user_prompt="Reply with the single word OK.",
+            system_prompt=PROBE_SYSTEM_PROMPT,
+            user_prompt=PROBE_USER_PROMPT,
             json_mode=False,
             model=model,
             max_tokens=_clamp_tokens(max_tokens),
@@ -746,6 +751,23 @@ class AnthropicClient:
                 provider_request_id=request_id,
             )
         text, _tool_calls, _reasoning = _parse_content_blocks(content)
+        if not text.strip() and getattr(message, "stop_reason", None) == "max_tokens":
+            # Thinking used the whole output budget: not an outage, and the
+            # connection probe counts it as a working endpoint.
+            _log_invalid_response(
+                operation=operation,
+                call_id=call_id,
+                model=request_model,
+                stream=False,
+                status_code=200,
+                request_id=request_id,
+                started=started,
+                reason="output_limit",
+            )
+            raise AiOutputLimitError(
+                reasoning_chars=len(_reasoning),
+                max_tokens=payload["max_tokens"],
+            )
         if not text.strip():
             _log_invalid_response(
                 operation=operation,
