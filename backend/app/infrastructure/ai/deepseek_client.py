@@ -26,7 +26,11 @@ The provider factory chooses the request dialect with constructor flags. The
 legacy ``max_tokens`` cap. The ``openai`` kind (OpenAI's own API) sends the
 cap as ``max_completion_tokens`` and no ``temperature``: OpenAI's reasoning
 models reject ``max_tokens`` and every non-default temperature
-(https://platform.openai.com/docs/api-reference/chat/create).
+(https://platform.openai.com/docs/api-reference/chat/create). On the
+``openai-compatible`` kind a request that sends ``reasoning_effort`` sends no
+``temperature`` either: reasoning models behind compatible gateways (Mistral,
+for one) let the effort control sampling and reject a non-default temperature.
+DeepSeek accepts both, so its kind keeps sending the temperature.
 """
 
 import asyncio
@@ -297,7 +301,8 @@ class DeepSeekClient:
         max_tokens: int | None = None,
     ) -> dict[str, Any]:
         payload: dict[str, Any] = {"model": model or self.model_name}
-        if self.send_temperature:
+        effort = self._effective_effort(reasoning_effort, model or self.model_name)
+        if self.send_temperature and (effort is None or self.supports_thinking):
             payload["temperature"] = self.temperature
         cap = (
             max_tokens
@@ -306,7 +311,6 @@ class DeepSeekClient:
         )
         if cap and not (chat and self._chat_cap_rejected):
             payload[self.cap_field] = cap
-        effort = self._effective_effort(reasoning_effort, model or self.model_name)
         if effort is not None:
             # The modern OpenAI-style field replaces the legacy switch: sending
             # both would make some gateways reject the request. DeepSeek accepts
