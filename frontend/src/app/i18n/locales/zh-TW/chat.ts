@@ -104,7 +104,6 @@ export const chat = {
     placeholder: "詢問檔案館，或請它開啟某個資源…",
     enterHint: "Enter 送出 · Shift+Enter 換行 · Ctrl/⌘+Enter 一律送出",
     enterHintMobile: "Enter 換行 · 按「送出」或 Ctrl/⌘+Enter 提交",
-    note: "對話紀錄會持續保存；引用會在檢視器中開啟。",
     noteStreaming: "目前有執行進行中。停止後會保留已完成的條目。",
     noteDisabled: "這個對話串目前無法接受新的註記。",
     noteUploading: "正在等待圖片上傳完成…",
