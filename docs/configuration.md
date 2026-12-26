@@ -333,7 +333,9 @@ effort there means the model's default rather than no thinking.
 #### Endpoint save test
 
 Every create or update of a chat endpoint runs one real short generation (up to
-1,024 output tokens, with a prompt asking for an immediate "OK")
+1,024 output tokens; by default the message is a natural greeting, and the
+editor's **Test message** field replaces it for that one test; the message is
+never saved)
 with the endpoint's model, effort, and key before anything is saved: a newly
 typed key, otherwise the stored key, otherwise the provider's deployment key
 (`APSOR_DEEPSEEK_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, or

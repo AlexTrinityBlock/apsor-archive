@@ -1248,6 +1248,7 @@ class OfflineProviderProbe:
 
     def __init__(self) -> None:
         self.calls: list[tuple[int | None, str, str | None]] = []
+        self.prompts: list[str | None] = []
 
     async def probe(
         self,
@@ -1255,8 +1256,10 @@ class OfflineProviderProbe:
         *,
         model: str,
         reasoning_effort: str | None,
+        prompt: str | None = None,
     ) -> ProbeOutcome:
         self.calls.append((config.row_id, model, reasoning_effort))
+        self.prompts.append(prompt)
         return ProbeOutcome(ok=True, latency_ms=1, resolved_model=model)
 
 

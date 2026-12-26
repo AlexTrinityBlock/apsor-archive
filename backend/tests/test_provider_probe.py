@@ -78,3 +78,27 @@ def test_compatible_kind_omits_temperature_when_sending_an_effort() -> None:
     assert "temperature" not in payload(supports_thinking=False, effort="low")
     assert payload(supports_thinking=False, effort=None)["temperature"] == 0.2
     assert payload(supports_thinking=True, effort="high")["temperature"] == 0.2
+
+
+def test_the_test_message_reaches_the_client_probe() -> None:
+    seen: list[dict[str, Any]] = []
+
+    class _Recording:
+        async def probe(self, **kwargs: Any) -> Any:
+            seen.append(kwargs)
+            return SimpleNamespace(model="glm-test", usage={})
+
+    class _RecordingFactory:
+        settings = SimpleNamespace(chat_probe_timeout_seconds=5)
+
+        def build_text_generator(self, _config: ProviderConfig) -> _Recording:
+            return _Recording()
+
+    probe = ProviderProbe(cast(ProviderFactory, _RecordingFactory()))
+    outcome = asyncio.run(
+        probe.probe(_config(), model="glm-test", reasoning_effort=None, prompt="Hello!")
+    )
+    assert outcome.ok is True
+    assert seen[0]["prompt"] == "Hello!"
+    asyncio.run(probe.probe(_config(), model="glm-test", reasoning_effort=None))
+    assert seen[1]["prompt"] is None

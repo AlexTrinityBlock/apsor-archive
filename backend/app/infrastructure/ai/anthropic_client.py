@@ -35,7 +35,7 @@ from app.infrastructure.ai.http_deadline import non_stream_deadline, retry_after
 from app.infrastructure.ai.probe_prompt import (
     PROBE_MAX_TOKENS,
     PROBE_SYSTEM_PROMPT,
-    PROBE_USER_PROMPT,
+    probe_user_prompt,
 )
 from app.infrastructure.ai.token_counting import plain_messages_text
 from app.module.agent.protocol.chat_generator_protocol import (
@@ -396,11 +396,12 @@ class AnthropicClient:
         model: str | None = None,
         reasoning_effort: str | None = None,
         max_tokens: int = PROBE_MAX_TOKENS,
+        prompt: str | None = None,
     ) -> AiCompletion:
         """Run one tiny non-streaming generation to validate a connection."""
         return await self._complete_textual(
             system_prompt=PROBE_SYSTEM_PROMPT,
-            user_prompt=PROBE_USER_PROMPT,
+            user_prompt=probe_user_prompt(prompt),
             json_mode=False,
             model=model,
             max_tokens=_clamp_tokens(max_tokens),
