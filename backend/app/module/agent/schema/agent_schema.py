@@ -1,7 +1,7 @@
 """Request and response contracts for the persistent archive agent."""
 
 from datetime import datetime
-from typing import Any, Literal
+from typing import Any, Literal, get_args
 from uuid import UUID
 
 from pydantic import (
@@ -23,7 +23,11 @@ from app.module.agent.schema.schedule_schema import AgentScheduleGrant
 from app.shared.types.list_response import ListResponseSchema
 
 AgentConversationStatus = Literal["active", "archived"]
-AgentProvider = Literal["deepseek", "openai-compatible", "anthropic", "openai", "gemini"]
+AgentProvider = Literal[
+    "deepseek", "openai-compatible", "openai-responses", "anthropic", "openai", "gemini"
+]
+# The chat provider kinds a conversation may name (``AgentProvider``'s values).
+AGENT_PROVIDERS: frozenset[str] = frozenset(get_args(AgentProvider))
 AgentEntryKind = Literal[
     "pi.user",
     "pi.assistant",

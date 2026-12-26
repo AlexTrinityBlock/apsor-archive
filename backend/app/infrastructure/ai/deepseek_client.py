@@ -1340,6 +1340,7 @@ def _status_error(
     model: str,
     stream: bool,
     started: float,
+    provider: str = "deepseek",
 ) -> AiProviderError:
     """Classify the SDK's non-2xx exception; the SDK has read the body."""
     response = exc.response
@@ -1353,6 +1354,7 @@ def _status_error(
         body=response.content,
         retry_after=response.headers.get("retry-after"),
         started=started,
+        provider=provider,
     )
 
 
@@ -1365,6 +1367,7 @@ def _stream_error_event(
     status_code: int | None,
     request_id: str | None,
     started: float,
+    provider: str = "deepseek",
 ) -> AiProviderError:
     """Classify an ``error`` object the provider sent inside a 2xx stream."""
     error = exc.body if isinstance(exc.body, dict) else {"message": exc.message}
@@ -1377,6 +1380,7 @@ def _stream_error_event(
         request_id=request_id,
         body=json.dumps({"error": error}, ensure_ascii=False).encode("utf-8"),
         started=started,
+        provider=provider,
     )
 
 
@@ -1395,13 +1399,15 @@ def _malformed_stream(
     chunks: int,
     started: float,
     empty_event: bool = False,
+    provider: str = "deepseek",
 ) -> AiProviderError:
     """Fail a stream whose ``data:`` line is not JSON."""
     reason = "empty_stream_event" if empty_event else "malformed_stream"
     logger.warning(
-        "provider response invalid provider=deepseek operation=%s "
+        "provider response invalid provider=%s operation=%s "
         "call_id=%s model=%s stream=true status=%s duration_ms=%d "
         "request_id=%s chunks=%d reason=%s retryable=true",
+        provider,
         operation,
         call_id,
         model or "-",
@@ -1430,6 +1436,7 @@ def _http_error(
     body: bytes,
     started: float,
     retry_after: str | None = None,
+    provider: str = "deepseek",
 ) -> AiProviderError:
     """Classify an HTTP failure and log bounded provider error metadata.
 
@@ -1441,10 +1448,11 @@ def _http_error(
     context_window = _is_context_window_error(body)
     retryable = _is_retryable_status(status_code)
     logger.warning(
-        "provider request failed provider=deepseek operation=%s call_id=%s "
+        "provider request failed provider=%s operation=%s call_id=%s "
         "model=%s stream=%s status=%d duration_ms=%d request_id=%s "
         "error_code=%s error_type=%s error_message=%r body_bytes=%d "
         "classification=%s retryable=%s",
+        provider,
         operation,
         call_id,
         model or "-",
@@ -1502,6 +1510,7 @@ def _network_error(
     model: str,
     stream: bool,
     started: float,
+    provider: str = "deepseek",
 ) -> AiProviderError:
     """Classify a transport failure or an expired total/idle deadline.
 
@@ -1524,9 +1533,10 @@ def _network_error(
     classification = "timeout" if timeout else "network_error"
     message = _clip_error_text(str(source))
     logger.warning(
-        "provider request failed provider=deepseek operation=%s call_id=%s "
+        "provider request failed provider=%s operation=%s call_id=%s "
         "model=%s stream=%s status=network_error duration_ms=%d "
         "error_type=%s error_message=%r classification=%s retryable=%s",
+        provider,
         operation,
         call_id,
         model or "-",

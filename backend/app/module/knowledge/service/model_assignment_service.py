@@ -461,7 +461,7 @@ class ModelAssignmentService:
                 continue
             if (
                 view.provider != "none"
-                and view.provider != "openai-compatible"
+                and view.provider not in {"openai-compatible", "openai-responses"}
                 and view.provider != spec.provider
             ):
                 warn("provider_family_mismatch")

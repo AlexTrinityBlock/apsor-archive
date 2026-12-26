@@ -8,8 +8,10 @@
 四張各自獨立的能力資料表，因此一種能力永遠不會覆寫另一種：
 
 - **對話** —— `chat_provider_config`：DeepSeek、Anthropic Claude、OpenAI
-  （GPT）、Google Gemini 或任何 OpenAI 相容的對話端點（供應商種類
-  `deepseek`、`anthropic`、`openai`、`gemini`、`openai-compatible`；`openai`
+  （GPT）、Google Gemini、任何 OpenAI 相容的對話端點，或任何 OpenAI 相容伺服器的
+  Responses API（供應商種類 `deepseek`、`anthropic`、`openai`、`gemini`、
+  `openai-compatible`、`openai-responses`；`openai-compatible` 呼叫各自必填的基礎
+  URL 下的 `/chat/completions`，`openai-responses` 則呼叫 `/responses`；`openai`
   與 `gemini` 種類預設使用 `https://api.openai.com/v1` 與
   `https://generativelanguage.googleapis.com`）。對話資料列是帳號所指派的 **AI 端點**。它的
   `label` 是必填的 **AI 端點名稱**，凡是選擇或顯示該端點的地方都以它識別
@@ -63,8 +65,12 @@ lane）加上隨機 16 位元組 salt 延展；salt 由第一次啟動寫入
 資料庫金鑰仍然優先。同樣地，`openai` 端點的 OpenAI 金鑰可以放在
 `.secrets/openai.env` 中，名為 `OPENAI_API_KEY`（或 `APSOR_OPENAI_API_KEY`）；
 `gemini` 端點的 Gemini 金鑰可以放在 `.secrets/gemini.env` 中，名為
-`GEMINI_API_KEY`（或 `APSOR_GEMINI_API_KEY`）。`openai-compatible` 端點沒有
-部署金鑰，且需要基礎 URL。
+`GEMINI_API_KEY`（或 `APSOR_GEMINI_API_KEY`）。`openai-compatible` 與
+`openai-responses` 端點沒有部署金鑰，且需要基礎 URL。端點編輯器會為兩者顯示範例：
+`openai-compatible` 為 GLM 5.3 Flash（`glm-5.3-flash`，位於
+`https://api.z.ai/api/paas/v4`）或 Mistral（`mistral-5-flash`，位於
+`https://api.mistral.ai/v1`）；`openai-responses` 則為伺服器的 API 根網址，例如
+`https://api.example.com/v1`。
 
 對話端點擁有其金鑰，而不是帳號。多個帳號可以共用一個端點，輪替或清除該
 端點的金鑰會影響每個指派到它的帳號。沒有加密金鑰的資料列可以使用供應商
@@ -271,6 +277,7 @@ root 也可以讓帳號為單一對話挑選端點。帳號可以選的端點稱
 | OpenAI 相容 | GPT-5.5／5.2／5.4／5.1／5、o 系列 | 依模型，`none`/`minimal`–`xhigh` | 依模型 |
 | OpenAI 相容 | Gemini 2.5／3 Flash／4、Grok 4.3–4.7 | 依模型 | 依模型 |
 | OpenAI | 與 OpenAI 相容相同的 GPT 與 o 系列列 | 依模型 | 依模型 |
+| OpenAI 相容（Responses） | 與 OpenAI 相容相同的 GPT、o 系列與 Grok 列 | 依模型 | 依模型 |
 | Gemini | Gemini 4 Neon／Hydrogen、Helium | `low`–`xhigh`（Helium 另有 `minimal`） | `high` |
 | Gemini | Gemini 4 Carbon、3.8 Flash、3.6 Flash、3.1 Pro、3 Pro | 依模型，`minimal`/`low`–`high` | 依模型 |
 | Gemini | Gemini 3.5／3.1 Flash-Lite、3 Flash | `minimal`–`high` | 依模型 |
@@ -400,6 +407,26 @@ Claude API 兩者都接受。SDK 的 `X-Stainless-*` 遙測標頭會被省略，
 請求形式：輸出上限以 `max_completion_tokens`（而非 `max_tokens`）送出，不送出
 `temperature`（推理模型會拒絕它），力度以 `reasoning_effort` 送出，且絕不送出
 DeepSeek 的 `thinking` 開關。`openai-compatible` 與 `deepseek` 的請求內容不變。
+
+`openai-responses` 端點透過同一個官方 `openai` SDK 用戶端（`responses.create`，
+串流或非串流；`max_retries=0`、不跟隨重新導向、不送出 `X-Stainless-*` 標頭）呼叫
+伺服器的 **Responses API**（基礎 URL 下的 `POST /responses`）。每個請求都是無狀態的：
+它送出 `store: false` 與完整對話作為 `input` 項目，絕不送出 `previous_response_id`
+或 `conversation`，因此 PostgreSQL 仍是唯一的對話紀錄，每個請求都只在前一個請求之後
+附加內容。系統與使用者訊息成為訊息項目（圖片為 `input_image`），助理回覆成為其文字，
+後面接著每個工具呼叫各一個 `function_call` 項目，工具結果則成為帶有相同 `call_id`
+的 `function_call_output`。工具以 `strict: false` 的函式工具送出。力度以
+`reasoning: {"effort": ...}` 送出（對話也會要求 `summary: "auto"`，讓推理摘要以推理
+內容串流），此時不送出 `temperature`；沒有力度時會送出溫度並省略 `reasoning`。輸出上限
+以 `max_output_tokens` 送出。對話會要求 `include: ["reasoning.encrypted_content"]`：
+帶有加密內容的推理項目會存放在助理訊息上，並在之後的回合中、於其文字與工具呼叫之前
+送回，而且只送回同一個基礎 URL，因此推理模型不需伺服器端狀態也能保有推理脈絡。
+指名 `include`、推理摘要、`reasoning` 或 `max_output_tokens` 的 400 會移除該欄位後
+重送一次，前三者在程序重新啟動前，對該端點與模型都會持續省略。在 `max_output_tokens`
+處以 `incomplete` 停止的回應是 `length` 結束（既無文字也無工具呼叫時為輸出上限錯誤）；
+`failed` 回應、`error` 事件，或在終止事件前關閉的串流都是供應商錯誤，因此在任何輸出
+之前由該槽位的備援端點接手。`openai-compatible` 種類維持使用 Chat Completions，
+不受影響。
 
 Gemini 轉接器透過 Google 官方的 `google-genai` Python SDK
 （`client.aio.interactions.create`，串流或非串流）呼叫 Gemini 的

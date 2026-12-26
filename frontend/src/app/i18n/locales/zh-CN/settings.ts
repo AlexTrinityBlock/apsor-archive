@@ -22,6 +22,8 @@ export const settings = {
   utils: {
     providerHashing: "Hashing（离线）",
     providerNone: "None（禁用）",
+    providerOpenAiCompatible: "OpenAI 兼容",
+    providerOpenAiResponses: "OpenAI 兼容（Responses）",
     sourceDatabase: "数据库",
     sourceEnvironment: "环境变量",
     sourceDefaults: "默认值",
@@ -455,6 +457,8 @@ export const settings = {
       savedTitle: "已保存的 AI 端点",
       fieldName: "AI 端点名称",
       namePlaceholder: "家用 DeepSeek",
+      compatibleNamePlaceholder: "GLM 5.3 Flash",
+      responsesNamePlaceholder: "家用 Responses 服务器",
       nameHelp: "必填。凡是选择或显示此端点的地方（例如账号的模型指派）都以这个名称识别它。",
       nameRequired: "请为这个 AI 端点输入名称。",
       fieldModel: "模型",
@@ -554,7 +558,7 @@ export const settings = {
     saving: "保存中…",
     fieldProvider: "供应商",
     providerHelp:
-      "可用的类型由这个能力的 API 决定。OpenAI 与 Google Gemini 直接调用各自厂商的 API；OpenAI 兼容供应商需要填写基础 URL。",
+      "可用的类型由这个能力的 API 决定。OpenAI 与 Google Gemini 直接调用各自厂商的 API。“OpenAI 兼容”调用服务器的 Chat Completions API，“OpenAI 兼容（Responses）”调用其 Responses API；两者都需要填写基础 URL。",
     fieldLabel: "标签",
     labelHelp: "可选的显示名称。留空时会使用供应商类型。",
     fieldModel: "模型",
@@ -574,6 +578,8 @@ export const settings = {
     fieldBaseUrl: "基础 URL",
     baseUrlHelpDefault: "留空以使用供应商默认值（{url}）。",
     baseUrlHelp: "留空以使用供应商默认值。",
+    baseUrlHelpCompatible: "必填：服务器的 OpenAI 兼容 API 根地址，例如 Mistral：{model} · {url}",
+    baseUrlHelpResponses: "必填：提供 Responses API 的服务器 API 根地址（会加上 {path}），例如 {url}",
     fieldDimension: "维度",
     dimensionHelp:
       "16–4096。OpenAI 或 OpenAI 兼容端点必须填写，且须与模型的向量大小一致。哈希供应商留空则为 384。",
@@ -598,7 +604,7 @@ export const settings = {
     errors: {
       labelMax: "标签必须为 80 个字符以内。",
       modelRequired: "这个供应商必须指定模型。",
-      baseUrlRequired: "OpenAI 兼容供应商必须提供基础 URL。",
+      baseUrlRequired: "这个供应商类型必须提供基础 URL。",
       baseUrlMax: "基础 URL 必须为 500 个字符以内。",
       baseUrlProtocol: "基础 URL 必须以 http:// 或 https:// 开头。",
       baseUrlCredentials: "基础 URL 不得包含用户名或密码。",
