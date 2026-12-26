@@ -2239,8 +2239,9 @@
 .registry-form__grid {
   display: grid;
   min-width: 0;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px 14px;
+  /* One field per row: the endpoint form reads top to bottom. */
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
 }
 
 .registry-form__wide {
@@ -2470,14 +2471,6 @@
 
   .prompt-row__actions {
     grid-column: 1 / -1;
-  }
-
-  .registry-form__grid {
-    grid-template-columns: 1fr;
-  }
-
-  .registry-form__wide {
-    grid-column: auto;
   }
 
   .registry-row__main,
