@@ -24,7 +24,14 @@ from app.shared.types.list_response import ListResponseSchema
 
 AgentConversationStatus = Literal["active", "archived"]
 AgentProvider = Literal[
-    "deepseek", "openai-compatible", "openai-responses", "anthropic", "openai", "gemini"
+    "deepseek",
+    "openai-compatible",
+    "openai-responses",
+    "anthropic",
+    "openai",
+    "gemini",
+    "mistral",
+    "zai",
 ]
 # The chat provider kinds a conversation may name (``AgentProvider``'s values).
 AGENT_PROVIDERS: frozenset[str] = frozenset(get_args(AgentProvider))

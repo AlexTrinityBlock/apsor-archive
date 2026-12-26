@@ -9,13 +9,18 @@ account can edit the global registry. It writes to four independent capability
 tables, so one capability can never overwrite another:
 
 - **Chat** — `chat_provider_config`: DeepSeek, Anthropic Claude, OpenAI
-  (GPT), Google Gemini, any OpenAI-compatible chat endpoint, or any
-  OpenAI-compatible server's Responses API (provider kinds `deepseek`,
-  `anthropic`, `openai`, `gemini`, `openai-compatible`, `openai-responses`;
-  `openai-compatible` calls `/chat/completions` and `openai-responses` calls
-  `/responses` under the base URL each requires; the `openai` and `gemini`
-  kinds default to `https://api.openai.com/v1` and
-  `https://generativelanguage.googleapis.com`). A chat row is an **AI endpoint** that
+  (GPT), Google Gemini, Mistral, Z.ai GLM, any OpenAI-compatible chat
+  endpoint, or any OpenAI-compatible server's Responses API (provider kinds
+  `deepseek`, `anthropic`, `openai`, `gemini`, `mistral`, `zai`,
+  `openai-compatible`, `openai-responses`; `openai-compatible` calls
+  `/chat/completions` and `openai-responses` calls `/responses` under the base
+  URL each requires; the `openai`, `gemini`, `mistral`, and `zai` kinds default
+  to `https://api.openai.com/v1`, `https://generativelanguage.googleapis.com`,
+  `https://api.mistral.ai`, and `https://api.z.ai/api/paas/v4`; for Z.ai's
+  mainland China platform set `https://open.bigmodel.cn/api/paas/v4`). `mistral`
+  runs on the official `mistralai` SDK and `zai` on the official `zai-sdk`, so
+  their reasoning (Mistral thinking chunks, GLM `reasoning_content`) is shown
+  live in the chat. A chat row is an **AI endpoint** that
   accounts are assigned to. Its `label` is the required **AI endpoint name**
   shown everywhere the endpoint is chosen or reported (the provider kind is
   secondary detail; a blank label falls back to the provider id). Besides its
@@ -81,12 +86,20 @@ separate web credential is needed. An Anthropic key can live in
 In the same way an OpenAI key can live in `.secrets/openai.env` as
 `OPENAI_API_KEY` (or `APSOR_OPENAI_API_KEY`) for `openai` endpoints, and a
 Gemini key in `.secrets/gemini.env` as `GEMINI_API_KEY` (or
-`APSOR_GEMINI_API_KEY`) for `gemini` endpoints. An `openai-compatible` or
+`APSOR_GEMINI_API_KEY`) for `gemini` endpoints, a Mistral key in
+`.secrets/mistral.env` as `MISTRAL_API_KEY` (or `APSOR_MISTRAL_API_KEY`) for
+`mistral` endpoints, and a Z.ai key in `.secrets/zai.env` as `ZAI_API_KEY` (or
+`APSOR_ZAI_API_KEY`) for `zai` endpoints. An `openai-compatible` or
 `openai-responses` endpoint has no deployment key and needs a base URL. The
-endpoint editor shows examples for both: for `openai-compatible`, GLM 5.3 Flash
-(`glm-5.3-flash` at `https://api.z.ai/api/paas/v4`) or Mistral
-(`mistral-5-flash` at `https://api.mistral.ai/v1`); for `openai-responses`, the
-server's API root such as `https://api.example.com/v1`.
+endpoint editor shows examples for both: for `openai-compatible`, a local
+server (`qwen3-32b` on a vLLM server at `http://192.168.1.20:8000/v1`, or
+Ollama at `http://localhost:11434/v1`); for `openai-responses`, the server's API
+root such as `https://api.example.com/v1`. Choosing `mistral` or `zai` fills
+the fields you have not typed in with the vendor's name, base URL, model
+(`mistral-5-flash`, `glm-5.3-flash`), documented default effort, and, for GLM,
+the 131,072-token output cap; a `zai` endpoint also offers a region choice
+(international or mainland China), and both link to the vendor's API key page.
+An existing endpoint's kind can be changed in the editor; the stored key stays.
 
 A chat endpoint owns its key, not the account. Multiple accounts may share one
 endpoint, and rotating or clearing the endpoint's key affects every account
@@ -346,6 +359,12 @@ client then turns thinking off (it sends DeepSeek's
 | Gemini | Gemini 4 Carbon, 3.8 Flash, 3.6 Flash, 3.1 Pro, 3 Pro | per model, `minimal`/`low`–`high` | per model |
 | Gemini | Gemini 3.5 / 3.1 Flash-Lite, 3 Flash | `minimal`–`high` | per model |
 | Gemini | Gemini 2.5 Pro / Flash / Flash-Lite | `low`, `medium`, `high` | dynamic |
+| Mistral | Mistral Large 4 | `low`, `medium`, `high` | `high` |
+| Mistral | Mistral Small 4, Medium 3.5 | `none`, `high` | — |
+| Mistral | GLM 5.3 on Mistral (`zai-glm-5-3`) | `low`, `high`, `max` | — |
+| Z.ai | GLM-5.4, 5.3, 5.3 Flash | `low`, `high`, `max` | `max` |
+| Z.ai | GLM-5.2 | `none`–`max` | `max` |
+| Z.ai | GLM-5.1, 5, 4.7, 4.6 | `disabled`, `enabled` | `enabled` |
 
 The catalog cites the vendor documentation for every row. Models outside it,
 such as gateway aliases, Qwen, or Moonshot, stay free text.
@@ -355,7 +374,19 @@ On a `gemini` endpoint the effort becomes the Interactions API's
 `high`, `xhigh`, as the model allows). The Interactions API has no token
 `thinking_budget`, so an effort of `none` or a whole number is not expressible
 there: it is left out with a warning in the log and the model's default
-applies. On `openai` and `gemini` endpoints the short background calls (summaries,
+applies.
+
+On a `mistral` endpoint the effort is sent as `reasoning_effort` (Mistral
+Large 4: `low`, `medium`, `high`; Mistral Small 4 and Medium 3.5: `none`,
+`high`); a model the catalog does not list, such as `mistral-5-flash`, takes
+free text. On a `zai` endpoint the effort maps onto GLM's `thinking` switch:
+`none` or `disabled` sends `thinking: {type: disabled}`, `enabled` turns
+thinking on, and any other value (GLM-5.4 / 5.3: `low`, `high`, `max`;
+GLM-5.2: `none` through `max`) sends thinking on plus that `reasoning_effort`;
+older GLM models (5.1, 5, 4.7, 4.6) offer only `disabled` and `enabled`. An
+empty effort omits both and the model's default (thinking on) applies. On every
+kind, `temperature` is sent only when reasoning is off. On `openai`, `gemini`,
+`mistral`, and `zai` endpoints the short background calls (summaries,
 titles) ask for the model's lowest documented effort, because an omitted
 effort there means the model's default rather than no thinking.
 

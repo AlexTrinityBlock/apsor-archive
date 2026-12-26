@@ -406,3 +406,117 @@ def test_a_responses_endpoint_needs_a_base_url(client: TestClient) -> None:
     assert response.json()["error"] == "invalid_provider_config"
     assert factory.configs == []
     assert _row(client, "No URL") is None
+
+
+def test_mistral_and_zai_endpoints_default_to_their_vendor_api(client: TestClient) -> None:
+    factory = _install(client, _SuccessGenerator())
+
+    mistral = _create(
+        client,
+        provider="mistral",
+        label="Mistral",
+        model="mistral-5-flash",
+        base_url=None,
+        reasoning_effort="high",
+    )
+    glm = _create(
+        client,
+        provider="zai",
+        label="GLM",
+        model="glm-5.3-flash",
+        base_url=None,
+        reasoning_effort="max",
+    )
+
+    assert [config.provider for config in factory.configs] == ["mistral", "zai"]
+    assert factory.configs[0].base_url == "https://api.mistral.ai"
+    assert factory.configs[1].base_url == "https://api.z.ai/api/paas/v4"
+    assert factory.configs[1].reasoning_effort == "max"
+    assert mistral["base_url"] == "https://api.mistral.ai"
+    assert glm["base_url"] == "https://api.z.ai/api/paas/v4"
+    assert mistral["verified_at"] is not None and glm["verified_at"] is not None
+
+
+def test_zai_china_endpoint_and_glm_efforts_are_validated(client: TestClient) -> None:
+    factory = _install(client, _SuccessGenerator())
+
+    row = _create(
+        client,
+        provider="zai",
+        label="GLM China",
+        model="glm-5.3-flash",
+        base_url="https://open.bigmodel.cn/api/paas/v4/",
+        reasoning_effort="low",
+    )
+    assert row["base_url"] == "https://open.bigmodel.cn/api/paas/v4"
+
+    # GLM-5.3 thinks by force: "none" is not a documented effort.
+    response = client.post(
+        CHAT_URL,
+        json=_body(
+            provider="zai",
+            label="GLM off",
+            model="glm-5.3-flash",
+            base_url=None,
+            reasoning_effort="none",
+        ),
+    )
+    assert response.status_code in {400, 422}, response.text
+    assert len(factory.configs) == 1
+    assert _row(client, "GLM off") is None
+
+
+def test_an_openai_compatible_row_can_move_to_the_mistral_kind(client: TestClient) -> None:
+    _install(client, _SuccessGenerator())
+    created = _create(
+        client,
+        provider="openai-compatible",
+        label="Mistral via gateway",
+        model="mistral-5-flash",
+        base_url="https://api.mistral.ai/v1",
+        reasoning_effort="high",
+    )
+    factory = _install(client, _SuccessGenerator())
+
+    body = _body(
+        provider="mistral",
+        label="Mistral via gateway",
+        model="mistral-5-flash",
+        base_url=None,
+        reasoning_effort="high",
+    )
+    del body["api_key"]
+    body["activate"] = False
+    response = client.put(f"{CHAT_URL}/{created['id']}", json=body)
+
+    assert response.status_code == 200, response.text
+    assert factory.configs[-1].provider == "mistral"
+    # The stored key moves with the row.
+    assert factory.configs[-1].api_key == "sk-endpoint-key-1234"
+    row = _row(client, "Mistral via gateway")
+    assert row is not None
+    assert row["provider"] == "mistral"
+    assert row["base_url"] == "https://api.mistral.ai"
+
+
+def test_mistral_and_zai_rows_use_only_their_own_environment_key(client: TestClient) -> None:
+    runtime = client.app.state.ai_runtime
+    runtime.defaults = runtime.defaults.model_copy(
+        update={
+            "mistral_api_key": "sk-mistral-environment-7777",
+            "zai_api_key": "sk-zai-environment-8888",
+            "deepseek_api_key": "sk-deepseek-environment-9999",
+        }
+    )
+    factory = _install(client, _SuccessGenerator())
+
+    for provider, model in (("mistral", "mistral-5-flash"), ("zai", "glm-5.3-flash")):
+        body = _body(provider=provider, label=f"{provider} env", model=model, base_url=None)
+        del body["api_key"]
+        response = client.post(CHAT_URL, json=body)
+        assert response.status_code == 200, response.text
+
+    assert [config.api_key for config in factory.configs] == [
+        "sk-mistral-environment-7777",
+        "sk-zai-environment-8888",
+    ]

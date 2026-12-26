@@ -464,7 +464,7 @@ export const settings = {
       savedTitle: "Saved AI endpoints",
       fieldName: "AI endpoint name",
       namePlaceholder: "Family DeepSeek",
-      compatibleNamePlaceholder: "GLM 5.3 Flash",
+      compatibleNamePlaceholder: "Local vLLM",
       responsesNamePlaceholder: "Home Responses server",
       nameHelp: "Required. This name identifies the endpoint everywhere it is chosen or reported, such as account model assignments.",
       nameRequired: "Enter a name for this AI endpoint.",
@@ -566,7 +566,7 @@ export const settings = {
     saving: "Saving…",
     fieldProvider: "Provider",
     providerHelp:
-      "Allowed kinds come from the API for this capability. OpenAI and Google Gemini call each vendor's own API. OpenAI-compatible calls a server's Chat Completions API and OpenAI-compatible (Responses) its Responses API; both need a base URL.",
+      "Allowed kinds come from the API for this capability. OpenAI, Google Gemini, Mistral, and Z.ai (GLM) call each vendor's own API through its official SDK. OpenAI-compatible calls a server's Chat Completions API and OpenAI-compatible (Responses) its Responses API; both need a base URL.",
     fieldLabel: "Label",
     labelHelp: "An optional display name. Blank uses the provider kind.",
     fieldModel: "Model",
@@ -587,9 +587,18 @@ export const settings = {
     baseUrlHelpDefault: "Leave blank to use the provider default ({url}).",
     baseUrlHelp: "Leave blank to use the provider default.",
     baseUrlHelpCompatible:
-      "Required: the server's OpenAI-compatible API root, e.g. Mistral: {model} · {url}",
+      "Required: the server's OpenAI-compatible API root, e.g. a vLLM server on your network or Ollama at {url}. Mistral and Z.ai have their own kinds.",
     baseUrlHelpResponses:
       "Required: the API root of a server that offers the Responses API ({path} is added), e.g. {url}",
+    vendor: {
+      fieldRegion: "API region",
+      regionGlobal: "Global",
+      regionInternational: "International (api.z.ai)",
+      regionChina: "Mainland China (open.bigmodel.cn)",
+      regionCustom: "Custom base URL",
+      apiKeyLink: "Get a {vendor} API key",
+      reasoningLive: "The model's reasoning is shown live in the chat while it thinks.",
+    },
     fieldDimension: "Dimension",
     dimensionHelp:
       "16–4096. Required for an OpenAI or OpenAI-compatible endpoint; it must match the model's vector size. Blank uses 384 for hashing.",

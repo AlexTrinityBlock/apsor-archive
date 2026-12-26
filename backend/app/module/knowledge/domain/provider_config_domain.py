@@ -66,9 +66,11 @@ CHAT_TABLE_SPEC = ProviderTableSpec(
             "anthropic",
             "deepseek",
             "gemini",
+            "mistral",
             "openai",
             "openai-compatible",
             "openai-responses",
+            "zai",
             "none",
         }
     ),
@@ -76,13 +78,15 @@ CHAT_TABLE_SPEC = ProviderTableSpec(
     default_base_url="https://api.deepseek.com",
     supports_model=True,
     supports_dimension=False,
-    # Anthropic, OpenAI, and Gemini rows default to their vendor's own API
+    # Anthropic, OpenAI, Gemini, Mistral, and Z.ai rows default to their vendor's own API
     # origin. A DeepSeek Anthropic-compatible row is a legal explicit
     # ``base_url``, never a default.
     default_base_urls={
         "anthropic": "https://api.anthropic.com",
         "openai": "https://api.openai.com/v1",
         "gemini": "https://generativelanguage.googleapis.com",
+        "mistral": "https://api.mistral.ai",
+        "zai": "https://api.z.ai/api/paas/v4",
     },
 )
 
