@@ -12,7 +12,8 @@
  * provider id so the stored name is never empty. ``reasoning_effort`` and
  * ``model_version`` are chat-only; blank means "none". Saving a chat row
  * runs a connection test first and is refused with ``422
- * endpoint_test_failed`` when it fails.
+ * endpoint_test_failed`` when it fails. ``test_prompt`` replaces that test's
+ * user message (1 to 500 characters); it is sent once and never stored.
  */
 export interface ProviderCreateSchema {
   activate?: boolean;
@@ -31,4 +32,5 @@ export interface ProviderCreateSchema {
   provider: string;
   reasoning_effort?: string | null;
   supports_vision?: boolean | null;
+  test_prompt?: string | null;
 }

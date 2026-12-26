@@ -64,10 +64,12 @@ class ProviderProbe:
         *,
         model: str,
         reasoning_effort: str | None,
+        prompt: str | None = None,
     ) -> ProbeOutcome:
         """Test one candidate endpoint/model/effort without persisting anything.
 
-        A candidate config is derived with ``model_copy`` because
+        ``prompt`` replaces the default user message for this one request; it
+        is never stored or logged. A candidate config is derived with ``model_copy`` because
         ``ProviderConfig`` is frozen. The factory is the only client source:
         no global runtime, no key lookup, and no database access happen here.
         """
@@ -87,6 +89,7 @@ class ProviderProbe:
                     model=model,
                     reasoning_effort=reasoning_effort,
                     max_tokens=PROBE_MAX_TOKENS,
+                    prompt=prompt,
                 ),
                 timeout=self.timeout_seconds,
             )

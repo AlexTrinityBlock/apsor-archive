@@ -30,6 +30,7 @@ class FakeProviderProbe:
         *,
         model: str,
         reasoning_effort: str | None,
+        prompt: str | None = None,
     ) -> ProbeOutcome:
         del config, model, reasoning_effort
         return ProbeOutcome(

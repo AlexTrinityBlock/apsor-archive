@@ -21,14 +21,19 @@ CHAT_URL = "/api/v1/settings/providers/chat"
 
 
 class _SuccessGenerator:
+    def __init__(self) -> None:
+        self.prompts: list[str | None] = []
+
     async def probe(
         self,
         *,
         model: str | None = None,
         reasoning_effort: str | None = None,
         max_tokens: int = 16,
+        prompt: str | None = None,
     ) -> AiCompletion:
         del model, reasoning_effort, max_tokens
+        self.prompts.append(prompt)
         return AiCompletion(text="OK", model="gateway-model", usage={"output_tokens": 1})
 
 
@@ -123,6 +128,44 @@ def test_create_runs_the_test_with_the_endpoint_values_and_stamps_it(
     assert tested.api_key == "sk-endpoint-key-1234"
     assert row["verified_at"] is not None
     assert row["reasoning_effort"] == "high"
+
+
+def test_the_test_message_is_sent_once_and_never_stored(
+    client: TestClient,
+    owner_engine: Engine,
+) -> None:
+    generator = _SuccessGenerator()
+    _install(client, generator)
+
+    created = _create(client, test_prompt="  Hello there, are you awake?  ")
+    body = _body(test_prompt="Say hi in French.")
+    del body["api_key"]
+    updated = client.put(f"{CHAT_URL}/{created['id']}", json=body)
+    assert updated.status_code == 200, updated.text
+    # Omitted, the probe falls back to its default natural greeting.
+    _create(client, label="Default message")
+
+    assert generator.prompts == ["Hello there, are you awake?", "Say hi in French.", None]
+    assert "test_prompt" not in created
+    with owner_engine.connect() as connection:
+        columns = connection.execute(
+            text(
+                "SELECT column_name FROM information_schema.columns "
+                "WHERE table_name = 'chat_provider_config'"
+            )
+        ).scalars()
+        assert not any("prompt" in column for column in columns)
+
+
+def test_a_blank_or_oversized_test_message_is_refused(client: TestClient) -> None:
+    generator = _SuccessGenerator()
+    _install(client, generator)
+
+    for value in ("   ", "x" * 501):
+        response = client.post(CHAT_URL, json=_body(test_prompt=value))
+        assert response.status_code == 400, response.text
+        assert response.json()["error"] == "invalid_request"
+    assert generator.prompts == []
 
 
 def test_failed_create_is_refused_with_status_and_class_and_saves_nothing(

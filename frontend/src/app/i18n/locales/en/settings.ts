@@ -453,6 +453,9 @@ export const settings = {
       submitAdd: "Add AI endpoint",
       submitSave: "Save AI endpoint",
       testingAndSaving: "Testing and saving…",
+      fieldTestPrompt: "Test message",
+      testPromptDefault: "Hi! Please reply with a short greeting.",
+      testPromptHelp: "Sent once to test the endpoint before saving; not saved.",
       saveTestsNotice: "Saving tests this AI endpoint with its model, reasoning effort, and key first. It is saved only when the test passes.",
       testFailedOnSave: "The endpoint test failed, so nothing was saved: {detail}",
       chainTitle: "AI endpoint chain",
@@ -630,6 +633,18 @@ export const settings = {
     capabilityEmbedding: "embedding",
     capabilityWebSearch: "web search",
     capabilityWebFetch: "web fetch",
+    capabilityTitleChat: "Chat",
+    capabilityTitleEmbedding: "Embedding",
+    capabilityTitleWebSearch: "Web search",
+    capabilityTitleWebFetch: "Web fetch",
+    capabilityDescriptionChat:
+      "Large-language-model providers used for summaries, extraction, and agent answers.",
+    capabilityDescriptionEmbedding:
+      "Vector embedding providers used for semantic recall and re-indexing.",
+    capabilityDescriptionWebSearch:
+      "Read-only search providers used by the agent's web_search tool.",
+    capabilityDescriptionWebFetch:
+      "Read-only page-fetch providers used by the agent's web_fetch tool.",
     deleteDialogEyebrow: "Settings · provider registry",
     deleteDialogTitle: "Delete this provider?",
     deleteDialogDescription:

@@ -56,6 +56,7 @@ class _OkProbe:
         *,
         model: str,
         reasoning_effort: str | None,
+        prompt: str | None = None,
     ) -> ProbeOutcome:
         del config, reasoning_effort
         return ProbeOutcome(

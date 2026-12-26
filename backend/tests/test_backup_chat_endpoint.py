@@ -641,7 +641,12 @@ class _SelectiveProbe:
         self.calls: list[tuple[int | None, str, str | None]] = []
 
     async def probe(
-        self, config: ProviderConfig, *, model: str, reasoning_effort: str | None
+        self,
+        config: ProviderConfig,
+        *,
+        model: str,
+        reasoning_effort: str | None,
+        prompt: str | None = None,
     ) -> ProbeOutcome:
         self.calls.append((config.row_id, model, reasoning_effort))
         if config.row_id == self.failing_row:

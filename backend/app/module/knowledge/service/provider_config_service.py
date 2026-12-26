@@ -398,7 +398,7 @@ class ProviderConfigService:
             keyless=normalized.provider in spec.keyless_providers,
         )
         # An AI endpoint is tested before it is written at all.
-        await self._require_endpoint_test(spec, row)
+        await self._require_endpoint_test(spec, row, prompt=payload.test_prompt)
         # Save first to obtain the identity id. Inactive rows never participate
         # in the partial unique index, so the insert cannot conflict.
         await self.repository.save(row)
@@ -437,7 +437,7 @@ class ProviderConfigService:
         )
         # The edited endpoint is tested before anything is flushed; a failure
         # raises and the request transaction discards the in-memory changes.
-        await self._require_endpoint_test(spec, row)
+        await self._require_endpoint_test(spec, row, prompt=payload.test_prompt)
         # Editing an inactive row only appends when activation is explicit.
         # Editing an active row keeps its position; activation is never a way to
         # reorder the chain.
@@ -594,6 +594,8 @@ class ProviderConfigService:
         self,
         spec: ProviderTableSpec,
         row: ProviderConfigMixin,
+        *,
+        prompt: str | None = None,
     ) -> None:
         """Probe a chat row with its own model, effort, and key, or refuse it.
 
@@ -601,7 +603,8 @@ class ProviderConfigService:
         key is resolved exactly as the runtime will: the stored ciphertext, or
         the provider-scoped environment key when none is stored. A disabled
         (``none``) row is not tested. Only a success stamps ``verified_at``;
-        no client-supplied flag can stand in for the test.
+        no client-supplied flag can stand in for the test. ``prompt`` is the
+        optional test message: sent once, never stored or logged.
         """
         if spec.capability != CAPABILITY_CHAT or row.provider == "none":
             return
@@ -619,6 +622,7 @@ class ProviderConfigService:
             config,
             model=model,
             reasoning_effort=effort or None,
+            prompt=prompt,
         )
         if not outcome.ok:
             logger.warning(
