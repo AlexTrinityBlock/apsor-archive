@@ -11,6 +11,7 @@ export type AgentConversationCreateSchemaProvider = typeof AgentConversationCrea
 export const AgentConversationCreateSchemaProvider = {
   deepseek: 'deepseek',
   'openai-compatible': 'openai-compatible',
+  'openai-responses': 'openai-responses',
   anthropic: 'anthropic',
   openai: 'openai',
   gemini: 'gemini',

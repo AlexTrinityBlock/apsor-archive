@@ -51,6 +51,11 @@ import {
   sourceTone,
 } from "./settings-utils";
 import {
+  BASE_URL_REQUIRED_PROVIDERS,
+  endpointExample,
+  type EndpointExample,
+} from "./endpoint-examples";
+import {
   invalidateProviderQueries,
   invalidateReindexQueries,
 } from "./settings-invalidation";
@@ -268,7 +273,7 @@ function providerDefaultBaseUrl(
   if (group.capability !== "chat") {
     return group.default_base_url;
   }
-  if (provider === "openai-compatible") {
+  if (BASE_URL_REQUIRED_PROVIDERS.has(provider)) {
     return null;
   }
   return (
@@ -480,6 +485,21 @@ function editorSubmitLabel(
     : t("settings.providers.submitAdd");
 }
 
+/** The base URL help: the provider default, or a kind's required-URL example. */
+function baseUrlHelpText(
+  defaultBaseUrl: string | null,
+  example: EndpointExample,
+  t: Translate,
+): string {
+  if (defaultBaseUrl) {
+    return t("settings.providers.baseUrlHelpDefault", { url: defaultBaseUrl });
+  }
+  if (example.baseUrlHelp) {
+    return t(example.baseUrlHelp.key, example.baseUrlHelp.values);
+  }
+  return t("settings.providers.baseUrlHelp");
+}
+
 /** Chat rows are AI endpoints with a required name and a "default model". */
 function editorLabelCopy(
   isEndpoint: boolean,
@@ -494,7 +514,7 @@ function editorLabelCopy(
   if (isEndpoint) {
     return {
       label: t("settings.providers.endpoint.fieldName"),
-      placeholder: t("settings.providers.endpoint.namePlaceholder"),
+      placeholder: t(endpointExample(provider).nameKey),
       help: t("settings.providers.endpoint.nameHelp"),
       model: t("settings.providers.endpoint.fieldModel"),
     };
@@ -956,6 +976,8 @@ function ProviderEditorDialog({
     t,
   );
   const labelCopy = editorLabelCopy(isEndpoint, provider, t);
+  // Chat endpoint placeholders follow the provider kind (examples only).
+  const example = endpointExample(isEndpoint ? provider : "");
 
   const handleProviderChange = (next: string) => {
     setFormError(null);
@@ -1009,7 +1031,7 @@ function ProviderEditorDialog({
       return;
     }
     const trimmedBaseUrl = baseUrl.trim();
-    if (provider === "openai-compatible" && trimmedBaseUrl.length === 0) {
+    if (BASE_URL_REQUIRED_PROVIDERS.has(provider) && trimmedBaseUrl.length === 0) {
       setFormError(t("settings.providers.errors.baseUrlRequired"));
       return;
     }
@@ -1188,7 +1210,7 @@ function ProviderEditorDialog({
                 placeholder={
                   group.capability === "embedding"
                     ? "text-embedding-3-small"
-                    : "deepseek-flash"
+                    : example.model
                 }
               />
               <span className="field-help">
@@ -1234,14 +1256,12 @@ function ProviderEditorDialog({
               spellCheck={false}
               autoCapitalize="none"
               disabled={saving || isNone || provider === "hashing"}
-              placeholder={defaultBaseUrl ?? "https://api.example.com/v1"}
+              placeholder={
+                defaultBaseUrl ?? example.baseUrl ?? "https://api.example.com/v1"
+              }
             />
             <span className="field-help">
-              {defaultBaseUrl
-                ? t("settings.providers.baseUrlHelpDefault", {
-                    url: defaultBaseUrl,
-                  })
-                : t("settings.providers.baseUrlHelp")}
+              {baseUrlHelpText(defaultBaseUrl, example, t)}
             </span>
           </label>
 

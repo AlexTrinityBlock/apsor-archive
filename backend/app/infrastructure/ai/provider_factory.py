@@ -10,6 +10,7 @@ from app.infrastructure.ai.anthropic_client import (
 from app.infrastructure.ai.deepseek_client import DeepSeekClient, NullTextGenerator
 from app.infrastructure.ai.gemini_client import GeminiClient
 from app.infrastructure.ai.model_catalog import chat_output_cap
+from app.infrastructure.ai.openai_responses_client import OpenAIResponsesClient
 from app.infrastructure.ai.probe_prompt import PROBE_SYSTEM_PROMPT, PROBE_USER_PROMPT
 from app.infrastructure.config.settings import Settings
 from app.infrastructure.embedding.hashing_embedder import HashingEmbedder
@@ -239,6 +240,23 @@ class ProviderFactory:
                 send_temperature=False,
                 output_cap_field="max_completion_tokens",
                 brief_reasoning_effort=lowest_effort("openai", model),
+            )
+        if config.provider == "openai-responses":
+            # An OpenAI-compatible server's Responses API on the official
+            # openai SDK: stateless (``store=False``, the whole conversation as
+            # ``input``), the cap as ``max_output_tokens``, and the effort as
+            # ``reasoning.effort`` without a temperature. It shares the
+            # compatible kind's timeout, extraction budget, and temperature.
+            return OpenAIResponsesClient(
+                api_key=config.api_key,
+                base_url=config.base_url or "",
+                model=model,
+                timeout_seconds=self.settings.deepseek_timeout_seconds,
+                max_tokens=self.settings.deepseek_max_tokens,
+                chat_max_tokens=chat_output_cap(model, config.max_output_tokens),
+                temperature=self.settings.deepseek_temperature,
+                reasoning_effort=config.reasoning_effort,
+                brief_reasoning_effort=lowest_effort("openai-responses", model),
             )
         # OpenAI-compatible chat calls send the endpoint's explicit cap, else
         # the catalog's maximum output (a provider default can be far smaller);

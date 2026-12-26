@@ -131,7 +131,7 @@ from app.module.agent.repository.saved_question_repository import (
 )
 from app.module.agent.repository.system_prompt_repository import SystemPromptRepository
 from app.module.agent.repository.web_source_repository import WebSourceRepository
-from app.module.agent.schema.agent_schema import AgentConversationCreateSchema
+from app.module.agent.schema.agent_schema import AGENT_PROVIDERS, AgentConversationCreateSchema
 from app.module.agent.service.agent_service import AgentService
 from app.module.agent.service.agent_settings_service import AgentSettingsService
 from app.module.agent.service.chat_file_service import ChatFileService
@@ -1548,7 +1548,7 @@ def build_agent_service(
     if assignment is None:
         chat_config = runtime.chat_config
         provider = chat_config.provider
-        if provider not in {"deepseek", "openai-compatible", "anthropic", "openai", "gemini"}:
+        if provider not in AGENT_PROVIDERS:
             provider = "deepseek"
         model = chat_config.model or "deepseek-flash"
         # With no active chat row the runtime reports provider "none"; the

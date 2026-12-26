@@ -810,8 +810,8 @@ class ProviderConfigService:
         if not raw:
             if provider == "none" or provider == "hashing":
                 return None
-            if provider == "openai-compatible":
-                raise InvalidProviderConfigError("openai-compatible providers require a base URL.")
+            if provider in {"openai-compatible", "openai-responses"}:
+                raise InvalidProviderConfigError(f"{provider} providers require a base URL.")
             return default_base_url_for(spec, provider)
         if len(raw) > 500:
             raise InvalidProviderConfigError("base_url must be at most 500 characters.")
