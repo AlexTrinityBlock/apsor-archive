@@ -5,8 +5,12 @@ send it verbatim: the Anthropic client as ``output_config.effort``, the
 OpenAI-format client (provider kinds ``deepseek``, ``openai``, and
 ``openai-compatible``) as the Chat Completions ``reasoning_effort`` field, the
 Responses client (provider kind ``openai-responses``) as ``reasoning.effort``,
-and the Gemini client (provider kind ``gemini``, the Interactions API) as
-``generation_config.thinking_level`` on every Gemini model. An empty value
+the Gemini client (provider kind ``gemini``, the Interactions API) as
+``generation_config.thinking_level`` on every Gemini model, the Mistral client
+(provider kind ``mistral``) as ``reasoning_effort``, and the Z.ai client
+(provider kind ``zai``) through GLM's ``thinking`` switch: ``none`` or
+``disabled`` turns thinking off, ``enabled`` turns it on without a depth, and
+any other value turns it on with that ``reasoning_effort``. An empty value
 omits the field; on a ``deepseek`` endpoint the client then sends ``thinking: {"type": "disabled"}``
 instead, so "omit" means "thinking off" there and "the provider's default"
 everywhere else.
@@ -33,6 +37,11 @@ Sources (checked 2026-12-05):
   https://aistudio.google.com/docs/thinking
 * xAI Grok: https://docs.grok.com/docs/guides/reasoning
 * DeepSeek: https://api-docs.deepseek.com/guides/thinking_mode
+* Mistral (native ``mistral`` kind, checked 2026-12-26):
+  https://docs.mistral.ai/capabilities/reasoning/
+* Z.ai GLM (native ``zai`` kind, checked 2026-12-26):
+  https://docs.z.ai/guides/capabilities/thinking-mode and
+  https://docs.z.ai/api-reference/llm/chat-completion
 """
 
 import re
@@ -48,6 +57,10 @@ OPENAI_WIRE = ("deepseek", "openai", "openai-compatible")
 OPENAI_REASONING_WIRE = (*OPENAI_WIRE, "openai-responses")
 # The native Gemini client (``google-genai`` SDK, ``thinking_config``).
 GEMINI_NATIVE = ("gemini",)
+# The native Mistral client (``mistralai`` SDK, ``reasoning_effort``).
+MISTRAL_NATIVE = ("mistral",)
+# The native Z.ai client (``zai-sdk``, ``thinking`` and ``reasoning_effort``).
+ZAI_NATIVE = ("zai",)
 
 # Provider kinds whose client turns an omitted effort into "thinking disabled"
 # rather than the provider's own default.
@@ -61,6 +74,8 @@ GEMINI_SOURCE = "https://aistudio.google.com/docs/openai"
 GEMINI_NATIVE_SOURCE = "https://aistudio.google.com/docs/thinking"
 GROK_SOURCE = "https://docs.grok.com/docs/guides/reasoning"
 DEEPSEEK_SOURCE = "https://api-docs.deepseek.com/guides/thinking_mode"
+MISTRAL_SOURCE = "https://docs.mistral.ai/capabilities/reasoning/"
+ZAI_SOURCE = "https://docs.z.ai/guides/capabilities/thinking-mode"
 
 _CLAUDE_ALL = ("low", "medium", "high", "xhigh", "max")
 _CLAUDE_46 = ("low", "medium", "high", "max")
@@ -417,6 +432,72 @@ EFFORT_PRESETS: tuple[EffortPreset, ...] = (
         provider_default=None,
         recommended="medium",
         source_url=GEMINI_NATIVE_SOURCE,
+    ),
+    # --- Mistral (native mistral kind: reasoning_effort) --------------------
+    EffortPreset(
+        key="mistral-large-4",
+        family="Mistral Large 4",
+        providers=MISTRAL_NATIVE,
+        pattern=r"mistral-large-4(?:-[\w.-]+)?",
+        efforts=("low", "medium", "high"),
+        provider_default="high",
+        recommended="high",
+        source_url=MISTRAL_SOURCE,
+    ),
+    EffortPreset(
+        # Reasoning is on at ``high`` and off at ``none``.
+        key="mistral-small-4",
+        family="Mistral Small 4 / Medium 3.5",
+        providers=MISTRAL_NATIVE,
+        pattern=r"mistral-(?:small-(?:2603|4(?:-[\w.-]+)?)|medium-3-5(?:-[\w.-]+)?)",
+        efforts=("none", "high"),
+        provider_default=None,
+        recommended="high",
+        source_url=MISTRAL_SOURCE,
+    ),
+    EffortPreset(
+        # GLM served on Mistral's platform; thinking cannot be turned off.
+        key="mistral-zai-glm-5-3",
+        family="GLM 5.3 on Mistral",
+        providers=MISTRAL_NATIVE,
+        pattern=r"zai-glm-5-3(?:-[\w.-]+)?",
+        efforts=("low", "high", "max"),
+        provider_default=None,
+        recommended="high",
+        source_url=MISTRAL_SOURCE,
+    ),
+    # --- Z.ai GLM (native zai kind: thinking + reasoning_effort) ------------
+    EffortPreset(
+        # Forced thinking: ``none`` is refused, depth is the effort.
+        key="glm-5-3",
+        family="GLM-5.4 / GLM-5.3 / GLM-5.3-Flash",
+        providers=ZAI_NATIVE,
+        pattern=r"glm-5\.[34](?:-flashx?)?(?:-[\w.-]+)?",
+        efforts=("low", "high", "max"),
+        provider_default="max",
+        recommended="max",
+        source_url=ZAI_SOURCE,
+    ),
+    EffortPreset(
+        key="glm-5-2",
+        family="GLM-5.2",
+        providers=ZAI_NATIVE,
+        pattern=r"glm-5\.2(?:-[\w.-]+)?",
+        efforts=("none", "minimal", "low", "medium", "high", "xhigh", "max"),
+        provider_default="max",
+        recommended="max",
+        source_url=ZAI_SOURCE,
+    ),
+    EffortPreset(
+        # No ``reasoning_effort`` before GLM-5.2: thinking is on or off.
+        key="glm-thinking-switch",
+        family="GLM-5.1 / GLM-5 / GLM-4.7 / GLM-4.6",
+        providers=ZAI_NATIVE,
+        pattern=r"glm-(?:5\.1|5|4\.[67])(?:-[\w.-]+)?",
+        efforts=("disabled", "enabled"),
+        provider_default="enabled",
+        recommended="enabled",
+        source_url=ZAI_SOURCE,
     ),
     # --- xAI Grok -----------------------------------------------------------
     EffortPreset(

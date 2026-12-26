@@ -9,9 +9,11 @@ from app.infrastructure.ai.anthropic_client import (
 )
 from app.infrastructure.ai.deepseek_client import DeepSeekClient, NullTextGenerator
 from app.infrastructure.ai.gemini_client import GeminiClient
+from app.infrastructure.ai.mistral_client import MistralClient
 from app.infrastructure.ai.model_catalog import chat_output_cap
 from app.infrastructure.ai.openai_responses_client import OpenAIResponsesClient
 from app.infrastructure.ai.probe_prompt import PROBE_SYSTEM_PROMPT, PROBE_USER_PROMPT
+from app.infrastructure.ai.zai_client import ZaiClient
 from app.infrastructure.config.settings import Settings
 from app.infrastructure.embedding.hashing_embedder import HashingEmbedder
 from app.infrastructure.embedding.http_embedder import (
@@ -88,6 +90,12 @@ def provider_defaults_from_settings(settings: Settings) -> ProviderDefaults:
     gemini_key = (
         settings.gemini_api_key.get_secret_value() if settings.gemini_api_key is not None else None
     )
+    mistral_key = (
+        settings.mistral_api_key.get_secret_value()
+        if settings.mistral_api_key is not None
+        else None
+    )
+    zai_key = settings.zai_api_key.get_secret_value() if settings.zai_api_key is not None else None
     # Both web capabilities prefer DeepSeek when its key exists, then Tavily,
     # then Exa. The two capabilities remain independently selectable in
     # Settings, and a saved database row always takes precedence.
@@ -129,6 +137,8 @@ def provider_defaults_from_settings(settings: Settings) -> ProviderDefaults:
         anthropic_api_key=anthropic_key,
         openai_api_key=openai_key,
         gemini_api_key=gemini_key,
+        mistral_api_key=mistral_key,
+        zai_api_key=zai_key,
     )
 
 
@@ -257,6 +267,35 @@ class ProviderFactory:
                 temperature=self.settings.deepseek_temperature,
                 reasoning_effort=config.reasoning_effort,
                 brief_reasoning_effort=lowest_effort("openai-responses", model),
+            )
+        if config.provider == "mistral":
+            # The official mistralai SDK: the effort as ``reasoning_effort``,
+            # thinking chunks read as reasoning, retries and redirects off.
+            return MistralClient(
+                api_key=config.api_key,
+                base_url=config.base_url or self.settings.mistral_base_url,
+                model=model,
+                timeout_seconds=self.settings.mistral_timeout_seconds,
+                max_tokens=self.settings.mistral_max_tokens,
+                chat_max_tokens=chat_output_cap(model, config.max_output_tokens),
+                temperature=self.settings.deepseek_temperature,
+                reasoning_effort=config.reasoning_effort,
+                brief_reasoning_effort=lowest_effort("mistral", model),
+            )
+        if config.provider == "zai":
+            # The official zai-sdk: the effort through GLM's ``thinking`` switch
+            # and ``reasoning_effort``, ``reasoning_content`` read as
+            # reasoning, retries and redirects off.
+            return ZaiClient(
+                api_key=config.api_key,
+                base_url=config.base_url or self.settings.zai_base_url,
+                model=model,
+                timeout_seconds=self.settings.zai_timeout_seconds,
+                max_tokens=self.settings.zai_max_tokens,
+                chat_max_tokens=chat_output_cap(model, config.max_output_tokens),
+                temperature=self.settings.deepseek_temperature,
+                reasoning_effort=config.reasoning_effort,
+                brief_reasoning_effort=lowest_effort("zai", model),
             )
         # OpenAI-compatible chat calls send the endpoint's explicit cap, else
         # the catalog's maximum output (a provider default can be far smaller);

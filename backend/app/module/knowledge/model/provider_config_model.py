@@ -147,8 +147,8 @@ class ChatProviderConfigModel(Base, ProviderConfigMixin):
         *_provider_table_args(
             table_name="chat_provider_config",
             provider_check=(
-                "provider IN ('anthropic', 'deepseek', 'gemini', 'openai', "
-                "'openai-compatible', 'openai-responses', 'none')"
+                "provider IN ('anthropic', 'deepseek', 'gemini', 'mistral', 'openai', "
+                "'openai-compatible', 'openai-responses', 'zai', 'none')"
             ),
             model_check="char_length(model) BETWEEN 1 AND 128",
             model_constraint="model_required",

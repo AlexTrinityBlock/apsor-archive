@@ -73,13 +73,15 @@ class ProviderDefaults(BaseModel):
     anthropic_api_key: str | None = None
     openai_api_key: str | None = None
     gemini_api_key: str | None = None
+    mistral_api_key: str | None = None
+    zai_api_key: str | None = None
 
 
 def chat_environment_key(defaults: ProviderDefaults, provider: str) -> str | None:
     """Return the deployment key a chat endpoint of ``provider`` may use.
 
     Chat keys are provider-specific: returning the DeepSeek key for an
-    Anthropic, OpenAI, or Gemini row would silently bill the wrong account, so
+    Anthropic, OpenAI, Gemini, Mistral, or Z.ai row would silently bill the wrong account, so
     each kind gets only its own key and ``openai-compatible`` (any gateway)
     gets none.
     """
@@ -88,6 +90,8 @@ def chat_environment_key(defaults: ProviderDefaults, provider: str) -> str | Non
         "deepseek": defaults.deepseek_api_key,
         "openai": defaults.openai_api_key,
         "gemini": defaults.gemini_api_key,
+        "mistral": defaults.mistral_api_key,
+        "zai": defaults.zai_api_key,
     }
     return keys.get(provider)
 

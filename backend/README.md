@@ -61,10 +61,13 @@ effort omits the field, which on a `deepseek` endpoint sends
 last passed its connection test. The Anthropic adapter calls the native
 Messages API through the official `anthropic` Python SDK (`AsyncAnthropic`,
 SDK retries off so the backup endpoint takes over at once); DeepSeek and
-OpenAI-compatible rows use chat completions.
+OpenAI-compatible rows use chat completions. `mistral` rows call the official
+`mistralai` SDK and `zai` (GLM) rows the official `zai-sdk`, both with retries
+off; their reasoning (Mistral thinking chunks, GLM `reasoning_content`) streams
+live as `reasoning_delta` and is resent to the same kind only.
 An endpoint row owns the Fernet-encrypted key. When the row has no key, the
 provider-scoped environment key (`APSOR_DEEPSEEK_API_KEY`, or
-`ANTHROPIC_API_KEY` / `APSOR_ANTHROPIC_API_KEY`) enriches that row only; a
+`ANTHROPIC_API_KEY` / `APSOR_ANTHROPIC_API_KEY`, `MISTRAL_API_KEY`, `ZAI_API_KEY`) enriches that row only; a
 DeepSeek row never receives the Anthropic key. Multiple accounts may share one
 endpoint, and rotating or clearing its key affects every account assigned to it.
 There is no per-user key and no deployment-wide chat fallback. Only the root

@@ -586,7 +586,9 @@
                   "openai-responses",
                   "anthropic",
                   "openai",
-                  "gemini"
+                  "gemini",
+                  "mistral",
+                  "zai"
                 ],
                 "type": "string"
               },

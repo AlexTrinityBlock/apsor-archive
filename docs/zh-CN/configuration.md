@@ -8,12 +8,16 @@
 四张相互独立的能力表，因此一种能力永远不会覆盖另一种：
 
 - **聊天** —— `chat_provider_config`：DeepSeek、Anthropic Claude、OpenAI
-  （GPT）、Google Gemini、任何 OpenAI 兼容的聊天端点，或任何 OpenAI 兼容服务器的
-  Responses API（提供商种类 `deepseek`、`anthropic`、`openai`、`gemini`、
-  `openai-compatible`、`openai-responses`；`openai-compatible` 调用各自必填的基础
-  URL 下的 `/chat/completions`，`openai-responses` 则调用 `/responses`；`openai`
-  和 `gemini` 种类默认使用 `https://api.openai.com/v1` 和
-  `https://generativelanguage.googleapis.com`）。聊天行是账户所分配的 **AI 端点**。它的 `label`
+  （GPT）、Google Gemini、Mistral、Z.ai GLM、任何 OpenAI 兼容的聊天端点，或任何
+  OpenAI 兼容服务器的 Responses API（提供商种类 `deepseek`、`anthropic`、`openai`、
+  `gemini`、`mistral`、`zai`、`openai-compatible`、`openai-responses`；
+  `openai-compatible` 调用各自必填的基础 URL 下的 `/chat/completions`，
+  `openai-responses` 则调用 `/responses`；`openai`、`gemini`、`mistral` 和 `zai`
+  种类默认使用 `https://api.openai.com/v1`、`https://generativelanguage.googleapis.com`、
+  `https://api.mistral.ai` 和 `https://api.z.ai/api/paas/v4`；Z.ai 的中国大陆平台请设置
+  `https://open.bigmodel.cn/api/paas/v4`）。`mistral` 使用官方 `mistralai` SDK，
+  `zai` 使用官方 `zai-sdk`，因此它们的推理内容（Mistral 的 thinking 块、GLM 的
+  `reasoning_content`）会实时显示在对话中。聊天行是账户所分配的 **AI 端点**。它的 `label`
   是必填的 **AI 端点名称**，凡是选择或显示该端点的地方都以它识别（提供商
   种类只是次要信息；空白标签会改用提供商 ID）。除了 **模型**，它还保存
   **推理力度**（空值表示省略该字段）和可选的 **模型版本** 备注（最多 64 个
@@ -62,12 +66,19 @@ SHA-256 推导口令密钥。这些密文仍可解密，而每次 API 与 worker
 `APSOR_ANTHROPIC_API_KEY`）；端点行上的数据库密钥仍然优先。同样地，`openai`
 端点的 OpenAI 密钥可以放在 `.secrets/openai.env` 中，名为 `OPENAI_API_KEY`
 （或 `APSOR_OPENAI_API_KEY`）；`gemini` 端点的 Gemini 密钥可以放在
-`.secrets/gemini.env` 中，名为 `GEMINI_API_KEY`（或 `APSOR_GEMINI_API_KEY`）。
+`.secrets/gemini.env` 中，名为 `GEMINI_API_KEY`（或 `APSOR_GEMINI_API_KEY`）；
+`mistral` 端点的 Mistral 密钥可以放在 `.secrets/mistral.env` 中，名为
+`MISTRAL_API_KEY`（或 `APSOR_MISTRAL_API_KEY`）；`zai` 端点的 Z.ai 密钥可以放在
+`.secrets/zai.env` 中，名为 `ZAI_API_KEY`（或 `APSOR_ZAI_API_KEY`）。
 `openai-compatible` 和 `openai-responses` 端点没有部署密钥，且需要基础 URL。
-端点编辑器会为两者显示示例：`openai-compatible` 为 GLM 5.3 Flash
-（`glm-5.3-flash`，位于 `https://api.z.ai/api/paas/v4`）或 Mistral
-（`mistral-5-flash`，位于 `https://api.mistral.ai/v1`）；`openai-responses`
-则为服务器的 API 根地址，例如 `https://api.example.com/v1`。
+端点编辑器会为两者显示示例：`openai-compatible` 为本地服务器（vLLM 服务器
+`http://192.168.1.20:8000/v1` 上的 `qwen3-32b`，或 Ollama 的
+`http://localhost:11434/v1`）；`openai-responses` 则为服务器的 API 根地址，例如
+`https://api.example.com/v1`。选择 `mistral` 或 `zai` 时，尚未手动输入的字段会自动
+填入厂商名称、基础 URL、模型（`mistral-5-flash`、`glm-5.3-flash`）、文档所列的默认
+推理强度，以及 GLM 的 131,072 令牌输出上限；`zai` 端点另外提供区域选择（国际版或
+中国大陆），两者都附有前往厂商 API 密钥页面的链接。编辑器可以更改已有端点的种类，
+已保存的密钥会保留。
 
 聊天端点拥有其密钥，而不是账户。多个账户可以共享一个端点，轮换或清除该端点
 的密钥会影响分配到它的每个账户。没有加密密钥的行可以使用提供商范围的环境
@@ -276,6 +287,12 @@ root 也可以让账户为单个对话挑选端点。账户可以选的端点称
 | Gemini | Gemini 4 Carbon、3.8 Flash、3.6 Flash、3.1 Pro、3 Pro | 按模型，`minimal`/`low`–`high` | 按模型 |
 | Gemini | Gemini 3.5/3.1 Flash-Lite、3 Flash | `minimal`–`high` | 按模型 |
 | Gemini | Gemini 2.5 Pro/Flash/Flash-Lite | `low`、`medium`、`high` | 动态 |
+| Mistral | Mistral Large 4 | `low`、`medium`、`high` | `high` |
+| Mistral | Mistral Small 4、Medium 3.5 | `none`、`high` | — |
+| Mistral | Mistral 上的 GLM 5.3（`zai-glm-5-3`） | `low`、`high`、`max` | — |
+| Z.ai | GLM-5.4、5.3、5.3 Flash | `low`、`high`、`max` | `max` |
+| Z.ai | GLM-5.2 | `none`–`max` | `max` |
+| Z.ai | GLM-5.1、5、4.7、4.6 | `disabled`、`enabled` | `enabled` |
 
 目录的每一行都引用了提供商文档。目录以外的模型，例如网关别名、Qwen 或
 Moonshot，仍是自由文本。
@@ -283,7 +300,16 @@ Moonshot，仍是自由文本。
 在 `gemini` 端点上，力度在每个模型上都会转成 Interactions API 的
 `generation_config.thinking_level`（按模型支持 `minimal`、`low`、`medium`、
 `high`、`xhigh`）。Interactions API 没有令牌 `thinking_budget`，因此 `none`
-或整数的力度在那里无法表达：它会被省略并在日志中留下警告，改用模型默认值。在 `openai` 和 `gemini` 端点上，简短的后台调用（摘要、
+或整数的力度在那里无法表达：它会被省略并在日志中留下警告，改用模型默认值。
+
+在 `mistral` 端点上，力度以 `reasoning_effort` 发送（Mistral Large 4：`low`、
+`medium`、`high`；Mistral Small 4 和 Medium 3.5：`none`、`high`）；目录未列出的模型，
+例如 `mistral-5-flash`，可输入自由文本。在 `zai` 端点上，力度对应到 GLM 的 `thinking`
+开关：`none` 或 `disabled` 发送 `thinking: {type: disabled}`，`enabled` 开启思考，
+其他值（GLM-5.4 / 5.3：`low`、`high`、`max`；GLM-5.2：`none` 到 `max`）则开启思考并
+发送该 `reasoning_effort`；较旧的 GLM 模型（5.1、5、4.7、4.6）只提供 `disabled` 和
+`enabled`。力度留空时两者都省略，使用模型默认值（开启思考）。在每一种类上，只有推理
+关闭时才会发送 `temperature`。在 `openai`、`gemini`、`mistral` 和 `zai` 端点上，简短的后台调用（摘要、
 标题）会请求模型文档所列的最低力度，因为在那里省略力度表示使用模型默认值，
 而不是不思考。
 

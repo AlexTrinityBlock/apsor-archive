@@ -294,10 +294,12 @@ def test_health_gzip_and_cache_invalidation(anonymous_client: TestClient) -> Non
         "anthropic",
         "deepseek",
         "gemini",
+        "mistral",
         "none",
         "openai",
         "openai-compatible",
         "openai-responses",
+        "zai",
     ]
     assert initial_chat["default_base_url"] == "https://api.deepseek.com"
     assert initial_chat["supports_model"] is True

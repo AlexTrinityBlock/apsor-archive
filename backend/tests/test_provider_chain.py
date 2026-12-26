@@ -8,7 +8,9 @@ from fastapi.testclient import TestClient
 from app.infrastructure.ai.anthropic_client import AnthropicClient
 from app.infrastructure.ai.deepseek_client import DeepSeekClient
 from app.infrastructure.ai.gemini_client import GeminiClient
+from app.infrastructure.ai.mistral_client import MistralClient
 from app.infrastructure.ai.openai_responses_client import OpenAIResponsesClient
+from app.infrastructure.ai.zai_client import ZaiClient
 
 
 def _capability(registry: dict[str, Any], name: str) -> dict[str, Any]:
@@ -242,6 +244,8 @@ def test_anthropic_row_is_accepted_and_builds_the_native_client(
             "https://generativelanguage.googleapis.com",
             GeminiClient,
         ),
+        ("mistral", "mistral-5-flash", "https://api.mistral.ai", MistralClient),
+        ("zai", "glm-5.3-flash", "https://api.z.ai/api/paas/v4", ZaiClient),
     ],
 )
 def test_native_openai_and_gemini_rows_build_their_sdk_clients(
