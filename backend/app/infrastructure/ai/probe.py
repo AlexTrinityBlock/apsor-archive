@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 
 from app.infrastructure.ai.provider_factory import ProviderFactory
 from app.module.knowledge.domain.provider_runtime_domain import ProviderConfig
+from app.module.knowledge.exception.domain_error import AiOutputLimitError
 
 logger = logging.getLogger(__name__)
 
@@ -98,6 +99,11 @@ class ProviderProbe:
             )
         except TimeoutError:
             return self._failure(started, config, "probe timed out", error_type="TimeoutError")
+        except AiOutputLimitError:
+            # The provider accepted the key and the model and answered with a
+            # success status; a reasoning model simply spent the probe's few
+            # tokens thinking. That is a working endpoint.
+            return ProbeOutcome(ok=True, latency_ms=_elapsed_ms(started), detail=None)
         except Exception as exc:
             # The error text may contain provider metadata, so it is clipped and
             # the key is redacted before it reaches the response or a log line.

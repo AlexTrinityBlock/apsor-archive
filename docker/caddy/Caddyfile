@@ -42,6 +42,11 @@
 		header_up -CF-Connecting-IP
 		# Chat responses are Server-Sent Events; never buffer them.
 		flush_interval -1
+		# Drop idle upstream connections before the api does (75 s), so a
+		# request never lands on a connection the api just closed.
+		transport http {
+			keepalive 60s
+		}
 	}
 }
 

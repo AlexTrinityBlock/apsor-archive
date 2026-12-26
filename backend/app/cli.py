@@ -60,4 +60,8 @@ def main(argv: list[str] | None = None) -> None:
         host=arguments.host,
         port=arguments.port,
         reload=arguments.reload,
+        # Longer than Caddy's idle upstream keep-alive (60 s), so the proxy
+        # always closes an idle connection first and never reuses one the api
+        # has just closed (a 502 with "EOF" at the proxy).
+        timeout_keep_alive=75,
     )
