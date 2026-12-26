@@ -308,7 +308,7 @@ export function ChatComposer({
     }
   };
 
-  let note = t("chat.composer.note");
+  let note = "";
   if (streaming) {
     note = t("chat.composer.noteStreaming");
   } else if (disabled && blockReason === "approval") {
