@@ -15,4 +15,6 @@ export const AgentConversationCreateSchemaProvider = {
   anthropic: 'anthropic',
   openai: 'openai',
   gemini: 'gemini',
+  mistral: 'mistral',
+  zai: 'zai',
 } as const;

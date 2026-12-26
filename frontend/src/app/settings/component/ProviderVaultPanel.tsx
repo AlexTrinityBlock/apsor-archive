@@ -52,7 +52,12 @@ import {
 } from "./settings-utils";
 import {
   BASE_URL_REQUIRED_PROVIDERS,
+  autofillVendorFields,
   endpointExample,
+  regionFor,
+  vendorPreset,
+  type AutofillField,
+  type AutofillFields,
   type EndpointExample,
 } from "./endpoint-examples";
 import {
@@ -75,13 +80,17 @@ const PROVIDER_DEFAULT_MODELS: Readonly<Record<string, string>> = {
   deepseek: "deepseek-flash",
   gemini: "gemini-4-carbon",
   hashing: "apsor-hash-384",
+  mistral: "mistral-5-flash",
   none: "none",
+  zai: "glm-5.3-flash",
 };
 
 const PROVIDER_DEFAULT_BASE_URLS: Readonly<Record<string, string>> = {
   anthropic: "https://api.anthropic.com",
   deepseek: "https://api.deepseek.com",
   gemini: "https://generativelanguage.googleapis.com",
+  mistral: "https://api.mistral.ai",
+  zai: "https://api.z.ai/api/paas/v4",
   // Chat only (this map is read for the chat capability): OpenAI's own API.
   openai: "https://api.openai.com/v1",
 };
@@ -498,6 +507,80 @@ function baseUrlHelpText(
     return t(example.baseUrlHelp.key, example.baseUrlHelp.values);
   }
   return t("settings.providers.baseUrlHelp");
+}
+
+/**
+ * A native vendor kind's extras: its API region (Z.ai's international and
+ * mainland China platforms), a link to the vendor's API key page, and a note
+ * that the model's reasoning is shown live.
+ */
+function VendorEndpointFields({
+  fieldId,
+  provider,
+  baseUrl,
+  disabled,
+  onRegionChange,
+}: {
+  readonly fieldId: string;
+  readonly provider: string;
+  readonly baseUrl: string;
+  readonly disabled: boolean;
+  readonly onRegionChange: (baseUrl: string) => void;
+}) {
+  const { t } = useI18n();
+  const preset = vendorPreset(provider);
+  if (preset === null) {
+    return null;
+  }
+  const region = regionFor(preset, baseUrl);
+  const keyPage = (region ?? preset.regions[0])?.apiKeyUrl;
+  const regionFieldId = `${fieldId}-region`;
+  return (
+    <div className="field registry-form__wide">
+      {preset.regions.length > 1 ? (
+        <>
+          <label className="field-label" htmlFor={regionFieldId}>
+            {t("settings.providers.vendor.fieldRegion")}
+          </label>
+          <select
+            id={regionFieldId}
+            className="select"
+            value={region?.id ?? ""}
+            onChange={(event) => {
+              const next = preset.regions.find(
+                (item) => item.id === event.target.value,
+              );
+              if (next) {
+                onRegionChange(next.baseUrl);
+              }
+            }}
+            disabled={disabled}
+          >
+            {region === null ? (
+              <option value="">{t("settings.providers.vendor.regionCustom")}</option>
+            ) : null}
+            {preset.regions.map((item) => (
+              <option key={item.id} value={item.id}>
+                {t(item.labelKey)}
+              </option>
+            ))}
+          </select>
+        </>
+      ) : null}
+      <span className="field-help">
+        {keyPage ? (
+          <>
+            <a href={keyPage} target="_blank" rel="noopener noreferrer">
+              {t("settings.providers.vendor.apiKeyLink", {
+                vendor: providerDisplayName(provider),
+              })}
+            </a>{" "}
+          </>
+        ) : null}
+        {t("settings.providers.vendor.reasoningLive")}
+      </span>
+    </div>
+  );
 }
 
 /** Chat rows are AI endpoints with a required name and a "default model". */
@@ -922,6 +1005,17 @@ function ProviderEditorDialog({
     t("settings.providers.endpoint.testPromptDefault"),
   );
   const [formError, setFormError] = useState<string | null>(null);
+  // Autofill of a vendor kind's starting values: what the person typed into
+  // is never replaced, and only what autofill wrote may be replaced again.
+  const [touched, setTouched] = useState<ReadonlySet<AutofillField>>(
+    () => new Set(),
+  );
+  const [autofilled, setAutofilled] = useState<Partial<AutofillFields>>({});
+  const touch = (field: AutofillField) => {
+    setTouched((current) =>
+      current.has(field) ? current : new Set([...current, field]),
+    );
+  };
 
   const supportsMaxOutput = group.capability === "chat";
   // The effort dropdown follows the provider kind and the typed model live,
@@ -1005,7 +1099,24 @@ function ProviderEditorDialog({
     }
     const nextModel = nextModelFor(next, model);
     setModel(nextModel);
-    followEffort(next, nextModel);
+    if (group.capability !== "chat") {
+      return;
+    }
+    const nextEffort = reconcileEffort(
+      effortChoice(presetsQuery.data, next, nextModel),
+      effort,
+    );
+    const filled = autofillVendorFields(
+      next,
+      { label, baseUrl, effort: nextEffort, maxOutput },
+      touched,
+      autofilled,
+    );
+    setLabel(filled.values.label);
+    setBaseUrl(filled.values.baseUrl);
+    setEffort(filled.values.effort);
+    setMaxOutput(filled.values.maxOutput);
+    setAutofilled(filled.filled);
   };
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
@@ -1179,6 +1290,7 @@ function ProviderEditorDialog({
               value={label}
               onChange={(event) => {
                 setLabel(event.target.value);
+                touch("label");
                 setFormError(null);
               }}
               maxLength={80}
@@ -1230,6 +1342,7 @@ function ProviderEditorDialog({
               disabled={saving || isNone}
               onEffortChange={(value) => {
                 setEffort(value);
+                touch("effort");
                 setFormError(null);
               }}
               onVersionChange={(value) => {
@@ -1250,6 +1363,7 @@ function ProviderEditorDialog({
               value={baseUrl}
               onChange={(event) => {
                 setBaseUrl(event.target.value);
+                touch("baseUrl");
                 setFormError(null);
               }}
               maxLength={500}
@@ -1264,6 +1378,20 @@ function ProviderEditorDialog({
               {baseUrlHelpText(defaultBaseUrl, example, t)}
             </span>
           </label>
+
+          {isEndpoint ? (
+            <VendorEndpointFields
+              fieldId={fieldId}
+              provider={provider}
+              baseUrl={baseUrl}
+              disabled={saving}
+              onRegionChange={(url) => {
+                setBaseUrl(url);
+                touch("baseUrl");
+                setFormError(null);
+              }}
+            />
+          ) : null}
 
           {group.supports_dimension ? (
             <label className="field" htmlFor={dimensionFieldId}>
@@ -1306,6 +1434,7 @@ function ProviderEditorDialog({
                 value={maxOutput}
                 onChange={(event) => {
                   setMaxOutput(event.target.value);
+                  touch("maxOutput");
                   setFormError(null);
                 }}
                 disabled={saving || isNone}

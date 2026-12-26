@@ -46,6 +46,8 @@ dependencies = [
     "limits>=5",
     # Official MCP Python SDK: the MCP Library's protocol client.
     "mcp>=2.3.0",
+    # Official Mistral AI SDK (Apache-2.0) for the native ``mistral`` chat kind.
+    "mistralai>=3.14.0",
     "openai>=3.65.0",
     "openpyxl>=3.1.5",
     "pgvector==0.5.1",
@@ -70,6 +72,8 @@ dependencies = [
     "tavily-python>=0.8.5",
     "tokenizers>=0.22",
     "uvicorn[standard]>=0.38.0",
+    # Official Z.ai Open Platform SDK (MIT) for the native ``zai`` (GLM) chat kind.
+    "zai-sdk>=0.2.3",
 ]
 
 [project.scripts]
