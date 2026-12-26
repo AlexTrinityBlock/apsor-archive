@@ -1420,7 +1420,7 @@ and `web_fetch_provider_config` store one saved provider per row.
   `supports_vision` (NULL means automatic), `reasoning_effort` (NULL omits the
   field; on a `deepseek` endpoint that turns thinking off), `model_version` (a
   free-text note that is never sent to a provider), and `verified_at` (the last
-  passing connection test; every save runs a 16-token test with the row's own
+  passing connection test; every save runs a short test (up to 1,024 output tokens) with the row's own
   model, effort, and key). A chat row must have a non-blank `label`. Accounts
   point at chat rows through the four `app_user` slots; the model and effort
   always come from the endpoint, so editing an endpoint changes every account

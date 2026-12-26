@@ -13,15 +13,16 @@ import logging
 import time
 from dataclasses import dataclass, field
 
+from app.infrastructure.ai.probe_prompt import PROBE_MAX_TOKENS
 from app.infrastructure.ai.provider_factory import ProviderFactory
 from app.module.knowledge.domain.provider_runtime_domain import ProviderConfig
+from app.module.knowledge.exception.domain_error import AiOutputLimitError
 
 logger = logging.getLogger(__name__)
 
 # The design caps a failure detail at 300 characters; it is rendered in a
 # settings dialog, not a log line.
 _DETAIL_LIMIT = 300
-_PROBE_MAX_TOKENS = 16
 _DEFAULT_TIMEOUT_SECONDS = 20.0
 
 
@@ -85,7 +86,7 @@ class ProviderProbe:
                 probe(
                     model=model,
                     reasoning_effort=reasoning_effort,
-                    max_tokens=_PROBE_MAX_TOKENS,
+                    max_tokens=PROBE_MAX_TOKENS,
                 ),
                 timeout=self.timeout_seconds,
             )
@@ -98,6 +99,11 @@ class ProviderProbe:
             )
         except TimeoutError:
             return self._failure(started, config, "probe timed out", error_type="TimeoutError")
+        except AiOutputLimitError:
+            # The provider accepted the key and the model and answered with a
+            # success status; a reasoning model simply spent the probe's few
+            # tokens thinking. That is a working endpoint.
+            return ProbeOutcome(ok=True, latency_ms=_elapsed_ms(started), detail=None)
         except Exception as exc:
             # The error text may contain provider metadata, so it is clipped and
             # the key is redacted before it reaches the response or a log line.

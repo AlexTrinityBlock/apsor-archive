@@ -1741,7 +1741,7 @@ export function ChatPage() {
     if (conversationLoading) {
       // Render the live first turn instead of flashing the loading card.
       if (isLiveForThread(stream, conversationId, location.state)) {
-        return liveTail;
+        return <div className="chat-thread-flow">{liveTail}</div>;
       }
       return (
         <ThreadState
@@ -1815,24 +1815,29 @@ export function ChatPage() {
             </button>
           </p>
         ) : null}
-        <ChatThread
-          entries={entries}
-          memoryTitles={memoryTitles}
-          approvalCallIds={approvalCallIds}
-          expiredApprovals={expiredApprovals}
-          onForkEntry={handleForkEntry}
-          forkingEntryId={forkingEntryId}
-          forkDisabled={archived || isStreaming || forkingEntryId !== null}
-          selectedTraceId={pinnedId}
-          onSelectTrace={handleSelectTrace}
-          onOpenCitation={handleOpenCitation}
-          onOpenResource={handleOpenResource}
-          highlightedEntryId={highlightedEntryId}
-          compactionRunStatuses={compactionRunStatuses}
-          expandedCompactions={expandedCompactions}
-          onCompactionExpandedChange={setCompactionExpanded}
-        />
-        {liveTail}
+        {/* The live tail joins the transcript's flow, so a run that has not
+            written yet sits one entry gap below the last entry, exactly where
+            its stored reply lands when it settles. */}
+        <div className="chat-thread-flow">
+          <ChatThread
+            entries={entries}
+            memoryTitles={memoryTitles}
+            approvalCallIds={approvalCallIds}
+            expiredApprovals={expiredApprovals}
+            onForkEntry={handleForkEntry}
+            forkingEntryId={forkingEntryId}
+            forkDisabled={archived || isStreaming || forkingEntryId !== null}
+            selectedTraceId={pinnedId}
+            onSelectTrace={handleSelectTrace}
+            onOpenCitation={handleOpenCitation}
+            onOpenResource={handleOpenResource}
+            highlightedEntryId={highlightedEntryId}
+            compactionRunStatuses={compactionRunStatuses}
+            expandedCompactions={expandedCompactions}
+            onCompactionExpandedChange={setCompactionExpanded}
+          />
+          {liveTail}
+        </div>
       </>
     );
   };

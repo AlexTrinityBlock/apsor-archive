@@ -10,6 +10,7 @@ from app.infrastructure.ai.anthropic_client import (
 from app.infrastructure.ai.deepseek_client import DeepSeekClient, NullTextGenerator
 from app.infrastructure.ai.gemini_client import GeminiClient
 from app.infrastructure.ai.model_catalog import chat_output_cap
+from app.infrastructure.ai.probe_prompt import PROBE_SYSTEM_PROMPT, PROBE_USER_PROMPT
 from app.infrastructure.config.settings import Settings
 from app.infrastructure.embedding.hashing_embedder import HashingEmbedder
 from app.infrastructure.embedding.http_embedder import (
@@ -399,10 +400,7 @@ class ProviderClientTester(ProviderTesterProtocol):
                 generator = self.factory.build_text_generator(enabled_config)
                 if not generator.configured:
                     return ProviderTestOutcome(ok=False, detail="No chat API key is configured.")
-                await generator.complete_text(
-                    "You are a connection test. Reply with OK.",
-                    "OK",
-                )
+                await generator.complete_text(PROBE_SYSTEM_PROMPT, PROBE_USER_PROMPT)
             elif capability == CAPABILITY_EMBEDDING:
                 problem = embedding_config_problem(enabled_config)
                 if problem is not None:

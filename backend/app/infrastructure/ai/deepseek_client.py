@@ -26,7 +26,11 @@ The provider factory chooses the request dialect with constructor flags. The
 legacy ``max_tokens`` cap. The ``openai`` kind (OpenAI's own API) sends the
 cap as ``max_completion_tokens`` and no ``temperature``: OpenAI's reasoning
 models reject ``max_tokens`` and every non-default temperature
-(https://platform.openai.com/docs/api-reference/chat/create).
+(https://platform.openai.com/docs/api-reference/chat/create). On the
+``openai-compatible`` kind a request that sends ``reasoning_effort`` sends no
+``temperature`` either: reasoning models behind compatible gateways (Mistral,
+for one) let the effort control sampling and reject a non-default temperature.
+DeepSeek accepts both, so its kind keeps sending the temperature.
 """
 
 import asyncio
@@ -53,6 +57,11 @@ from app.infrastructure.ai.http_deadline import (
     retry_after_seconds,
 )
 from app.infrastructure.ai.openai_sdk import OMIT_SDK_HEADERS, async_openai
+from app.infrastructure.ai.probe_prompt import (
+    PROBE_MAX_TOKENS,
+    PROBE_SYSTEM_PROMPT,
+    PROBE_USER_PROMPT,
+)
 from app.infrastructure.ai.token_counting import (
     DEEPSEEK_TOKENIZER_PATH,
     count_tokenizer_tokens,
@@ -297,7 +306,8 @@ class DeepSeekClient:
         max_tokens: int | None = None,
     ) -> dict[str, Any]:
         payload: dict[str, Any] = {"model": model or self.model_name}
-        if self.send_temperature:
+        effort = self._effective_effort(reasoning_effort, model or self.model_name)
+        if self.send_temperature and (effort is None or self.supports_thinking):
             payload["temperature"] = self.temperature
         cap = (
             max_tokens
@@ -306,7 +316,6 @@ class DeepSeekClient:
         )
         if cap and not (chat and self._chat_cap_rejected):
             payload[self.cap_field] = cap
-        effort = self._effective_effort(reasoning_effort, model or self.model_name)
         if effort is not None:
             # The modern OpenAI-style field replaces the legacy switch: sending
             # both would make some gateways reject the request. DeepSeek accepts
@@ -564,20 +573,19 @@ class DeepSeekClient:
         *,
         model: str | None = None,
         reasoning_effort: str | None = None,
-        max_tokens: int = 16,
+        max_tokens: int = PROBE_MAX_TOKENS,
     ) -> AiCompletion:
         """Run one tiny non-streaming generation to validate a connection."""
         return await self._complete(
-            system_prompt="You are a connection test.",
-            user_prompt="Reply with the single word OK.",
+            system_prompt=PROBE_SYSTEM_PROMPT,
+            user_prompt=PROBE_USER_PROMPT,
             json_mode=False,
             model=model,
             max_tokens=max_tokens,
             reasoning_effort=reasoning_effort,
-            # OpenAI's reasoning models count reasoning against the cap, so a
-            # 16-token probe can end at the limit before any text: that still
-            # proves the connection. DeepSeek keeps its strict check.
-            allow_truncated=self.cap_field == "max_completion_tokens",
+            # A reasoning model whose thinking cannot be turned off may spend
+            # the whole budget thinking: the endpoint still answered.
+            allow_truncated=True,
         )
 
     async def complete_chat(
@@ -1050,7 +1058,7 @@ class NullTextGenerator:
         *,
         model: str | None = None,
         reasoning_effort: str | None = None,
-        max_tokens: int = 16,
+        max_tokens: int = PROBE_MAX_TOKENS,
     ) -> AiCompletion:
         del model, reasoning_effort, max_tokens
         raise AiProviderError("provider not configured", retryable=False)

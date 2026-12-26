@@ -1171,7 +1171,8 @@
 
 .model-settings__slots {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  /* One endpoint per row: each card's details stay readable. */
+  grid-template-columns: minmax(0, 1fr);
   gap: 14px;
   margin-bottom: 16px;
 }
@@ -1333,10 +1334,6 @@
   .runtime-grid,
   .diagnostics-grid,
   .maintenance-grid {
-    grid-template-columns: 1fr;
-  }
-
-  .model-settings__slots {
     grid-template-columns: 1fr;
   }
 
@@ -2078,6 +2075,8 @@
 
 .registry-meta {
   margin: 0;
+  /* One fact per row, like the endpoint form above it. */
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .registry-meta .meta-item {
@@ -2246,8 +2245,9 @@
 .registry-form__grid {
   display: grid;
   min-width: 0;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px 14px;
+  /* One field per row: the endpoint form reads top to bottom. */
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
 }
 
 .registry-form__wide {
@@ -2479,14 +2479,6 @@
     grid-column: 1 / -1;
   }
 
-  .registry-form__grid {
-    grid-template-columns: 1fr;
-  }
-
-  .registry-form__wide {
-    grid-column: auto;
-  }
-
   .registry-row__main,
   .registry-reindex__copy,
   .prompt-row__main {
@@ -2501,10 +2493,6 @@
   .prompt-row {
     padding-left: 10px;
     padding-right: 10px;
-  }
-
-  .registry-meta {
-    grid-template-columns: 1fr;
   }
 
   .registry-row__actions .btn,
