@@ -229,6 +229,8 @@
 }
 
 .chat-stream__inner {
+  /* The space between transcript entries, stored or live. */
+  --chat-entry-gap: 18px;
   width: 100%;
   max-width: 900px;
   margin: 0 auto;
@@ -730,17 +732,29 @@
 
 /* Stream thread ----------------------------------------------------------- */
 
+/*
+ * The stored transcript and the live tail (pending approvals and the running
+ * turn) in one column, so a live reply keeps the entry gap above it before it
+ * has written anything and stays put when it settles into a stored entry.
+ */
+.chat-thread-flow {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: var(--chat-entry-gap);
+}
+
 .chat-thread {
   display: flex;
   min-width: 0;
   flex-direction: column;
-  gap: 18px;
+  gap: var(--chat-entry-gap);
 }
 
 .chat-thread__list {
   display: flex;
   flex-direction: column;
-  gap: 18px;
+  gap: var(--chat-entry-gap);
 }
 
 .chat-entry {
@@ -1212,10 +1226,11 @@
   }
 }
 
+/* The live message and reply are spaced like the stored entries they become. */
 .chat-live-turn {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: var(--chat-entry-gap);
 }
 
 .chat-pulse {
