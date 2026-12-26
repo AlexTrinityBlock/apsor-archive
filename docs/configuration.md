@@ -332,12 +332,13 @@ effort there means the model's default rather than no thinking.
 
 #### Endpoint save test
 
-Every create or update of a chat endpoint runs one real 16-token generation
+Every create or update of a chat endpoint runs one real short generation (up to
+1,024 output tokens, with a prompt asking for an immediate "OK")
 with the endpoint's model, effort, and key before anything is saved: a newly
 typed key, otherwise the stored key, otherwise the provider's deployment key
 (`APSOR_DEEPSEEK_API_KEY`, `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, or
-`GEMINI_API_KEY`). A reasoning model that spends the whole 16 tokens thinking
-still passes on an `openai` or `gemini` endpoint. If the test fails, times
+`GEMINI_API_KEY`). A reasoning model that spends the whole budget thinking
+still passes on every provider kind. If the test fails, times
 out, or there is no key, the request returns `422 endpoint_test_failed` with the
 HTTP status and error class (never the key), nothing is saved, the stored
 endpoint is unchanged, and the editor stays open with the error. A passing test
