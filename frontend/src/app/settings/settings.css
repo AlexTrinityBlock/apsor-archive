@@ -2071,6 +2071,8 @@
 
 .registry-meta {
   margin: 0;
+  /* One fact per row, like the endpoint form above it. */
+  grid-template-columns: minmax(0, 1fr);
 }
 
 .registry-meta .meta-item {
@@ -2487,10 +2489,6 @@
   .prompt-row {
     padding-left: 10px;
     padding-right: 10px;
-  }
-
-  .registry-meta {
-    grid-template-columns: 1fr;
   }
 
   .registry-row__actions .btn,
