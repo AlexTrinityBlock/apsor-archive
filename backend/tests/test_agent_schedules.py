@@ -9,7 +9,7 @@ runs it. Every model call is the fake chat generator and Google is
 import asyncio
 from collections.abc import Callable
 from datetime import datetime, timedelta
-from typing import Any
+from typing import Any, cast
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -806,28 +806,52 @@ def test_a_program_call_is_auto_approved_and_marked(
     assert send["data"]["auto_approved"] == "schedule"
 
 
-def test_a_person_typed_run_in_the_schedule_conversation_still_asks(
-    client: TestClient, owner_engine: Engine, bus: InMemoryRunEventBus
-) -> None:
-    workspace = connect(client)
-    _, outcome, _ = _fired(client, owner_engine, [text_result("Morning!")], auto_approve=ALL_GRANTS)
-    assert _execute(client)
+def _typed_send(client: TestClient, conversation_id: int) -> dict[str, Any]:
+    """The person types in the conversation; the model sends a mail."""
     _generator(
         client,
         [
             tool_call_result(
                 "gmail_send", {"to": ["bob@example.com"], "subject": "s", "body": "b"}, call_id="u1"
             ),
-            text_result("Waiting."),
+            text_result("Sent."),
         ],
     )
     response = client.post(
-        f"{CONVERSATIONS}/{outcome.conversation_id}/messages",
+        f"{CONVERSATIONS}/{conversation_id}/messages",
         json={"content": "Send Bob a note."},
         headers={"Accept": "application/json"},
     )
     assert response.status_code == 200, response.text
-    body = response.json()
+    return cast(dict[str, Any], response.json())
+
+
+def test_a_person_typed_run_in_the_schedule_conversation_follows_its_grants(
+    client: TestClient, owner_engine: Engine, bus: InMemoryRunEventBus
+) -> None:
+    """Owner decision 2026-12-26: typing in a schedule's conversation uses its opt-ins."""
+    workspace = connect(client)
+    _, outcome, _ = _fired(client, owner_engine, [text_result("Morning!")], auto_approve=ALL_GRANTS)
+    assert _execute(client)
+    body = _typed_send(client, outcome.conversation_id)
+    assert body["run"]["origin"] == "user"
+    assert body["run"]["status"] == "completed"
+    assert body["pending_approvals"] == []
+    assert "gmail_send" in workspace.names()
+
+
+def test_a_person_typed_run_still_asks_for_an_action_the_schedule_does_not_grant(
+    client: TestClient, owner_engine: Engine, bus: InMemoryRunEventBus
+) -> None:
+    workspace = connect(client)
+    _, outcome, _ = _fired(
+        client,
+        owner_engine,
+        [text_result("Morning!")],
+        auto_approve=[grant for grant in ALL_GRANTS if grant != "gmail_send"],
+    )
+    assert _execute(client)
+    body = _typed_send(client, outcome.conversation_id)
     assert body["run"]["status"] == "waiting" and body["run"]["origin"] == "user"
     assert body["pending_approvals"][0]["tool_name"] == "gmail_send"
     assert "gmail_send" not in workspace.names()

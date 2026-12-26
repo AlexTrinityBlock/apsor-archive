@@ -790,4 +790,5 @@ def test_backup_columns_have_set_null_foreign_keys(owner_engine: Engine) -> None
     assert [(name, action) for name, action in rows] == [
         ("fk_app_user_aux_backup_provider_config_id_chat_provider_config", "n"),
         ("fk_app_user_chat_backup_provider_config_id_chat_provider_config", "n"),
+        ("fk_app_user_schedule_backup_provider_config", "n"),
     ]

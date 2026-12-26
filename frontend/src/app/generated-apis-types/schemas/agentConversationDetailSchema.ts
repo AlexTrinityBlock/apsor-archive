@@ -16,6 +16,7 @@ export interface AgentConversationDetailSchema {
   active_run?: AgentRunSchema | null;
   archived_at: string | null;
   background_activity_at?: string | null;
+  chat_endpoint_id?: number | null;
   compaction_run_statuses?: AgentConversationDetailSchemaCompactionRunStatuses;
   created_at: string;
   deleted_at: string | null;

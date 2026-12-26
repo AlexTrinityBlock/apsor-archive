@@ -100,7 +100,7 @@ def test_create_and_activate_append_and_renumber(client: TestClient) -> None:
     assert cleared.status_code == 200, cleared.text
     chat = _capability(cleared.json(), "chat")
     assert chat["chain"] == []
-    assert chat["active"]["id"] is None
+    assert chat["active"] is None
     assert all(item["is_active"] is False for item in chat["providers"])
 
 
@@ -109,7 +109,7 @@ def test_create_inactive_stays_out_of_the_chain(client: TestClient) -> None:
     chat = _capability(saved, "chat")
     saved_id = _row_id(chat, "saved only")
     assert chat["chain"] == []
-    assert chat["active"]["id"] is None
+    assert chat["active"] is None
     assert all(item["is_active"] is False for item in chat["providers"])
 
     appended = client.post(f"/api/v1/settings/providers/chat/{saved_id}/activate")

@@ -48,19 +48,17 @@ class ProviderConfig(BaseModel):
 
 
 class ProviderDefaults(BaseModel):
-    """Environment/bootstrap values used when no database row exists."""
+    """Deployment values from the environment: API keys and the web fallback.
+
+    Chat and embedding models are chosen only by database rows; the keys here
+    are lent to a row that stores no ciphertext of its own (a "deployment-key
+    row"). The web capabilities have no model, and with no active web row the
+    first provider with an environment key serves them.
+    """
 
     model_config = ConfigDict(frozen=True)
 
-    chat_provider: str
-    chat_model: str
-    chat_base_url: str
-    chat_api_key: str | None
-    embedding_provider: str
-    embedding_model: str
-    embedding_base_url: str | None
-    embedding_api_key: str | None
-    embedding_dimension: int
+    embedding_api_key: str | None = None
     web_search_provider: str = "none"
     web_search_base_url: str = "https://api.tavily.com"
     web_search_api_key: str | None = None
@@ -101,7 +99,8 @@ class ProviderSnapshot:
     ``chat``/``embedding``/``web_search``/``web_fetch`` stay the primary
     configuration for compatibility. The ``*_chain`` tuples carry the full
     ordered chain (primary first) used to build fallback clients; they are empty
-    when no database row and no enabled environment default exists.
+    when no database row (or, for the web capabilities, no enabled
+    environment default) exists.
     """
 
     chat: ProviderConfig

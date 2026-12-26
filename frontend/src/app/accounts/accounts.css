@@ -1545,3 +1545,67 @@
   padding-top: 12px;
   border-top: 0.7px solid var(--mono-grid);
 }
+
+/* Selectable endpoints: a native checklist after the six slots. */
+.accounts-model__selectable {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 8px;
+  margin: 14px 0 0;
+  padding: 13px;
+  background: var(--mono-card-warm);
+  border: 0.7px solid var(--mono-grid);
+  border-radius: 4px;
+}
+
+.accounts-model__selectable-list {
+  display: flex;
+  max-height: 16rem;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.accounts-model__selectable-row {
+  display: flex;
+  min-width: 0;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 5px 2px;
+  font-size: 11px;
+  line-height: 1.45;
+  cursor: pointer;
+}
+
+.accounts-model__selectable-row input {
+  flex: none;
+  margin-top: 2px;
+}
+
+.accounts-model__selectable-row:has(input:disabled) {
+  cursor: default;
+}
+
+.accounts-model__selectable-text {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  overflow-wrap: anywhere;
+}
+
+.accounts-model__selectable-model {
+  color: var(--mono-muted);
+  font-size: 10px;
+}
+
+.accounts-model__selectable-badge {
+  flex: none;
+  color: var(--mono-muted);
+  font-family: var(--mono-font-mono);
+  font-size: 9.5px;
+}

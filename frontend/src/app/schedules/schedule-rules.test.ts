@@ -230,6 +230,21 @@ describe("the instruction limit", () => {
 });
 
 describe("payload and drafts", () => {
+  test("the model is sent on create only when chosen, and on update only when changed", () => {
+    expect("chat_endpoint_id" in draftPayload(draft(), "en")).toBe(false);
+    expect(draftPayload(draft({ chatEndpointId: 7 }), "en").chat_endpoint_id).toBe(7);
+    expect(draftFromSchedule(schedule({ chat_endpoint_id: 7 }), NOW).chatEndpointId).toBe(7);
+    expect(draftFromSchedule(schedule(), NOW).chatEndpointId).toBeNull();
+
+    const chosen = schedule({ chat_endpoint_id: 7 });
+    const unchanged = updatePayload(draftFromSchedule(chosen, NOW), "en", chosen);
+    expect("chat_endpoint_id" in unchanged).toBe(false);
+    const cleared = updatePayload({ ...draftFromSchedule(chosen, NOW), chatEndpointId: null }, "en", chosen);
+    expect(cleared.chat_endpoint_id).toBeNull();
+    const picked = updatePayload({ ...draftFromSchedule(schedule(), NOW), chatEndpointId: 3 }, "en", schedule());
+    expect(picked.chat_endpoint_id).toBe(3);
+  });
+
   test("sends every timing field, null when the preset does not use it", () => {
     expect(draftPayload(draft({ name: "  Morning   brief " }), "zh-TW")).toEqual({
       name: "Morning brief",

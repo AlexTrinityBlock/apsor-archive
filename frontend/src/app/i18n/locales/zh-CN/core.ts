@@ -353,7 +353,7 @@ export const core = {
     modelDegradedUnknown: "当前生效的配置已降级（{reason}）。",
     modelResetTitle: "重置指派",
     modelResetDescription:
-      "清除两个端点与两个预算。账号将不再有模型指派。",
+      "清除所有端点、可选列表与预算。账号将不再有模型指派。",
     modelResetConfirm:
       "要重置 {name} 的模型指派吗？在新指派保存前，聊天与后台 AI 都会停止。",
     modelResetConfirmAction: "确认重置",
@@ -365,6 +365,18 @@ export const core = {
     modelSaveNeedsBudgetRange: "压缩阈值超出允许范围。",
     modelBackupTitlePrimary: "主要备用（选填）",
     modelBackupTitleAuxiliary: "辅助备用（选填）",
+    modelSlotScheduleTitle: "排程槽（选填）",
+    modelSlotScheduleDescription: "每日排程使用此端点，除非该排程自选模型。留空则使用主要端点。",
+    modelBackupTitleSchedule: "排程备用（选填）",
+    modelSchedule: "排程",
+    modelScheduleBackup: "排程备用",
+    modelSelectableTitle: "可选端点",
+    modelSelectableDescription: "{name} 可以为单个对话或单个排程选用这些端点。上方已指派的端点始终包含在内。",
+    modelSelectableAssigned: "已在上方指派",
+    modelSelectableEmpty: "没有其他已启用且具备密钥的端点可提供。",
+    modelSelectable: "可选",
+    modelSelectableMore: "+{count}",
+    modelWarningScheduleInherited: "排程槽目前继承主要端点。",
     modelBackupDescription:
       "当此槽的端点超时、无法连接、返回任何非 2xx 状态码，或在任何输出到达读者之前返回不可用的响应时，立即改用备用端点。端点留空表示不设备用。",
     modelBackupNone: "不设备用",
@@ -584,7 +596,7 @@ export const core = {
     model: {
       title: "模型指派",
       lede:
-        "此账号使用的两个端点。主要端点用于代理对话；辅助端点用于摘要、记忆、摄取与视觉。两者都由管理员指派。",
+        "此账号使用的端点。主要端点用于代理对话；排程端点用于每日排程；辅助端点用于摘要、记忆、摄取与视觉。均由管理员指派。",
       loadReadingAria: "正在读取模型指派",
       loadErrorTitle: "模型指派没有响应。",
       primary: "主要",
@@ -619,6 +631,11 @@ export const core = {
       warningLongPromptStep:
         "超过模型的长提示词阈值后，每个令牌（包括缓存读取）的费用都会提高。",
       warningAuxInherited: "辅助槽目前继承主要端点。",
+      schedule: "排程",
+      selectableTitle: "你可选用的端点",
+      selectableHint: "在对话中可用“发送”旁的模型按钮选择，排程则在其设置中选择。",
+      selectableNone: "仅有已指派的端点。管理员可以提供更多。",
+      warningScheduleInherited: "排程槽目前继承主要端点。",
       degradedNoProvider:
         "主要端点已删除或无效。在指派新端点之前，聊天功能不可用。",
       degradedProviderInactive:
@@ -722,6 +739,7 @@ export const core = {
       "目前无法获取文件内容。文件可能仍在处理中，或已被移除。",
     agent_schedule_limit_reached: "最多只能保留 50 个排程。请先删除一个再新建。",
     agent_schedule_not_found: "这个排程已不存在，可能已在其他标签页删除。",
+    endpoint_not_selectable: "此账号无法使用这个端点。请从列出的模型中选择。",
     storage_unavailable: "文件存储服务目前不可用。请稍后再试。",
     not_found: "找不到请求的项目。",
     internal_error: "档案馆发生内部错误。请重试。",

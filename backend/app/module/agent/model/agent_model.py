@@ -82,6 +82,25 @@ class AgentConversationModel(Base):
     title: Mapped[str] = mapped_column(Text, nullable=False)
     provider: Mapped[str] = mapped_column(String(32), nullable=False)
     model: Mapped[str] = mapped_column(String(128), nullable=False)
+    # The endpoint this conversation chose, among the ones root lets its
+    # account select. NULL follows the slot: the schedule slot when a schedule
+    # owns the conversation, otherwise the primary. Deleting the endpoint sets
+    # it to NULL, so the conversation falls back to its slot.
+    chat_provider_config_id: Mapped[int | None] = mapped_column(
+        BigInteger,
+        ForeignKey(
+            "chat_provider_config.id",
+            ondelete="SET NULL",
+            name="fk_agent_conversation_chat_provider_config",
+        ),
+        nullable=True,
+    )
+
+    @property
+    def chat_endpoint_id(self) -> int | None:
+        """The chosen endpoint under its API name."""
+        return self.chat_provider_config_id
+
     provider_session_id: Mapped[UUID] = mapped_column(
         PostgresUUID(as_uuid=True),
         nullable=False,

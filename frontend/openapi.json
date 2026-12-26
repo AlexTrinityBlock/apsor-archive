@@ -534,6 +534,19 @@
         "additionalProperties": false,
         "description": "Create a transcript scope with one frozen system entry.",
         "properties": {
+          "chat_endpoint_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The AI endpoint this conversation uses, one of the account's selectable endpoints. Omitted follows the account's primary.",
+            "title": "Chat Endpoint Id"
+          },
           "locale": {
             "anyOf": [
               {
@@ -635,6 +648,17 @@
               }
             ],
             "title": "Background Activity At"
+          },
+          "chat_endpoint_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Endpoint Id"
           },
           "compaction_run_statuses": {
             "additionalProperties": {
@@ -864,8 +888,21 @@
       },
       "AgentConversationPatchSchema": {
         "additionalProperties": false,
-        "description": "Rename or archive a conversation; metadata only.",
+        "description": "Rename or archive a conversation, or choose its AI endpoint.",
         "properties": {
+          "chat_endpoint_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Choose one of the account's selectable endpoints; null follows the slot again (the schedule slot for a schedule's conversation, otherwise the primary). Omitted leaves the choice unchanged.",
+            "title": "Chat Endpoint Id"
+          },
           "status": {
             "anyOf": [
               {
@@ -924,6 +961,17 @@
               }
             ],
             "title": "Background Activity At"
+          },
+          "chat_endpoint_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Endpoint Id"
           },
           "created_at": {
             "format": "date-time",
@@ -1764,6 +1812,19 @@
             "title": "Auto Approve",
             "type": "array"
           },
+          "chat_endpoint_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The AI endpoint this schedule's conversation uses, one of the account's selectable endpoints. Omitted follows the account's schedule slot.",
+            "title": "Chat Endpoint Id"
+          },
           "enabled": {
             "default": true,
             "title": "Enabled",
@@ -1892,6 +1953,18 @@
             },
             "title": "Auto Approve",
             "type": "array"
+          },
+          "chat_endpoint_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The chosen AI endpoint; null follows the account's schedule slot.",
+            "title": "Chat Endpoint Id"
           },
           "conversation_id": {
             "anyOf": [
@@ -2192,6 +2265,18 @@
             "title": "Auto Approve",
             "type": "array"
           },
+          "chat_endpoint_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The chosen AI endpoint; null follows the account's schedule slot.",
+            "title": "Chat Endpoint Id"
+          },
           "conversation_id": {
             "anyOf": [
               {
@@ -2389,6 +2474,19 @@
               }
             ],
             "title": "Auto Approve"
+          },
+          "chat_endpoint_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Choose one of the account's selectable endpoints; null follows the account's schedule slot again. Omitted leaves the choice unchanged.",
+            "title": "Chat Endpoint Id"
           },
           "enabled": {
             "anyOf": [
@@ -10433,7 +10531,7 @@
         "type": "object"
       },
       "ModelAssignmentSchema": {
-        "description": "One account assignment: stored endpoint ids, resolution, warnings.\n\nThe ``*_provider_config_id`` fields are the stored endpoint ids (NULL is\nunassigned or inherited). ``aux_inherited`` / ``aux_backup_inherited``\nreport the inheritance. The ``effective_*`` fields are the endpoint values\nactually sent after inheritance (an omitted effort is ``None``).",
+        "description": "One account assignment: stored endpoint ids, resolution, warnings.\n\nThe ``*_provider_config_id`` fields are the stored endpoint ids (NULL is\nunassigned or inherited). ``aux_inherited`` / ``aux_backup_inherited`` and\n``schedule_inherited`` / ``schedule_backup_inherited`` report the\ninheritance. The ``effective_*`` fields are the endpoint values actually\nsent after inheritance (an omitted effort is ``None``).\n``granted_endpoint_ids`` are the stored per-conversation grants.",
         "properties": {
           "aux_backup_inherited": {
             "title": "Aux Backup Inherited",
@@ -10724,6 +10822,124 @@
             ],
             "title": "Effective Compaction Threshold Tokens"
           },
+          "effective_schedule_backup_effort": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Schedule Backup Effort"
+          },
+          "effective_schedule_backup_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Schedule Backup Model"
+          },
+          "effective_schedule_backup_provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Schedule Backup Provider"
+          },
+          "effective_schedule_effort": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Schedule Effort"
+          },
+          "effective_schedule_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Schedule Model"
+          },
+          "effective_schedule_provider": {
+            "title": "Effective Schedule Provider",
+            "type": "string"
+          },
+          "granted_endpoint_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Granted Endpoint Ids",
+            "type": "array"
+          },
+          "schedule_backup_inherited": {
+            "title": "Schedule Backup Inherited",
+            "type": "boolean"
+          },
+          "schedule_backup_provider_config_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schedule Backup Provider Config Id"
+          },
+          "schedule_backup_provider_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schedule Backup Provider Label"
+          },
+          "schedule_inherited": {
+            "title": "Schedule Inherited",
+            "type": "boolean"
+          },
+          "schedule_provider_config_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schedule Provider Config Id"
+          },
+          "schedule_provider_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schedule Provider Label"
+          },
           "source": {
             "enum": [
               "account",
@@ -10762,11 +10978,18 @@
           "aux_backup_provider_config_id",
           "aux_inherited",
           "aux_backup_inherited",
+          "schedule_provider_config_id",
+          "schedule_backup_provider_config_id",
+          "schedule_inherited",
+          "schedule_backup_inherited",
+          "granted_endpoint_ids",
           "chat_compaction_threshold_tokens",
           "chat_provider_label",
           "aux_provider_label",
           "chat_backup_provider_label",
           "aux_backup_provider_label",
+          "schedule_provider_label",
+          "schedule_backup_provider_label",
           "effective_chat_backup_model",
           "effective_chat_backup_provider",
           "effective_chat_backup_effort",
@@ -10779,6 +11002,12 @@
           "effective_aux_model",
           "effective_aux_provider",
           "effective_aux_effort",
+          "effective_schedule_model",
+          "effective_schedule_provider",
+          "effective_schedule_effort",
+          "effective_schedule_backup_model",
+          "effective_schedule_backup_provider",
+          "effective_schedule_backup_effort",
           "effective_compaction_threshold_tokens",
           "chat_tier",
           "aux_tier",
@@ -10794,7 +11023,7 @@
       },
       "ModelAssignmentUpdateSchema": {
         "additionalProperties": false,
-        "description": "Full replacement of one account's endpoint assignment.\n\nEvery slot is an AI endpoint row id and nothing else: the model and the\nreasoning effort are always the endpoint's own, so the request has no\nmodel, effort, or key field (sending one is ``400 invalid_request``).\n``chat_provider_config_id`` is required. A NULL\n``aux_provider_config_id`` makes the auxiliary slot inherit the primary\nendpoint; a NULL backup means \"no backup\", except that while the auxiliary\nslot inherits, a NULL ``aux_backup_provider_config_id`` inherits the\nprimary backup. ``compaction_threshold_tokens`` (the account's one\ntotal-context limit; NULL inherits the global value) matches the database\nCHECK.",
+        "description": "Full replacement of one account's endpoint assignment.\n\nEvery slot is an AI endpoint row id and nothing else: the model and the\nreasoning effort are always the endpoint's own, so the request has no\nmodel, effort, or key field (sending one is ``400 invalid_request``).\n``chat_provider_config_id`` is required. A NULL\n``aux_provider_config_id`` makes the auxiliary slot inherit the primary\nendpoint; a NULL backup means \"no backup\", except that while the auxiliary\nslot inherits, a NULL ``aux_backup_provider_config_id`` inherits the\nprimary backup. The schedule slot (the account's daily schedules and\ntheir conversations) inherits the same way: a NULL\n``schedule_provider_config_id`` is the primary endpoint and, while it is,\na NULL ``schedule_backup_provider_config_id`` is the primary backup.\n``granted_endpoint_ids`` lists the extra endpoints the account may choose\nfor one conversation (endpoints already in one of its slots need no\ngrant); the list replaces every stored grant. ``compaction_threshold_tokens``\n(the account's one total-context limit; NULL inherits the global value)\nmatches the database CHECK.",
         "properties": {
           "aux_backup_provider_config_id": {
             "anyOf": [
@@ -10849,6 +11078,38 @@
               }
             ],
             "title": "Compaction Threshold Tokens"
+          },
+          "granted_endpoint_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "maxItems": 50,
+            "title": "Granted Endpoint Ids",
+            "type": "array"
+          },
+          "schedule_backup_provider_config_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schedule Backup Provider Config Id"
+          },
+          "schedule_provider_config_id": {
+            "anyOf": [
+              {
+                "exclusiveMinimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schedule Provider Config Id"
           }
         },
         "required": [
@@ -10996,6 +11257,505 @@
           "cache_read"
         ],
         "title": "ModelPricingSchema",
+        "type": "object"
+      },
+      "MyModelAssignmentSchema": {
+        "description": "The caller's own assignment plus the endpoints it may choose.\n\n``selectable_endpoints`` holds every granted endpoint and every endpoint\nassigned to one of the account's slots that is usable right now (active,\nnot ``none``, keyed, with a model), ordered by label.",
+        "properties": {
+          "aux_backup_inherited": {
+            "title": "Aux Backup Inherited",
+            "type": "boolean"
+          },
+          "aux_backup_provider_config_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Aux Backup Provider Config Id"
+          },
+          "aux_backup_provider_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Aux Backup Provider Label"
+          },
+          "aux_inherited": {
+            "title": "Aux Inherited",
+            "type": "boolean"
+          },
+          "aux_pricing": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelPricingSchema"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "aux_provider_config_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Aux Provider Config Id"
+          },
+          "aux_provider_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Aux Provider Label"
+          },
+          "aux_tier": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Aux Tier"
+          },
+          "chat_backup_provider_config_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Backup Provider Config Id"
+          },
+          "chat_backup_provider_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Backup Provider Label"
+          },
+          "chat_compaction_threshold_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Compaction Threshold Tokens"
+          },
+          "chat_pricing": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ModelPricingSchema"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "chat_provider_config_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Provider Config Id"
+          },
+          "chat_provider_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Provider Label"
+          },
+          "chat_tier": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Tier"
+          },
+          "degraded_reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Degraded Reason"
+          },
+          "effective_aux_backup_effort": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Aux Backup Effort"
+          },
+          "effective_aux_backup_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Aux Backup Model"
+          },
+          "effective_aux_backup_provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Aux Backup Provider"
+          },
+          "effective_aux_effort": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Aux Effort"
+          },
+          "effective_aux_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Aux Model"
+          },
+          "effective_aux_provider": {
+            "title": "Effective Aux Provider",
+            "type": "string"
+          },
+          "effective_chat_backup_effort": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Chat Backup Effort"
+          },
+          "effective_chat_backup_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Chat Backup Model"
+          },
+          "effective_chat_backup_provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Chat Backup Provider"
+          },
+          "effective_chat_effort": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Chat Effort"
+          },
+          "effective_chat_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Chat Model"
+          },
+          "effective_chat_provider": {
+            "title": "Effective Chat Provider",
+            "type": "string"
+          },
+          "effective_compaction_threshold_tokens": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Compaction Threshold Tokens"
+          },
+          "effective_schedule_backup_effort": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Schedule Backup Effort"
+          },
+          "effective_schedule_backup_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Schedule Backup Model"
+          },
+          "effective_schedule_backup_provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Schedule Backup Provider"
+          },
+          "effective_schedule_effort": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Schedule Effort"
+          },
+          "effective_schedule_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Schedule Model"
+          },
+          "effective_schedule_provider": {
+            "title": "Effective Schedule Provider",
+            "type": "string"
+          },
+          "granted_endpoint_ids": {
+            "items": {
+              "type": "integer"
+            },
+            "title": "Granted Endpoint Ids",
+            "type": "array"
+          },
+          "schedule_backup_inherited": {
+            "title": "Schedule Backup Inherited",
+            "type": "boolean"
+          },
+          "schedule_backup_provider_config_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schedule Backup Provider Config Id"
+          },
+          "schedule_backup_provider_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schedule Backup Provider Label"
+          },
+          "schedule_inherited": {
+            "title": "Schedule Inherited",
+            "type": "boolean"
+          },
+          "schedule_provider_config_id": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schedule Provider Config Id"
+          },
+          "schedule_provider_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schedule Provider Label"
+          },
+          "selectable_endpoints": {
+            "items": {
+              "$ref": "#/components/schemas/SelectableEndpointSchema"
+            },
+            "title": "Selectable Endpoints",
+            "type": "array"
+          },
+          "source": {
+            "enum": [
+              "account",
+              "unassigned"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "integer"
+          },
+          "username": {
+            "title": "Username",
+            "type": "string"
+          },
+          "warnings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Warnings",
+            "type": "array"
+          }
+        },
+        "required": [
+          "user_id",
+          "username",
+          "chat_provider_config_id",
+          "aux_provider_config_id",
+          "chat_backup_provider_config_id",
+          "aux_backup_provider_config_id",
+          "aux_inherited",
+          "aux_backup_inherited",
+          "schedule_provider_config_id",
+          "schedule_backup_provider_config_id",
+          "schedule_inherited",
+          "schedule_backup_inherited",
+          "granted_endpoint_ids",
+          "chat_compaction_threshold_tokens",
+          "chat_provider_label",
+          "aux_provider_label",
+          "chat_backup_provider_label",
+          "aux_backup_provider_label",
+          "schedule_provider_label",
+          "schedule_backup_provider_label",
+          "effective_chat_backup_model",
+          "effective_chat_backup_provider",
+          "effective_chat_backup_effort",
+          "effective_aux_backup_model",
+          "effective_aux_backup_provider",
+          "effective_aux_backup_effort",
+          "effective_chat_model",
+          "effective_chat_provider",
+          "effective_chat_effort",
+          "effective_aux_model",
+          "effective_aux_provider",
+          "effective_aux_effort",
+          "effective_schedule_model",
+          "effective_schedule_provider",
+          "effective_schedule_effort",
+          "effective_schedule_backup_model",
+          "effective_schedule_backup_provider",
+          "effective_schedule_backup_effort",
+          "effective_compaction_threshold_tokens",
+          "chat_tier",
+          "aux_tier",
+          "chat_pricing",
+          "aux_pricing",
+          "source",
+          "degraded_reason",
+          "warnings",
+          "updated_at",
+          "selectable_endpoints"
+        ],
+        "title": "MyModelAssignmentSchema",
         "type": "object"
       },
       "PathFileSchema": {
@@ -12386,6 +13146,30 @@
           "terms"
         ],
         "title": "SearchStatsSchema",
+        "type": "object"
+      },
+      "SelectableEndpointSchema": {
+        "description": "One endpoint the caller may choose for a conversation; no key or URL.",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "model": {
+            "title": "Model",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "model"
+        ],
+        "title": "SelectableEndpointSchema",
         "type": "object"
       },
       "SetupSchema": {
@@ -25271,14 +26055,14 @@
     },
     "/api/v1/model-assignments/me": {
       "get": {
-        "description": "Return the caller's own read-only assignment view.",
+        "description": "Return the caller's own assignment view and the endpoints it may choose.",
         "operationId": "getMyModelAssignment",
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ModelAssignmentSchema"
+                  "$ref": "#/components/schemas/MyModelAssignmentSchema"
                 }
               }
             },
@@ -25293,7 +26077,7 @@
     },
     "/api/v1/model-assignments/{user_id}": {
       "delete": {
-        "description": "Clear both assignments, leaving the account unassigned.",
+        "description": "Clear every slot, backup, and grant, leaving the account unassigned.",
         "operationId": "resetModelAssignment",
         "parameters": [
           {

@@ -15,9 +15,15 @@
  * ``aux_provider_config_id`` makes the auxiliary slot inherit the primary
  * endpoint; a NULL backup means "no backup", except that while the auxiliary
  * slot inherits, a NULL ``aux_backup_provider_config_id`` inherits the
- * primary backup. ``compaction_threshold_tokens`` (the account's one
- * total-context limit; NULL inherits the global value) matches the database
- * CHECK.
+ * primary backup. The schedule slot (the account's daily schedules and
+ * their conversations) inherits the same way: a NULL
+ * ``schedule_provider_config_id`` is the primary endpoint and, while it is,
+ * a NULL ``schedule_backup_provider_config_id`` is the primary backup.
+ * ``granted_endpoint_ids`` lists the extra endpoints the account may choose
+ * for one conversation (endpoints already in one of its slots need no
+ * grant); the list replaces every stored grant. ``compaction_threshold_tokens``
+ * (the account's one total-context limit; NULL inherits the global value)
+ * matches the database CHECK.
  */
 export interface ModelAssignmentUpdateSchema {
   aux_backup_provider_config_id?: number | null;
@@ -26,4 +32,8 @@ export interface ModelAssignmentUpdateSchema {
   /** @exclusiveMinimum 0 */
   chat_provider_config_id: number;
   compaction_threshold_tokens?: number | null;
+  /** @maxItems 50 */
+  granted_endpoint_ids?: number[];
+  schedule_backup_provider_config_id?: number | null;
+  schedule_provider_config_id?: number | null;
 }

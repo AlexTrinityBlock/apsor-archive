@@ -15,6 +15,8 @@ import type { AgentScheduleRunSchema } from './agentScheduleRunSchema';
 export interface AgentScheduleDetailSchema {
   /** The Google actions this schedule's runs take without an approval card. */
   auto_approve: AgentScheduleDetailSchemaAutoApproveItem[];
+  /** The chosen AI endpoint; null follows the account's schedule slot. */
+  chat_endpoint_id?: number | null;
   /** The schedule's conversation; null until it first runs. */
   conversation_id: number | null;
   created_at: string;

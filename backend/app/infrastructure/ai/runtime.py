@@ -68,18 +68,16 @@ class AiRuntime:
         self.web_fetch_client: WebClientProtocol = builder.build_web_client(
             self._default_web(CAPABILITY_WEB_FETCH)
         )
-        self.chat_config = self._default_chat()
-        self.embedding_config = self._default_embedding()
+        self.chat_config = self._unconfigured(CAPABILITY_CHAT)
+        self.embedding_config = self._unconfigured(CAPABILITY_EMBEDDING)
         self.web_search_config = self._default_web(CAPABILITY_WEB_SEARCH)
         self.web_fetch_config = self._default_web(CAPABILITY_WEB_FETCH)
-        # Seed the chains from the environment/default snapshot so the first
-        # database reload reports "unchanged" when the database is empty.
-        self.chat_chain: tuple[ProviderConfig, ...] = (
-            (self.chat_config,) if self.chat_config.enabled else ()
-        )
-        self.embedding_chain: tuple[ProviderConfig, ...] = (
-            (self.embedding_config,) if self.embedding_config.enabled else ()
-        )
+        # Seed the chains from the empty-database snapshot so the first
+        # database reload reports "unchanged" when the database is empty. Chat
+        # and embedding stay empty until a row is active; only the web
+        # capabilities have an environment fallback.
+        self.chat_chain: tuple[ProviderConfig, ...] = ()
+        self.embedding_chain: tuple[ProviderConfig, ...] = ()
         self.web_search_chain: tuple[ProviderConfig, ...] = (
             (self.web_search_config,) if self.web_search_config.enabled else ()
         )
@@ -91,34 +89,23 @@ class AiRuntime:
         # comparison below reliable.
         self._reload_lock = asyncio.Lock()
 
-    def _default_chat(self) -> ProviderConfig:
-        key = self.defaults.chat_api_key
-        provider = self.defaults.chat_provider
-        return ProviderConfig(
-            capability=CAPABILITY_CHAT,
-            provider=provider,
-            label=provider,
-            model=self.defaults.chat_model,
-            base_url=self.defaults.chat_base_url,
-            api_key=key,
-            dimension=None,
-            enabled=provider != "none" and bool(key),
-            source="environment" if key else "default",
-        )
+    @staticmethod
+    def _unconfigured(capability: ProviderCapability) -> ProviderConfig:
+        """The disabled placeholder a capability shows while no row is active.
 
-    def _default_embedding(self) -> ProviderConfig:
-        provider = self.defaults.embedding_provider
-        key = self.defaults.embedding_api_key
+        Chat and embedding models are chosen only on database rows, so with no
+        active row there is nothing to call: no environment model is consulted.
+        """
         return ProviderConfig(
-            capability=CAPABILITY_EMBEDDING,
-            provider=provider,
-            label=provider,
-            model=self.defaults.embedding_model,
-            base_url=self.defaults.embedding_base_url,
-            api_key=key,
-            dimension=self.defaults.embedding_dimension,
-            enabled=provider != "none",
-            source="default" if provider in {"hashing", "none"} else "environment",
+            capability=capability,
+            provider="none",
+            label="none",
+            model=None,
+            base_url=None,
+            api_key=None,
+            dimension=None,
+            enabled=False,
+            source="default",
         )
 
     def _default_web(self, capability: ProviderCapability) -> ProviderConfig:
@@ -226,9 +213,10 @@ class AiRuntime:
 
         Each table may contain several active rows. They are loaded in
         ``(priority, id)`` order, so index 0 is the primary and later entries are
-        backups. With no active rows, the environment/default configuration is
-        used only when it is enabled; otherwise the chain stays empty and the
-        runtime exposes the disabled/null clients as before.
+        backups. With no active chat or embedding row the chain stays empty and
+        the runtime exposes the disabled/null clients: models come only from
+        rows. A web capability with no active row uses its environment fallback
+        when one is enabled.
 
         ``announce`` is true for startup and for the root write path, which
         should always log the loaded snapshot. The worker's routine
@@ -241,8 +229,8 @@ class AiRuntime:
         async with self._reload_lock:
             previous = self._snapshot()
             defaults: dict[ProviderCapability, ProviderConfig] = {
-                CAPABILITY_CHAT: self._default_chat(),
-                CAPABILITY_EMBEDDING: self._default_embedding(),
+                CAPABILITY_CHAT: self._unconfigured(CAPABILITY_CHAT),
+                CAPABILITY_EMBEDDING: self._unconfigured(CAPABILITY_EMBEDDING),
                 CAPABILITY_WEB_SEARCH: self._default_web(CAPABILITY_WEB_SEARCH),
                 CAPABILITY_WEB_FETCH: self._default_web(CAPABILITY_WEB_FETCH),
             }

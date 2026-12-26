@@ -125,6 +125,20 @@ export const chat = {
     stopHint: "Esc to stop",
     charCount: "{count} / {max} characters",
   },
+  model: {
+    triggerAria: "Model for this conversation: {label}",
+    menuLabel: "Choose a model",
+    default: "Default",
+    defaultWith: "Default · {label}",
+    unavailable: "{label} (unavailable)",
+    unavailableHint:
+      "This endpoint is no longer available to you. Replies use the default until you choose another.",
+    changed: "Model changed to {label}. It applies from your next message.",
+    saveError: "The model could not be changed.",
+    loadError: "Models could not be read.",
+    lockedRunning: "You can change the model when this reply finishes.",
+    lockedArchived: "An archived conversation keeps its model.",
+  },
   leaveGuard: {
     title: "Leave while the answer is still streaming?",
     body: "Leaving now stops this run. Entries already written stay in the transcript.",

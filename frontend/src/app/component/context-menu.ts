@@ -48,6 +48,46 @@ export function clampMenuPosition(
   return { left, top };
 }
 
+/** The parts of a `DOMRect` an anchored menu reads. */
+export interface AnchorRect {
+  readonly left: number;
+  readonly top: number;
+  readonly bottom: number;
+}
+
+/** Gap between an anchored menu and its trigger. */
+export const ANCHOR_GAP = 4;
+
+/**
+ * Place a menu of `width`×`height` against a trigger rect: left-aligned below
+ * it, flipped above it when there is no room below, and clamped inside the
+ * viewport margin.
+ */
+export function anchorMenuPosition(
+  rect: AnchorRect,
+  width: number,
+  height: number,
+  viewportWidth: number,
+  viewportHeight: number,
+  margin: number = VIEWPORT_MARGIN,
+): MenuPlacement {
+  let left = rect.left;
+  if (left + width > viewportWidth - margin) {
+    left = viewportWidth - margin - width;
+  }
+  if (left < margin) {
+    left = margin;
+  }
+  let top = rect.bottom + ANCHOR_GAP;
+  if (top + height > viewportHeight - margin) {
+    top = rect.top - ANCHOR_GAP - height;
+  }
+  if (top < margin) {
+    top = margin;
+  }
+  return { left, top };
+}
+
 /** Keys the menu handles for focus movement. */
 export type MenuNavigationKey = "ArrowDown" | "ArrowUp" | "Home" | "End";
 

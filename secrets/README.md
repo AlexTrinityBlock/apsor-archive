@@ -13,9 +13,10 @@ There are two secret locations:
   key pair.
 - `.secrets/` holds application env files that the API and worker read
   themselves: `deepseek.env`, `anthropic.env`, `openai.env`, `gemini.env`, `r2.env`,
-  `s3.env`, and the optional `exa.env`. `openai.env` can also carry the external embedding
-  API (`APSOR_EMBEDDING_PROVIDER`, `_BASE_URL`, `_MODEL`, `_DIMENSION`, `_API_KEY`)
-  when `docker-compose.embedding-external.yml` is used. Compose mounts `.secrets/` read-only, so these
+  `s3.env`, and the optional `exa.env`. `openai.env` can also carry the key of an external embedding
+  API (`APSOR_EMBEDDING_API_KEY`) that a Settings embedding row (which holds the
+  endpoint, model, and dimension) uses when it stores no key of its own, as with
+  `docker-compose.embedding-external.yml`. Compose mounts `.secrets/` read-only, so these
   values never become container environment variables.
 
 The contents of both directories are gitignored (this README is the tracked
@@ -128,11 +129,12 @@ sudo chgrp 10001 .secrets/anthropic.env
 chmod 640 .secrets/anthropic.env
 ```
 
-`APSOR_ANTHROPIC_BASE_URL`, `APSOR_ANTHROPIC_MODEL`,
+`APSOR_ANTHROPIC_BASE_URL`,
 `APSOR_ANTHROPIC_TIMEOUT_SECONDS`, `APSOR_ANTHROPIC_MAX_TOKENS`, and
 `APSOR_ANTHROPIC_VERSION` are non-secret deployment defaults; set them in the
 untracked `.env` if needed. `.env.example` documents the names with placeholders
-only. A DeepSeek Anthropic-compatible origin can be set as a row's `base_url`;
+only. Model names are never environment settings: they live on the provider
+rows in Settings. A DeepSeek Anthropic-compatible origin can be set as a row's `base_url`;
 it is not a provider default. Do not put the key in `.env`, a URL, or a log line.
 
 ## OpenAI GPT chat (optional)
@@ -146,7 +148,7 @@ OPENAI_API_KEY=...
 ```
 
 An `openai` row never receives the DeepSeek or Anthropic key, and a database key
-on the row wins. `APSOR_OPENAI_BASE_URL`, `APSOR_OPENAI_CHAT_MODEL`,
+on the row wins. `APSOR_OPENAI_BASE_URL`,
 `APSOR_OPENAI_TIMEOUT_SECONDS`, and `APSOR_OPENAI_MAX_TOKENS` are non-secret
 defaults for the untracked `.env`.
 
@@ -168,7 +170,7 @@ sudo chgrp 10001 .secrets/gemini.env
 chmod 640 .secrets/gemini.env
 ```
 
-`APSOR_GEMINI_BASE_URL`, `APSOR_GEMINI_MODEL`, `APSOR_GEMINI_TIMEOUT_SECONDS`,
+`APSOR_GEMINI_BASE_URL`, `APSOR_GEMINI_TIMEOUT_SECONDS`,
 and `APSOR_GEMINI_MAX_TOKENS` are non-secret deployment defaults for the
 untracked `.env`. The key and base URL are always passed to the SDK
 explicitly, and the SDK's own `GOOGLE_GENAI_*` and `GOOGLE_GEMINI_BASE_URL`

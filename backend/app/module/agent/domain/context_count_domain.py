@@ -56,6 +56,18 @@ class AnsweringEndpoint:
     endpoint: str
     model: str
 
+    @property
+    def provider(self) -> str | None:
+        """The provider kind named in the chain entry name, if it names one.
+
+        Entry names end in ``:row=<id>:<provider>``; anything else (a test
+        fake, an older entry) names no provider.
+        """
+        head, _, provider = self.endpoint.rpartition(":")
+        if ":row=" not in f":{head}" or not provider or provider == "None":
+            return None
+        return provider
+
     def to_data(self) -> dict[str, str]:
         """Return the copy stored under ``data.served_by``."""
         return {"endpoint": self.endpoint, "model": self.model}

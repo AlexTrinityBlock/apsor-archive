@@ -7,6 +7,7 @@ import {
   type ClipboardEvent,
   type FormEvent,
   type KeyboardEvent,
+  type ReactNode,
   type Ref,
 } from "react";
 
@@ -57,6 +58,8 @@ interface ChatComposerProps {
   readonly disabled?: boolean;
   readonly blockReason?: ComposerBlockReason;
   readonly onStop: () => void;
+  /** The model picker, rendered first in the action row; the composer knows nothing of models. */
+  readonly modelPicker?: ReactNode;
 }
 
 const MAX_HEIGHT = 220;
@@ -195,6 +198,7 @@ export function ChatComposer({
   disabled = false,
   blockReason = null,
   onStop,
+  modelPicker = null,
 }: ChatComposerProps) {
   const inputId = useId();
   const hintId = useId();
@@ -399,6 +403,7 @@ export function ChatComposer({
           </span>
 
           <div className="chat-composer__actions">
+            {modelPicker}
             <button
               type="button"
               className="chat-icon-btn"

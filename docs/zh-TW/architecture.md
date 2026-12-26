@@ -148,7 +148,7 @@ Apsor Archive 是為家庭或小型團隊打造的私人記憶之家。你放入
 所以執行 `docker compose up -d --build` 就夠了。
 
 **較強的本機模型。** 把 a8m 覆寫檔加入 `.env` 的 `COMPOSE_FILE`，即可換成 `bekko-embedding-v1-a8m`
-（384 維、以官方 sentence-transformers 函式庫的 OpenVINO CPU 後端執行、閒置約 1 GiB 記憶體、處理長分塊後峰值約 2.5 GiB、重新嵌入時每秒約 10 個分塊）：
+（384 維、以官方 sentence-transformers 函式庫的 OpenVINO CPU 後端執行、閒置約 1 GiB 記憶體、處理長分塊後峰值約 2.5 GiB、重新嵌入時每秒約 10 個分塊）。覆寫檔只替換容器；之後請以 root 身分在設定把內建的嵌入列改成 `bekko-embedding-v1-a8m` 與維度 384，檔案庫會自動重新嵌入：
 
 ```bash
 COMPOSE_FILE=docker-compose.yml:docker-compose.embedding-a8m.yml
@@ -156,16 +156,12 @@ docker compose up -d --build
 ```
 
 **外部的 OpenAI 相容嵌入 API。** 把 `docker-compose.embedding-external.yml` 加入 `COMPOSE_FILE`，
-即可停止本機服務並移除它的預設值，然後在設定 -> 供應商登錄 -> 嵌入中設定該 API（建議使用；金鑰會加密儲存），
-或寫在以唯讀方式掛載的 `.secrets/openai.env`。根目錄 `.env` 中的 `APSOR_EMBEDDING_*` 不會傳進容器。
+即可停止本機服務並關閉內建資料列的新增，然後在設定 -> 供應商登錄 -> 嵌入中把該 API 加成一列（端點、模型與維度；金鑰會加密儲存，
+也可以留在以唯讀方式掛載的 `.secrets/openai.env`）。模型絕不由環境變數指定，根目錄 `.env` 中的 `APSOR_EMBEDDING_API_KEY` 不會傳進容器。
 
 ```bash
 mkdir -p .secrets
 cat > .secrets/openai.env <<'EOF'
-APSOR_EMBEDDING_PROVIDER=openai
-APSOR_EMBEDDING_BASE_URL=https://api.openai.com/v1
-APSOR_EMBEDDING_MODEL=text-embedding-3-small
-APSOR_EMBEDDING_DIMENSION=1536
 APSOR_EMBEDDING_API_KEY=sk-...
 EOF
 chmod 755 .secrets
@@ -173,14 +169,14 @@ sudo chgrp 10001 .secrets/openai.env
 chmod 640 .secrets/openai.env
 ```
 
-在設定好 API 之前，搜尋不會有任何結果，上傳的檔案也會等待嵌入。在設定頁選的供應商一律優先於 Compose 預設值。
+在設定好 API 之前，搜尋不會有任何結果，上傳的檔案也會等待嵌入。沒有任何使用中的嵌入資料列時，啟動會為內建的本機服務新增一列，所以外部 API 是你在設定中加入的一列。
 細節請見[設定](./configuration.md#選擇嵌入模型)。
 
 嵌入模型變更後，worker 會自行重新嵌入現有分塊，然後重建向量索引；期間搜尋持續可用，涵蓋已重新嵌入的分塊。見[背景工作](./background-work.md#411-向量維護)。
 
 ### 什麼是帶符號雜湊嵌入器
 
-它是程式碼中離線的預設值，只作為薄弱的備援保留，**不建議使用**。它是一個確定性的特徵雜湊向量化器，不是訓練過的神經網路模型。每個詞元（CJK 雙字組、拉丁詞彙或拉丁三字元序列）都會以 BLAKE2b 雜湊到 384 個桶之一。雜湊摘要的一個位元會成為正負號，因此碰撞會部分抵消，而不是總是疊加在一起。桶值會累積，向量則會進行 L2 正規化。
+它是你可以在資料列上選擇的離線嵌入器，只作為薄弱的選項保留，**不建議使用**。它是一個確定性的特徵雜湊向量化器，不是訓練過的神經網路模型。每個詞元（CJK 雙字組、拉丁詞彙或拉丁三字元序列）都會以 BLAKE2b 雜湊到 384 個桶之一。雜湊摘要的一個位元會成為正負號，因此碰撞會部分抵消，而不是總是疊加在一起。桶值會累積，向量則會進行 L2 正規化。
 
 ```text
 token -> BLAKE2b -> bucket 0..383 + sign(+1/-1) -> accumulate -> normalize

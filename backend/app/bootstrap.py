@@ -71,6 +71,7 @@ from app.module.knowledge.dependencies import (
     ingest_runtime_defaults,
     load_ingest_runtime_config,
     reload_ai_runtime,
+    seed_bundled_embedding,
 )
 from app.module.knowledge.service.chunk_range_backfill import ChunkRangeBackfill
 from app.module.knowledge.service.embedding_backfill import EmbeddingBackfill
@@ -140,6 +141,8 @@ async def open_process_state(state: State, settings: Settings) -> None:
         defaults=provider_defaults_from_settings(settings),
         reporter=notice_service.report,
     )
+    if settings.embedding_seed_enabled:
+        await _seed_bundled_embedding(state)
     await reload_ai_runtime(runtime, state.db.session_factory)
     state.secret_cipher = cipher
     state.ai_runtime = runtime
@@ -148,6 +151,20 @@ async def open_process_state(state: State, settings: Settings) -> None:
     state.code_sandbox = build_code_sandbox(settings)
     await state.code_sandbox.open()
     await _seed_companion_world(state)
+
+
+async def _seed_bundled_embedding(state: State) -> None:
+    """Add the bundled local embedding row when no embedding row is active.
+
+    Models come only from provider rows, so a fresh install needs this row to
+    search. The API and the worker both reach this; the knowledge slice
+    serializes them with an advisory lock. A failure is logged and the archive
+    starts without embeddings until root adds a row in Settings.
+    """
+    try:
+        await seed_bundled_embedding(state.db.session_factory)
+    except Exception:
+        logger.exception("bundled embedding seed failed; add an embedding row in Settings")
 
 
 async def _initialize_root_account(state: State, settings: Settings) -> None:

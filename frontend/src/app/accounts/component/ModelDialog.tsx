@@ -10,19 +10,22 @@ import type {
   ModelAssignmentUpdateSchema,
 } from "../../generated-apis-types/schemas";
 import { useI18n, type TranslationKey } from "../../i18n";
+import {
+  assignedIds,
+  assignmentPayload,
+  CONNECTIONS,
+  inheritsFrom,
+  INFORMATIONAL_WARNINGS,
+  initialSelection,
+  MAX_GRANTED_ENDPOINTS,
+  selectableRows,
+  storedLabel,
+  type Connection,
+  type Selection,
+} from "../model-assignment";
 import { AccountDialog } from "./AccountDialog";
 import "../accounts.css";
 
-/** The four endpoint pickers, in the order they are shown. */
-type Connection = "primary" | "auxiliary" | "primaryBackup" | "auxiliaryBackup";
-type Selection = Readonly<Record<Connection, string>>;
-
-const CONNECTIONS: readonly Connection[] = [
-  "primary",
-  "primaryBackup",
-  "auxiliary",
-  "auxiliaryBackup",
-];
 
 const THRESHOLD_MIN = 1_000;
 const THRESHOLD_MAX = 1_000_000;
@@ -33,6 +36,7 @@ const WARNING_KEYS: Readonly<Record<string, TranslationKey>> = {
   threshold_above_window: "core.accounts.modelWarningThresholdAboveWindow",
   long_prompt_step: "core.accounts.modelWarningLongPromptStep",
   aux_inherited_from_primary: "core.accounts.modelWarningAuxInherited",
+  schedule_inherited_from_primary: "core.accounts.modelWarningScheduleInherited",
   backup_unusable: "core.accounts.modelWarningBackupUnusable",
 };
 
@@ -58,6 +62,16 @@ const CONNECTION_COPY: Readonly<
   },
   primaryBackup: {
     title: "core.accounts.modelBackupTitlePrimary",
+    description: "core.accounts.modelBackupDescription",
+    empty: "core.accounts.modelBackupNone",
+  },
+  schedule: {
+    title: "core.accounts.modelSlotScheduleTitle",
+    description: "core.accounts.modelSlotScheduleDescription",
+    empty: "core.accounts.modelAuxSameAsPrimary",
+  },
+  scheduleBackup: {
+    title: "core.accounts.modelBackupTitleSchedule",
     description: "core.accounts.modelBackupDescription",
     empty: "core.accounts.modelBackupNone",
   },
@@ -107,37 +121,6 @@ function parseBudget(thresholdText: string): BudgetParse {
 
 function idText(value: number | null): string {
   return value === null ? "" : String(value);
-}
-
-function idOrNull(value: string): number | null {
-  return value.length > 0 ? Number(value) : null;
-}
-
-/** The stored endpoint ids; an inherited slot is stored as NULL ("" here). */
-function initialSelection(assignment: ModelAssignmentSchema): Selection {
-  return {
-    primary: idText(assignment.chat_provider_config_id),
-    auxiliary: idText(assignment.aux_provider_config_id),
-    primaryBackup: idText(assignment.chat_backup_provider_config_id),
-    auxiliaryBackup: idText(assignment.aux_backup_provider_config_id),
-  };
-}
-
-/** The label a stored endpoint keeps after it left the usable list. */
-function storedLabel(
-  assignment: ModelAssignmentSchema,
-  connection: Connection,
-): string | null {
-  switch (connection) {
-    case "primary":
-      return assignment.chat_provider_label;
-    case "auxiliary":
-      return assignment.aux_provider_label;
-    case "primaryBackup":
-      return assignment.chat_backup_provider_label;
-    case "auxiliaryBackup":
-      return assignment.aux_backup_provider_label;
-  }
 }
 
 function endpointLabel(endpoint: ChatEndpointSchema): string {
@@ -316,14 +299,14 @@ function AssignmentNotices({
         </p>
       ) : null}
       {assignment.warnings.some(
-        (warning) => warning !== "aux_inherited_from_primary",
+        (warning) => !INFORMATIONAL_WARNINGS.has(warning),
       ) ? (
         <ul
           className="accounts-model__warnings"
           aria-label={t("core.accounts.modelWarningsTitle")}
         >
           {assignment.warnings
-            .filter((warning) => warning !== "aux_inherited_from_primary")
+            .filter((warning) => !INFORMATIONAL_WARNINGS.has(warning))
             .map((warning) => (
               <li key={warning}>
                 {WARNING_KEYS[warning] ? t(WARNING_KEYS[warning]) : warning}
@@ -332,6 +315,101 @@ function AssignmentNotices({
         </ul>
       ) : null}
     </>
+  );
+}
+
+interface SelectableSectionProps {
+  readonly idPrefix: string;
+  readonly name: string;
+  readonly endpoints: readonly ChatEndpointSchema[];
+  readonly allEndpoints: readonly ChatEndpointSchema[];
+  readonly granted: ReadonlySet<number>;
+  readonly storedGrants: readonly number[];
+  readonly selection: Selection;
+  readonly disabled: boolean;
+  readonly onToggle: (id: number, checked: boolean) => void;
+}
+
+/**
+ * The extra endpoints the account may choose for one conversation or one
+ * schedule. Endpoints in a slot above are always included, so they show
+ * checked and locked; a stored grant that is no longer usable can only be
+ * unchecked.
+ */
+function SelectableSection({
+  idPrefix,
+  name,
+  endpoints,
+  allEndpoints,
+  granted,
+  storedGrants,
+  selection,
+  disabled,
+  onToggle,
+}: SelectableSectionProps) {
+  const { t } = useI18n();
+  const rows = selectableRows(endpoints, granted, storedGrants, selection);
+  const assigned = assignedIds(selection);
+  const extraUsable = endpoints.filter((endpoint) => !assigned.has(endpoint.id));
+  const grantCount = [...granted].filter((id) => !assigned.has(id)).length;
+  const full = grantCount >= MAX_GRANTED_ENDPOINTS;
+  return (
+    <fieldset className="accounts-model__selectable">
+      <legend className="accounts-model__slot-title">
+        {t("core.accounts.modelSelectableTitle")}
+      </legend>
+      <p className="accounts-model__slot-description">
+        {t("core.accounts.modelSelectableDescription", { name })}
+      </p>
+      {extraUsable.length === 0 ? (
+        <small className="field-help">{t("core.accounts.modelSelectableEmpty")}</small>
+      ) : null}
+      <ul className="accounts-model__selectable-list">
+        {rows.map((row) => {
+          const inputId = `${idPrefix}-selectable-${row.id}`;
+          const known =
+            row.endpoint ?? allEndpoints.find((item) => item.id === row.id);
+          const label = row.endpoint
+            ? endpointLabel(row.endpoint)
+            : t("core.accounts.modelEndpointUnavailable", {
+                label: known?.label ?? `#${row.id}`,
+              });
+          return (
+            <li key={row.id}>
+              <label className="accounts-model__selectable-row" htmlFor={inputId}>
+                <input
+                  id={inputId}
+                  type="checkbox"
+                  checked={row.checked}
+                  disabled={
+                    disabled || row.assigned || (!row.checked && full)
+                  }
+                  onChange={(event) => onToggle(row.id, event.target.checked)}
+                />
+                <span className="accounts-model__selectable-text">
+                  <span>{label}</span>
+                  {known?.model ? (
+                    <code className="accounts-model__selectable-model">
+                      {known.model}
+                    </code>
+                  ) : null}
+                </span>
+                {row.assigned ? (
+                  <span className="accounts-model__selectable-badge">
+                    {t("core.accounts.modelSelectableAssigned")}
+                  </span>
+                ) : null}
+              </label>
+              {row.unavailable ? (
+                <small className="accounts-model__advisory">
+                  {t("core.accounts.modelEndpointUnusable")}
+                </small>
+              ) : null}
+            </li>
+          );
+        })}
+      </ul>
+    </fieldset>
   );
 }
 
@@ -521,8 +599,9 @@ interface ModelDialogProps {
 }
 
 /**
- * Root editor for one account's endpoint assignment: a primary and an
- * auxiliary AI endpoint, each with an optional backup, and the context budget.
+ * Root editor for one account's endpoint assignment: a primary, a schedule,
+ * and an auxiliary AI endpoint, each with an optional backup, the extra
+ * endpoints the account may choose, and the context budget.
  *
  * The account stores endpoint row ids only. The model and reasoning effort are
  * always the endpoint's own and are shown here read-only. The server tests any
@@ -548,6 +627,9 @@ export function ModelDialog({
     idText(assignment.chat_compaction_threshold_tokens),
   );
   const [confirmingReset, setConfirmingReset] = useState(false);
+  const [granted, setGranted] = useState<ReadonlySet<number>>(
+    () => new Set(assignment.granted_endpoint_ids),
+  );
 
   const endpointsQuery = useListChatEndpoints({
     query: { retry: false, staleTime: 60_000 },
@@ -564,11 +646,15 @@ export function ModelDialog({
     value.length === 0
       ? undefined
       : allEndpoints.find((item) => String(item.id) === value);
-  const auxInherits = selection.auxiliary.length === 0;
-  const anyUnverified = CONNECTIONS.some((connection) => {
-    const endpoint = endpointOf(selection[connection]);
-    return endpoint !== undefined && !endpoint.verified_at;
-  });
+  const anyUnverified =
+    CONNECTIONS.some((connection) => {
+      const endpoint = endpointOf(selection[connection]);
+      return endpoint !== undefined && !endpoint.verified_at;
+    }) ||
+    [...granted].some((id) => {
+      const endpoint = allEndpoints.find((item) => item.id === id);
+      return endpoint !== undefined && !endpoint.verified_at;
+    });
 
   const saveBlock = resolveSaveBlock({
     endpointsReady,
@@ -585,32 +671,35 @@ export function ModelDialog({
   }
 
   const emptyLabel = (connection: Connection): string => {
-    if (connection === "auxiliaryBackup" && auxInherits) {
+    if (
+      (connection === "auxiliaryBackup" || connection === "scheduleBackup") &&
+      inheritsFrom(selection, connection) !== null
+    ) {
       return t("core.accounts.modelAuxBackupSameAsPrimary");
     }
     return t(CONNECTION_COPY[connection].empty);
   };
   const inheritedFrom = (connection: Connection): ChatEndpointSchema | undefined => {
-    if (connection === "auxiliary") {
-      return endpointOf(selection.primary);
-    }
-    if (connection === "auxiliaryBackup" && auxInherits) {
-      return endpointOf(selection.primaryBackup);
-    }
-    return undefined;
+    const source = inheritsFrom(selection, connection);
+    return source === null ? undefined : endpointOf(selection[source]);
   };
+
+  const toggleGrant = (id: number, checked: boolean) =>
+    setGranted((current) => {
+      const next = new Set(current);
+      if (checked) {
+        next.add(id);
+      } else {
+        next.delete(id);
+      }
+      return next;
+    });
 
   const submit = () => {
     if (!saveAllowed) {
       return;
     }
-    onSave({
-      chat_provider_config_id: Number(selection.primary),
-      aux_provider_config_id: idOrNull(selection.auxiliary),
-      chat_backup_provider_config_id: idOrNull(selection.primaryBackup),
-      aux_backup_provider_config_id: idOrNull(selection.auxiliaryBackup),
-      compaction_threshold_tokens: budget.threshold,
-    });
+    onSave(assignmentPayload(selection, budget.threshold, granted));
   };
 
   return (
@@ -692,6 +781,18 @@ export function ModelDialog({
           />
         ))}
       </div>
+
+      <SelectableSection
+        idPrefix={idPrefix}
+        name={name}
+        endpoints={endpoints}
+        allEndpoints={allEndpoints}
+        granted={granted}
+        storedGrants={assignment.granted_endpoint_ids}
+        selection={selection}
+        disabled={submitting || !endpointsReady}
+        onToggle={toggleGrant}
+      />
 
       {anyUnverified ? (
         <p className="accounts-model__advisory">

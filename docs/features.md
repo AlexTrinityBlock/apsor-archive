@@ -470,7 +470,8 @@ agent's own memories together with the read-only story memories, each marked
 embeddings and keywords; no provider call), `POST /api/v1/summaries`, `GET /api/v1/stats`,
 `GET /api/v1/health`, and `GET /api/v1/ai/status`. `ai/status` reports the
 deployment-global runtime for root diagnostics; it is not an account's model
-assignment.
+assignment. `health` reports `ai: missing` while no chat endpoint row is
+configured.
 
 ### Folder workspace
 
@@ -1424,6 +1425,9 @@ sending a follow-up email tomorrow morning. A one-time schedule switches itself
 off after its run. Times are in the schedule's time zone and follow
 daylight-saving changes. An account can keep up to 50 schedules.
 
+- A schedule can **choose a model** from the endpoints selectable for the
+  account; otherwise it uses the account's schedule slot. The choice is kept on
+  the schedule and shown on its conversation.
 - Each schedule writes into **its own conversation** in Chat, named after it.
   Every run adds a divider and the agent's reply and marks the conversation
   unread, even when nothing changed. You can reply there like in any chat.
@@ -1433,7 +1437,8 @@ daylight-saving changes. An account can keep up to 50 schedules.
 - **Mail and calendar opt-ins.** A schedule can be allowed to take each of
   five actions **without asking**, one checkbox each: send mail, move mail to
   the Trash, and add, change, or delete calendar events. All are off by
-  default, apply only to that schedule's own runs, and every such action is
+  default, apply only to that schedule's own runs and to runs you start by
+  typing in that schedule's conversation, and every such action is
   marked "ran without asking" in the conversation. Emails the agent reads could
   try to trick it, so tick only what you need.
 - **Ask the agent.** In any chat you can ask the agent to set up, change,
@@ -1998,18 +2003,22 @@ your chat turns, the Accounts cards, and the root user switcher show the
 avatar and fall back to initials.
 
 Each card also summarizes the account's model assignment. Root opens **Model**
-next to the token quotas to pick the primary and auxiliary AI endpoints (listed
+next to the token quotas to pick the primary, auxiliary, and schedule AI endpoints (listed
 by name) and the optional compaction threshold, or to reset the assignment. The
 dialog has only endpoint pickers: it shows each chosen endpoint's model and
 reasoning effort read-only, and changing either means editing the endpoint,
-which every account assigned to it follows. The auxiliary slot may stay **Same
-as primary**. Each slot may also get an optional backup endpoint: when the
+which every account assigned to it follows. The auxiliary and schedule slots may stay **Same
+as primary**. A **Selectable endpoints** checklist lists extra endpoints the
+account may choose for a single conversation (endpoints in its slots are
+selectable already). Each slot may also get an optional backup endpoint: when the
 slot's endpoint times out, cannot connect, answers with any non-2xx
 status, or returns an unusable response before output reached the reader, the
 same call switches to the backup at once (see **Per-account model assignment**
 in the configuration guide). The card lists a backup when one is set. The
-account itself sees the same two slots and their backups read-only under
-**Settings → Model**; only root can change them.
+account itself sees the same slots, their backups, and its selectable endpoints
+read-only under **Settings → Model**; only root can change them. In Chat, a
+model button in the composer picks the endpoint of the current conversation from
+those selectable endpoints, and the choice stays with the conversation.
 
 Root can start an impersonation session from the footer user switcher or from a
 normal active account card. The dialog searches the root-only account list

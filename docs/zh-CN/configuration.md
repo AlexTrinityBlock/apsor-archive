@@ -25,8 +25,8 @@
   模型，未知模型只有在 Anthropic 端点上才被视为能看图；agent 的 `read_file`
   工具只在分配的模型能看图时才附上图像。
 - **嵌入** —— `embedding_provider_config`：`hashing`（离线、较弱、不推荐）、`openai` 或
-  `openai-compatible`。多行可以组成一条链，但每个活动行都必须使用相同的
-  模型和维度。
+  `openai-compatible`。托管行（`openai`、`openai-compatible`）必须填写维度。多行可以组成一条链，但每个活动行都必须使用相同的
+  模型和维度。没有任何活动的嵌入行时，启动会为内置的本地服务添加一行（见 **选择嵌入模型**）。
 - **网页搜索** —— `web_search_provider_config`：Tavily、Exa 或 DeepSeek。
   多行可以同时处于活动状态，组成一条有序的链。
 - **网页抓取** —— `web_fetch_provider_config`：Tavily `extract`、Exa
@@ -122,9 +122,10 @@ SHA-256 推导口令密钥。这些密文仍可解密，而每次 API 与 worker
 uv lock（`docker/embedding/blink/uv.lock`）中，由 `make audit` 检查。它占用约 550 MiB 内存
 （加载时短暂约 800 MiB；上限 1 GiB），每秒可重新嵌入数千个分块。
 它只在 Compose 网络内响应，不开放任何端口、不需要密钥，镜像构建完成后也不需要联网。
-Compose 会为 API 和 worker 设置 `APSOR_EMBEDDING_PROVIDER=openai`、
-`APSOR_EMBEDDING_BASE_URL=http://embedding:8000/v1`、
-`APSOR_EMBEDDING_MODEL=blink-multilingual-64M` 和 `APSOR_EMBEDDING_DIMENSION=256`。
+没有任何环境变量指定模型：当没有活动的嵌入行时，启动（API 和 worker）会为这个服务添加一行
+（`openai-compatible`、`http://embedding:8000/v1`、`blink-multilingual-64M`、256 维），
+除非已经有基础 URL 相同的行（所以你停用的行不会被覆盖）。
+设置 `APSOR_EMBEDDING_SEED_ENABLED=false` 可关闭这项添加。
 无需任何配置：运行 `docker compose up -d --build` 即可。
 
 **更强的本地模型：bekko-embedding-v1-a8m。**如果你能多给约 2.5 GiB 内存，并接受较慢的建立索引速度，
@@ -145,8 +146,9 @@ Compose 会为 API 和 worker 设置 `APSOR_EMBEDDING_PROVIDER=openai`、
 
 2. 运行 `docker compose up -d --build`。第一次构建会下载约 165 MB 的模型文件
    （从固定版本获取并用 SHA-256 校验）以及 Python 包（包括 PyTorch）；镜像约 2.6 GB。
-3. 如果 **设置 → 供应商注册表 → 嵌入** 中有启用的供应商，请把它删除（见下方的优先级说明）。
-   然后运行一次 **重新嵌入文件库**。
+3. 这个覆盖文件只替换容器。请以 root 身份打开 **设置 → 供应商注册表 → 嵌入**，把内置的行
+   （`http://embedding:8000/v1`）改成模型 `bekko-embedding-v1-a8m`、维度 384；文件库随后会自动重新嵌入。
+   如果你用其他方式切换模型，请运行一次 **重新嵌入文件库**。
 
 它空闲时占用约 1 GiB 内存，嵌入过长分块后峰值约 2.5 GiB，之后会保持在这个水平附近，仍在 3 GiB 上限之内；
 重新嵌入时每秒约 10 个分块。它一次只编码一段文本，所以内存占用以一个 8192 词元的长度为上限。它同样只在 Compose 网络内响应，
@@ -163,32 +165,27 @@ Compose 会为 API 和 worker 设置 `APSOR_EMBEDDING_PROVIDER=openai`、
 COMPOSE_FILE=docker-compose.yml:docker-compose.embedding-external.yml
 ```
 
-它会让 `embedding` 服务不启动（通过 Compose profile 实现），并移除 `APSOR_EMBEDDING_*` 默认值（`!reset`）。
-然后你必须配置该 API，二选一：
+它会让 `embedding` 服务不启动（通过 Compose profile 实现），并设置 `APSOR_EMBEDDING_SEED_ENABLED=false`，
+所以不会添加内置的行。然后你必须把该 API 配置成一行：以 root 身份打开
+**设置 → 供应商注册表 → 嵌入**，添加端点、模型、维度（托管模型必填）和密钥并启用。
+密钥会加密存储；该行也可以不存密钥，改用 `.secrets/openai.env` 里的
+`APSOR_EMBEDDING_API_KEY`，该文件会以只读方式挂载进容器：
 
-- 以 root 身份打开 **设置 → 供应商注册表 → 嵌入**，添加端点、模型、维度和密钥并启用
-  （推荐；密钥会加密存储）；或
-- 把变量放进 `.secrets/openai.env`，它会以只读方式挂载进容器（维度必须与模型一致）：
+```bash
+APSOR_EMBEDDING_API_KEY=<你的密钥>
+```
 
-  ```bash
-  APSOR_EMBEDDING_PROVIDER=openai
-  APSOR_EMBEDDING_BASE_URL=https://api.openai.com/v1
-  APSOR_EMBEDDING_MODEL=text-embedding-3-small
-  APSOR_EMBEDDING_DIMENSION=1536
-  APSOR_EMBEDDING_API_KEY=<你的密钥>
-  ```
-
-  把 `APSOR_EMBEDDING_*` 写在根目录的 `.env` 中 **没有用**：该文件只是 Compose 自己的变量文件，
-  不会传进容器。
+把 `APSOR_EMBEDDING_API_KEY` 写在根目录的 `.env` 中 **没有用**：该文件只是 Compose 自己的变量文件，
+不会传进容器。
 
 在配置好 API 之前，搜索不会有任何结果，上传的文件也会等待嵌入。
 
 然后运行 `docker compose up -d --build`。
 
-**优先级。**在 **设置 → 供应商注册表 → 嵌入** 中选择的供应商，始终优先于 Compose 默认值。
-无论用哪种方式切换模型，root 都要运行一次 **重新嵌入文件库**，让现有分块获得新模型的向量。
+**模型存放在哪里。**嵌入模型和维度只来自 **设置 → 供应商注册表 → 嵌入** 中的行；环境变量最多只提供它的
+API 密钥。无论用哪种方式切换模型，worker 都会自动重新嵌入现有分块（root 也可以运行 **重新嵌入文件库**）。
 
-内置的离线 `hashing` 嵌入器只是在 Compose 之外的全新安装所用的代码默认值。它匹配的是字词而不是
+内置的离线 `hashing` 嵌入器只是你可以在行上选择的一个选项。它匹配的是字词而不是
 意思，实测明显较差，因此不推荐使用。
 
 在 6 核的家用服务器上，大致如下：
@@ -212,7 +209,7 @@ blink 会漏掉较多相关项目。完整数字见[分块与检索](./chunks-an
 
 每个账户都有两个聊天槽位。**主** 槽位负责 Agent 聊天。**辅助** 槽位负责
 摘要、记忆整合、摄取标题与标签、文档分析、提取以及视觉。root 从
-**账户 → 模型** 分配两者，方式只有选择已保存的 AI 端点：账户没有自己的
+**账户 → 模型** 分配它们，方式只有选择已保存的 AI 端点：账户没有自己的
 模型、推理力度或密钥。对话框以只读方式显示所选端点的名称、提供商、主机、
 模型和力度，并保留可选的压缩阈值。普通账户从 **设置 → 模型** 读取同样的
 槽位；该视图是只读的。
@@ -223,13 +220,25 @@ blink 会漏掉较多相关项目。完整数字见[分块与检索](./chunks-an
 | 主备用 | 可选的 AI 端点 | 没有备用。 |
 | 辅助 | 可选的 AI 端点 | **与主要端点相同**：使用主端点及其模型和力度。 |
 | 辅助备用 | 可选的 AI 端点 | 辅助槽位与主要端点相同时为 **与主要备用相同**，否则没有备用。 |
+| 定时任务 | 可选的 AI 端点 | **与主要端点相同**：使用主端点及其模型和力度。 |
+| 定时任务备用 | 可选的 AI 端点 | 定时任务槽位与主要端点相同时为 **与主要备用相同**，否则没有备用。 |
 
 因为模型和力度属于端点，编辑端点会在下一次调用时改变分配到它的每个账户。
 若要让后台工作使用比聊天更低的力度，请另存一个提供商和模型相同、力度较低
 的端点，并把它分配为辅助。新账户创建时会分配到部署的主要 AI 端点（第一个
 活动的端点），辅助槽位为 **与主要端点相同**；只有在没有活动的聊天端点时，
-新账户才会以未分配状态开始。删除端点会取消分配每个指定它的槽位（辅助槽位
+新账户才会以未分配状态开始。删除端点会取消分配每个指定它的槽位（辅助或定时任务槽位
 随后会变为 **与主要端点相同**）。
+
+#### 为单个对话选择端点
+
+root 也可以让账户为单个对话挑选端点。账户可以选的端点称为 **可选端点**：已经分配给它任一槽位的每个端点，
+加上 root 在模型对话框的 **可选端点** 勾选的额外端点（存储在 `account_chat_endpoint_grant`；
+`PUT` 会替换整份列表）。用户通过聊天输入区的模型按钮挑选，定时任务的表单也有同样的选择。
+每个对话的解析顺序是：所选端点（仍可选且可用时），否则为定时任务槽位（当有定时任务拥有该对话时），否则为主端点。
+这个选择只替换端点；槽位的备用仍留在其后。它以对话为索引，所以之后恢复的批准或重试的运行会使用同一个端点，
+分支也会保留它。如果 root 撤销授权，或端点变得不可用，对话会静默退回它的槽位。
+选择不可选的端点会返回 `422 endpoint_not_selectable`。对话中每个步骤的标签会显示实际响应的端点所属的提供商。
 
 #### 推理力度
 
@@ -573,9 +582,9 @@ balance is too low”，它属于余额错误。
 | 方法 | 路径 | 用途 |
 |---|---|---|
 | `GET` | `/api/v1/model-assignments` | 每个账户的存储值、有效值和警告字段（仅 root） |
-| `GET` | `/api/v1/model-assignments/me` | 调用者自己的分配（每个已认证账户） |
-| `PUT` | `/api/v1/model-assignments/{user_id}` | 检查指定的端点（只探测从未验证过的端点），再保存四个端点 id 和压缩阈值（仅 root） |
-| `DELETE` | `/api/v1/model-assignments/{user_id}` | 清除每个槽位、两个备用和压缩阈值（仅 root） |
+| `GET` | `/api/v1/model-assignments/me` | 调用者自己的分配，含 `selectable_endpoints`（每个已认证账户） |
+| `PUT` | `/api/v1/model-assignments/{user_id}` | 检查指定的端点（只探测从未验证过的端点），再保存六个端点 id（主、辅助、定时任务及其备用）、`granted_endpoint_ids` 和压缩阈值（仅 root） |
+| `DELETE` | `/api/v1/model-assignments/{user_id}` | 清除每个槽位、每个备用、可选端点授权和压缩阈值（仅 root） |
 | `GET` | `/api/v1/chat-endpoints` | 已保存的聊天端点，只有主机名，绝不包含密钥或完整 URL |
 | `GET` | `/api/v1/model-catalog` | 按升级顺序排列的建议目录；其他模型字符串仍然合法 |
 | `GET` | `/api/v1/model-catalog/reasoning-efforts` | 每个可识别模型系列有文档记载的推理力度值（仅 root） |
@@ -586,6 +595,7 @@ balance is too low”，它属于余额错误。
 |---|---|---|
 | `409` | `model_not_assigned` | 账户没有主端点/模型 |
 | `409` | `provider_inactive` | 分配的端点未激活、已禁用或没有密钥 |
+| `422` | `endpoint_not_selectable` | 对话或定时任务选了（`chat_endpoint_id`）账户不能选的端点 |
 | `422` | `invalid_model_assignment` | 指定的端点不存在、未激活、已禁用、没有密钥或没有模型 |
 | `422` | `model_probe_failed` | 从未验证过的端点未通过一次性探测；未写入任何内容 |
 | `422` | `endpoint_test_failed` | 保存聊天端点时连接测试失败；未保存任何内容 |

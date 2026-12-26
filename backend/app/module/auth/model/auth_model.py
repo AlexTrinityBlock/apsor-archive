@@ -302,6 +302,28 @@ class AppUserModel(Base):
         ),
         nullable=True,
     )
+    # The schedule slot serves the runs of the account's daily schedules and
+    # their conversations. A NULL schedule row inherits the primary; while it
+    # does and the schedule backup is NULL, the backup inherits the primary
+    # backup.
+    schedule_provider_config_id: Mapped[int | None] = mapped_column(
+        BigInteger,
+        ForeignKey(
+            "chat_provider_config.id",
+            ondelete="SET NULL",
+            name="fk_app_user_schedule_provider_config",
+        ),
+        nullable=True,
+    )
+    schedule_backup_provider_config_id: Mapped[int | None] = mapped_column(
+        BigInteger,
+        ForeignKey(
+            "chat_provider_config.id",
+            ondelete="SET NULL",
+            name="fk_app_user_schedule_backup_provider_config",
+        ),
+        nullable=True,
+    )
     chat_compaction_threshold_tokens: Mapped[int | None] = mapped_column(Integer, nullable=True)
     # The account's avatar: one re-encoded square WebP stored through the
     # storage router (local data dir or the private bucket). Only the object
@@ -355,6 +377,43 @@ class UserProfileCardModel(Base):
         nullable=False,
         default=utcnow,
         onupdate=utcnow,
+        server_default=text("now()"),
+    )
+
+
+class AccountChatEndpointGrantModel(Base):
+    """One extra chat endpoint root lets an account choose per conversation.
+
+    Endpoints assigned to one of the account's slots are selectable without a
+    grant. The owner reads only their own rows; only root writes them. Deleting
+    the account or the endpoint deletes the grant.
+    """
+
+    __tablename__ = "account_chat_endpoint_grant"
+    __table_args__ = (Index("ix_account_chat_endpoint_grant_endpoint", "chat_provider_config_id"),)
+
+    user_id: Mapped[int] = mapped_column(
+        BigInteger,
+        ForeignKey(
+            "app_user.id",
+            ondelete="CASCADE",
+            name="fk_account_chat_endpoint_grant_user_id_app_user",
+        ),
+        primary_key=True,
+    )
+    chat_provider_config_id: Mapped[int] = mapped_column(
+        BigInteger,
+        ForeignKey(
+            "chat_provider_config.id",
+            ondelete="CASCADE",
+            name="fk_account_chat_endpoint_grant_endpoint",
+        ),
+        primary_key=True,
+    )
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=utcnow,
         server_default=text("now()"),
     )
 

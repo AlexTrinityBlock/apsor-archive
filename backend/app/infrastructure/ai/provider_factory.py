@@ -66,7 +66,7 @@ class NullWebClient:
 
 
 def provider_defaults_from_settings(settings: Settings) -> ProviderDefaults:
-    """Project environment settings into the provider runtime defaults."""
+    """Project the environment's API keys (and the web fallback) into defaults."""
     tavily_key = (
         settings.tavily_api_key.get_secret_value() if settings.tavily_api_key is not None else None
     )
@@ -106,24 +106,14 @@ def provider_defaults_from_settings(settings: Settings) -> ProviderDefaults:
         ),
         settings.tavily_base_url,
     )
+    # Chat and embedding have no environment default: their models come only
+    # from database rows, and the environment lends a row its key.
     return ProviderDefaults(
-        chat_provider="deepseek",
-        chat_model=settings.deepseek_model,
-        chat_base_url=settings.deepseek_base_url,
-        chat_api_key=(
-            settings.deepseek_api_key.get_secret_value()
-            if settings.deepseek_api_key is not None
-            else None
-        ),
-        embedding_provider=settings.embedding_provider,
-        embedding_model=settings.embedding_model,
-        embedding_base_url=settings.embedding_base_url,
         embedding_api_key=(
             settings.embedding_api_key.get_secret_value()
             if settings.embedding_api_key is not None
             else None
         ),
-        embedding_dimension=settings.embedding_dimension,
         # Environment fallbacks for the two independent web capabilities; an
         # active database row always takes precedence.
         web_search_provider=search_provider,
@@ -152,6 +142,28 @@ def _first_web_provider(
     return "none", fallback_base_url, None
 
 
+# The offline signed-hashing embedder's size when its row leaves the
+# dimension blank (the Settings dialog says "384 for hashing").
+HASHING_DEFAULT_DIMENSION = 384
+
+
+def embedding_config_problem(config: ProviderConfig) -> str | None:
+    """Say why an embedding configuration cannot build an embedder, if it cannot.
+
+    Only the row decides the model and (for a hosted model) the dimension, so a
+    missing one makes the row unusable instead of borrowing a default.
+    """
+    if not config.model:
+        return "Set the embedding model."
+    if config.provider == "hashing":
+        return None
+    if not config.base_url:
+        return "Set the embedding base URL."
+    if config.dimension is None:
+        return "Set the embedding dimension."
+    return None
+
+
 class ProviderFactory:
     """The only place that turns configuration into concrete clients."""
 
@@ -166,13 +178,21 @@ class ProviderFactory:
             or not config.api_key
         ):
             return NullTextGenerator()
+        model = config.model
+        if not model:
+            # The model is chosen only on the endpoint row; there is no
+            # environment default to borrow, so a row without one is unusable.
+            logger.error(
+                "The %s chat endpoint has no model; it stays unconfigured.",
+                config.provider,
+            )
+            return NullTextGenerator()
         if config.provider == "anthropic":
             # ``max_tokens`` is required by the Messages API. A chat call sends
             # the endpoint's explicit cap, else the catalog's maximum output,
             # else the adapter's documented fallback for an unknown model (a
             # 400 naming a lower limit is retried once at that limit). Base
             # URL, model, key, version, and effort come from the configuration.
-            model = config.model or self.settings.anthropic_model
             return AnthropicClient(
                 api_key=config.api_key,
                 base_url=config.base_url or self.settings.anthropic_base_url,
@@ -190,7 +210,6 @@ class ProviderFactory:
             # The official google-genai SDK. A chat call sends the endpoint's
             # explicit cap, else the catalog's maximum output; an unknown model
             # omits ``max_output_tokens`` and gets the model's own maximum.
-            model = config.model or self.settings.gemini_model
             return GeminiClient(
                 api_key=config.api_key,
                 base_url=config.base_url or self.settings.gemini_base_url,
@@ -206,7 +225,6 @@ class ProviderFactory:
             # ``max_completion_tokens``, ``temperature`` is never sent (its
             # reasoning models reject both the legacy field and a non-default
             # temperature), and there is no DeepSeek thinking switch.
-            model = config.model or self.settings.openai_chat_model
             return DeepSeekClient(
                 api_key=config.api_key,
                 base_url=config.base_url or self.settings.openai_base_url,
@@ -225,7 +243,6 @@ class ProviderFactory:
         # OpenAI-compatible chat calls send the endpoint's explicit cap, else
         # the catalog's maximum output (a provider default can be far smaller);
         # an unknown model omits ``max_tokens`` and gets the provider's limit.
-        model = config.model or self.settings.deepseek_model
         return DeepSeekClient(
             api_key=config.api_key,
             base_url=config.base_url or self.settings.deepseek_base_url,
@@ -244,18 +261,25 @@ class ProviderFactory:
             return DisabledEmbedder()
         if config.provider == "none":
             return DisabledEmbedder()
+        problem = embedding_config_problem(config)
+        model, base_url, dimension = config.model, config.base_url, config.dimension
+        if problem is not None or not model:
+            # The model and dimension are chosen only on the row; there is no
+            # environment default to borrow, so an incomplete row is unusable.
+            logger.error("The %s embedding row is unusable: %s", config.provider, problem)
+            return DisabledEmbedder()
         if config.provider == "hashing":
             return HashingEmbedder(
-                dimension=config.dimension or self.settings.embedding_dimension,
-                model_name=config.model or self.settings.embedding_model,
+                dimension=dimension or HASHING_DEFAULT_DIMENSION,
+                model_name=model,
             )
-        if not config.base_url:
+        if not base_url or dimension is None:  # pragma: no cover - checked above
             return DisabledEmbedder()
         return OpenAICompatibleEmbedder(
-            base_url=config.base_url,
+            base_url=base_url,
             api_key=config.api_key,
-            model=config.model or self.settings.embedding_model,
-            dimension=config.dimension or self.settings.embedding_dimension,
+            model=model,
+            dimension=dimension,
             timeout_seconds=self.settings.embedding_timeout_seconds,
         )
 
@@ -378,6 +402,9 @@ class ProviderClientTester(ProviderTesterProtocol):
                     return ProviderTestOutcome(ok=False, detail="No chat API key is configured.")
                 await generator.complete_text(PROBE_SYSTEM_PROMPT, PROBE_USER_PROMPT)
             elif capability == CAPABILITY_EMBEDDING:
+                problem = embedding_config_problem(enabled_config)
+                if problem is not None:
+                    return ProviderTestOutcome(ok=False, detail=problem)
                 embedder = self.factory.build_embedder(enabled_config)
                 if embedder.dimension <= 0:
                     return ProviderTestOutcome(ok=False, detail="Embeddings are disabled.")
@@ -417,8 +444,10 @@ class ProviderClientTester(ProviderTesterProtocol):
 
 
 __all__ = [
+    "HASHING_DEFAULT_DIMENSION",
     "NullWebClient",
     "ProviderClientTester",
     "ProviderFactory",
+    "embedding_config_problem",
     "provider_defaults_from_settings",
 ]

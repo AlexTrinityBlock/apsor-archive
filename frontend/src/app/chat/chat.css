@@ -6245,3 +6245,64 @@ a.chat-file:hover {
   color: var(--mono-ink);
   font-weight: 600;
 }
+
+/* --------------------------------------------------------------------------
+   Composer model picker: a compact button left of the attach buttons.
+   -------------------------------------------------------------------------- */
+.chat-model-btn {
+  display: inline-flex;
+  max-width: 22ch;
+  height: 28px;
+  align-items: center;
+  gap: 4px;
+  padding: 0 7px 0 9px;
+  color: var(--mono-muted);
+  background: transparent;
+  border: 0.7px solid var(--mono-grid);
+  border-radius: 4px;
+  font-family: var(--mono-font-mono);
+  font-size: 11px;
+  line-height: 1;
+  white-space: nowrap;
+  transition:
+    color var(--speed-fast) var(--ease-soft),
+    border-color var(--speed-fast) var(--ease-soft),
+    background var(--speed-fast) var(--ease-soft);
+}
+
+.chat-model-btn:hover:not(:disabled),
+.chat-model-btn[aria-expanded="true"] {
+  color: var(--mono-ink);
+  background: var(--mono-card-warm);
+  border-color: var(--mono-ink);
+}
+
+.chat-model-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.42;
+}
+
+.chat-model-btn__text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.chat-model-btn svg {
+  flex: none;
+}
+
+.chat-model-btn--unavailable {
+  color: var(--accent-ochre);
+}
+
+@media (max-width: 899px) {
+  .chat-model-btn {
+    max-width: 14ch;
+    min-height: 36px;
+  }
+
+  .chat-model-btn__prefix {
+    display: none;
+  }
+}

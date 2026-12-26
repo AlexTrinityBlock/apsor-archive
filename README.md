@@ -132,13 +132,16 @@ one runs by default; pick one of three options:
   `COMPOSE_FILE=docker-compose.yml:docker-compose.embedding-a8m.yml` (at home,
   add `docker-compose.local.yml` too), then run `docker compose up -d --build`.
   It uses about 1 GiB of memory (about 2.5 GiB peak after long chunks) and
-  scores about 4 nDCG@10 points higher on our 200-query test.
+  scores about 4 nDCG@10 points higher on our 200-query test. Then, as root,
+  edit the bundled embedding row in **Settings** to `bekko-embedding-v1-a8m`,
+  dimension 384.
 - **External API.** Add `docker-compose.embedding-external.yml` to `COMPOSE_FILE`
   to turn the local model off, then, as root, add any OpenAI-compatible
-  embedding API in **Settings → Provider registry → Embedding** (or in
-  `.secrets/openai.env`).
+  embedding API in **Settings → Provider registry → Embedding** (its key may
+  stay in `.secrets/openai.env`).
 
-A provider chosen in Settings always wins. After changing models, run
+Models are chosen only in Settings; the environment supplies API keys, never
+model names. After changing models, run
 **Re-embed the library** once. Details:
 [Choose an embedding model](docs/configuration.md#choose-an-embedding-model).
 

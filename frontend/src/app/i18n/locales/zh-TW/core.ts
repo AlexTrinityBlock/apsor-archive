@@ -356,7 +356,7 @@ export const core = {
     modelDegradedUnknown: "目前生效的設定已降級（{reason}）。",
     modelResetTitle: "重設指派",
     modelResetDescription:
-      "清除兩個端點與兩個預算。帳號將不再有模型指派。",
+      "清除所有端點、可選清單與預算。帳號將不再有模型指派。",
     modelResetConfirm:
       "要重設 {name} 的模型指派嗎？在新指派儲存前，聊天與背景 AI 都會停止。",
     modelResetConfirmAction: "確認重設",
@@ -368,6 +368,18 @@ export const core = {
     modelSaveNeedsBudgetRange: "壓縮門檻超出允許範圍。",
     modelBackupTitlePrimary: "主要備援（選填）",
     modelBackupTitleAuxiliary: "輔助備援（選填）",
+    modelSlotScheduleTitle: "排程槽（選填）",
+    modelSlotScheduleDescription: "每日排程使用此端點，除非該排程自選模型。留空則使用主要端點。",
+    modelBackupTitleSchedule: "排程備援（選填）",
+    modelSchedule: "排程",
+    modelScheduleBackup: "排程備援",
+    modelSelectableTitle: "可選端點",
+    modelSelectableDescription: "{name} 可以為單一對話或單一排程選用這些端點。上方已指派的端點一律包含在內。",
+    modelSelectableAssigned: "已於上方指派",
+    modelSelectableEmpty: "沒有其他已啟用且具備金鑰的端點可提供。",
+    modelSelectable: "可選",
+    modelSelectableMore: "+{count}",
+    modelWarningScheduleInherited: "排程槽目前繼承主要端點。",
     modelBackupDescription:
       "當此槽的端點逾時、無法連線、回傳任何非 2xx 狀態碼，或在任何輸出抵達讀者之前回傳無法使用的回應時，立即改用備援端點。端點留空表示不設備援。",
     modelBackupNone: "不設備援",
@@ -587,7 +599,7 @@ export const core = {
     model: {
       title: "模型指派",
       lede:
-        "此帳號使用的兩個端點。主要端點用於代理對話；輔助端點用於摘要、記憶、擷取與視覺。兩者都由管理員指派。",
+        "此帳號使用的端點。主要端點用於代理對話；排程端點用於每日排程；輔助端點用於摘要、記憶、擷取與視覺。皆由管理員指派。",
       loadReadingAria: "正在讀取模型指派",
       loadErrorTitle: "模型指派沒有回應。",
       primary: "主要",
@@ -622,6 +634,11 @@ export const core = {
       warningLongPromptStep:
         "超過模型的長提示詞門檻後，每個權杖（包含快取讀取）的費用都會提高。",
       warningAuxInherited: "輔助槽目前繼承主要端點。",
+      schedule: "排程",
+      selectableTitle: "你可選用的端點",
+      selectableHint: "在對話中可用「送出」旁的模型按鈕選擇，排程則在其設定中選擇。",
+      selectableNone: "僅有已指派的端點。管理員可以提供更多。",
+      warningScheduleInherited: "排程槽目前繼承主要端點。",
       degradedNoProvider:
         "主要端點已刪除或無效。在指派新端點之前，聊天功能無法使用。",
       degradedProviderInactive:
@@ -725,6 +742,7 @@ export const core = {
       "目前無法取得檔案內容。檔案可能仍在處理中，或已被移除。",
     agent_schedule_limit_reached: "最多只能保留 50 個排程。請先刪除一個再新增。",
     agent_schedule_not_found: "這個排程已不存在，可能已在其他分頁刪除。",
+    endpoint_not_selectable: "此帳號無法使用這個端點。請從列出的模型中選擇。",
     storage_unavailable: "檔案儲存服務目前無法使用。請稍後再試。",
     not_found: "找不到要求的項目。",
     internal_error: "檔案館發生內部錯誤。請再試一次。",

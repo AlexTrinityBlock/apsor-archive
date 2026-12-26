@@ -832,3 +832,13 @@ def test_chat_file_text_is_counted_and_images_need_vision() -> None:
     blind = context_count_plan(entries, answering=PRIMARY, vision_enabled=False)
     assert blind.context_image_tokens == 0
     assert blind.context.messages == seeing.context.messages
+
+
+def test_answering_endpoint_names_its_provider() -> None:
+    """A step is labelled with the provider of the endpoint that answered it."""
+    assert AnsweringEndpoint("primary_primary:row=12:openai-compatible", "m").provider == (
+        "openai-compatible"
+    )
+    assert AnsweringEndpoint("primary_backup:row=3:gemini", "m").provider == "gemini"
+    assert AnsweringEndpoint("fake", "m").provider is None
+    assert AnsweringEndpoint("primary_primary:row=None:None", "m").provider is None

@@ -3,7 +3,8 @@
 The service is the only place that decides whether an assignment may be saved.
 An assignment names AI endpoint rows and nothing else; the model and effort a
 slot sends are always the endpoint's own. Every ``PUT`` validates each named
-row (it exists, is active, is not ``none``, has a key and a model).
+row (it exists, is active, is not ``none``, has a key and a model), the
+schedule slot and every granted per-conversation endpoint included.
 
 Each endpoint already passed a connection test when it was saved (an endpoint
 save that fails its test is refused), so an assignment save does not probe
@@ -38,7 +39,9 @@ from app.infrastructure.ai.user_models import (
     backup_values,
     endpoint_effort,
     resolve_endpoint,
+    schedule_values,
     slot_values,
+    usable_endpoint,
 )
 from app.module.auth.exception.domain_error import AccountNotFoundError
 from app.module.auth.model.auth_model import AppUserModel
@@ -74,8 +77,10 @@ from app.module.knowledge.schema.model_assignment_schema import (
     ModelCatalogEntrySchema,
     ModelCatalogListSchema,
     ModelPricingSchema,
+    MyModelAssignmentSchema,
     ReasoningEffortPresetListSchema,
     ReasoningEffortPresetSchema,
+    SelectableEndpointSchema,
 )
 
 
@@ -104,29 +109,25 @@ class ModelAssignmentService:
     async def list_assignments(self) -> ModelAssignmentListSchema:
         """Return every account and its assignment in one query."""
         accounts = await self.repository.list_account_assignments()
-        row_ids = {
-            row_id
+        grants = await self.repository.list_grants(account.user_id for account in accounts)
+        assignments = [
+            self._assignment_from_account_row(account, grants.get(account.user_id, frozenset()))
             for account in accounts
-            for row_id in (
-                account.chat_provider_config_id,
-                account.aux_provider_config_id,
-                account.chat_backup_provider_config_id,
-                account.aux_backup_provider_config_id,
-            )
-            if row_id is not None
-        }
-        chat_rows = await self.repository.get_chat_rows(row_ids)
+        ]
+        chat_rows = await self.repository.get_chat_rows(
+            row_id for assignment in assignments for row_id in _slot_row_ids(assignment)
+        )
         chain = self._chain_index()
         return ModelAssignmentListSchema(
             items=[
                 self._read(
-                    assignment=self._assignment_from_account_row(account),
+                    assignment=assignment,
                     username=account.username,
                     updated_at=account.updated_at,
                     chat_rows=chat_rows,
                     chain=chain,
                 )
-                for account in accounts
+                for account, assignment in zip(accounts, assignments, strict=True)
             ]
         )
 
@@ -137,9 +138,41 @@ class ModelAssignmentService:
             raise AccountNotFoundError(user_id)
         return await self._read_account(account)
 
-    async def get_my_assignment(self, user_id: int) -> ModelAssignmentSchema:
-        """Return the caller's own assignment; authenticated but not root-only."""
-        return await self.get_assignment(user_id)
+    async def get_my_assignment(self, user_id: int) -> MyModelAssignmentSchema:
+        """Return the caller's own assignment and the endpoints it may choose.
+
+        Authenticated but not root-only. The grant rows are read in the
+        caller's own request transaction, where row-level security shows only
+        their own.
+        """
+        account = await self.repository.get_account(user_id)
+        if account is None:
+            raise AccountNotFoundError(user_id)
+        assignment = await self._load_assignment(account)
+        selectable_ids = assignment.selectable_endpoint_ids()
+        chat_rows = await self.repository.get_chat_rows(selectable_ids)
+        view = self._read(
+            assignment=assignment,
+            username=account.username,
+            updated_at=account.updated_at,
+            chat_rows=chat_rows,
+            chain=self._chain_index(),
+        )
+        selectable: list[SelectableEndpointSchema] = []
+        for row_id in selectable_ids:
+            row = chat_rows.get(row_id)
+            config = usable_endpoint(self.runtime, SlotValues(row_id=row_id))
+            if row is None or config is None or not row.is_active or not row.model:
+                continue
+            selectable.append(
+                SelectableEndpointSchema(
+                    id=row.id,
+                    label=row.label or row.provider,
+                    model=row.model,
+                )
+            )
+        selectable.sort(key=lambda endpoint: (endpoint.label.casefold(), endpoint.id))
+        return MyModelAssignmentSchema(**dict(view), selectable_endpoints=selectable)
 
     # ------------------------------------------------------------------
     # Writes
@@ -152,11 +185,12 @@ class ModelAssignmentService:
     ) -> ModelAssignmentSchema:
         """Validate every named endpoint, then write every column once.
 
-        Each named row must be usable. A row that was never verified (saved
-        before endpoint saves were tested) is probed once with its own model
-        and effort; every other row already passed its save-time test, so no
-        probe runs and no provider is called. A backup row may equal the
-        slot's primary row.
+        Each named row, every granted endpoint included, must be usable. A
+        row that was never verified (saved before endpoint saves were tested)
+        is probed once with its own model and effort; every other row already
+        passed its save-time test, so no probe runs and no provider is
+        called. A backup row may equal the slot's primary row. The grant rows
+        are replaced in the same transaction, under root's write policy.
         """
         account = await self.repository.lock_account(user_id)
         if account is None:
@@ -166,6 +200,9 @@ class ModelAssignmentService:
             ("auxiliary", payload.aux_provider_config_id),
             ("primary_backup", payload.chat_backup_provider_config_id),
             ("auxiliary_backup", payload.aux_backup_provider_config_id),
+            ("schedule", payload.schedule_provider_config_id),
+            ("schedule_backup", payload.schedule_backup_provider_config_id),
+            *(("granted", row_id) for row_id in payload.granted_endpoint_ids),
         ]
         chat_rows = await self.repository.get_chat_rows(
             row_id for _slot, row_id in requested if row_id is not None
@@ -201,11 +238,14 @@ class ModelAssignmentService:
             chat_compaction_threshold_tokens=payload.compaction_threshold_tokens,
             chat_backup_provider_config_id=payload.chat_backup_provider_config_id,
             aux_backup_provider_config_id=payload.aux_backup_provider_config_id,
+            schedule_provider_config_id=payload.schedule_provider_config_id,
+            schedule_backup_provider_config_id=payload.schedule_backup_provider_config_id,
         )
+        await self.repository.replace_grants(user_id, payload.granted_endpoint_ids)
         return await self.get_assignment(user_id)
 
     async def reset_assignment(self, user_id: int) -> ModelAssignmentSchema:
-        """Clear both assignments and both backups."""
+        """Clear every slot, every backup, and every grant."""
         account = await self.repository.lock_account(user_id)
         if account is None:
             raise AccountNotFoundError(user_id)
@@ -215,6 +255,7 @@ class ModelAssignmentService:
             aux_provider_config_id=None,
             chat_compaction_threshold_tokens=None,
         )
+        await self.repository.replace_grants(user_id, ())
         return await self.get_assignment(user_id)
 
     # ------------------------------------------------------------------
@@ -362,18 +403,13 @@ class ModelAssignmentService:
     # Read projection
     # ------------------------------------------------------------------
 
+    async def _load_assignment(self, account: AppUserModel) -> ChatAssignment:
+        grants = await self.repository.list_grants([account.id])
+        return self._assignment_from_account_model(account, grants.get(account.id, frozenset()))
+
     async def _read_account(self, account: AppUserModel) -> ModelAssignmentSchema:
-        assignment = self._assignment_from_account_model(account)
-        chat_rows = await self.repository.get_chat_rows(
-            row_id
-            for row_id in (
-                assignment.provider_config_id,
-                assignment.aux_provider_config_id,
-                assignment.backup_provider_config_id,
-                assignment.aux_backup_provider_config_id,
-            )
-            if row_id is not None
-        )
+        assignment = await self._load_assignment(account)
+        chat_rows = await self.repository.get_chat_rows(_slot_row_ids(assignment))
         return self._read(
             assignment=assignment,
             username=account.username,
@@ -394,15 +430,20 @@ class ModelAssignmentService:
         """Project one stored assignment into stored, effective, and warning fields."""
         primary_values = slot_values(assignment, "primary")
         auxiliary_values = slot_values(assignment, "auxiliary")
+        schedule_slot_values, schedule_backup_values = schedule_values(assignment)
         primary = self._slot_view(primary_values, chat_rows, chain)
         auxiliary = self._slot_view(auxiliary_values, chat_rows, chain)
+        schedule = self._slot_view(schedule_slot_values, chat_rows, chain)
         has_primary = primary_values.assigned
         has_auxiliary = auxiliary_values.assigned
+        has_schedule = schedule_slot_values.assigned
 
         degraded_reason: str | None = None
-        if has_primary and not primary.usable:
-            degraded_reason = "provider_inactive"
-        elif has_auxiliary and not auxiliary.usable:
+        if (
+            (has_primary and not primary.usable)
+            or (has_auxiliary and not auxiliary.usable)
+            or (has_schedule and not schedule.usable)
+        ):
             degraded_reason = "provider_inactive"
 
         warnings: list[str] = []
@@ -411,7 +452,7 @@ class ModelAssignmentService:
             if code not in warnings:
                 warnings.append(code)
 
-        for view in (primary, auxiliary):
+        for view in (primary, auxiliary, schedule):
             if view.model is None:
                 continue
             spec = spec_for(view.model)
@@ -436,6 +477,8 @@ class ModelAssignmentService:
                 warn("long_prompt_step")
         if auxiliary_values.inherited and has_primary:
             warn("aux_inherited_from_primary")
+        if schedule_slot_values.inherited and has_primary:
+            warn("schedule_inherited_from_primary")
 
         primary_backup_values = backup_values(assignment, "primary")
         auxiliary_backup_values = backup_values(assignment, "auxiliary")
@@ -449,9 +492,14 @@ class ModelAssignmentService:
             if auxiliary_backup_values is not None
             else None
         )
+        schedule_backup = (
+            self._slot_view(schedule_backup_values, chat_rows, chain)
+            if schedule_backup_values is not None
+            else None
+        )
         # A backup never degrades the assignment (the primary still serves),
         # but an unusable one is reported so root can fix it.
-        for backup_view in (primary_backup, auxiliary_backup):
+        for backup_view in (primary_backup, auxiliary_backup, schedule_backup):
             if backup_view is not None and not backup_view.usable:
                 warn("backup_unusable")
 
@@ -466,6 +514,13 @@ class ModelAssignmentService:
             aux_backup_inherited=(
                 auxiliary_backup_values is not None and auxiliary_backup_values.inherited
             ),
+            schedule_provider_config_id=assignment.schedule_provider_config_id,
+            schedule_backup_provider_config_id=assignment.schedule_backup_provider_config_id,
+            schedule_inherited=schedule_slot_values.inherited and has_primary,
+            schedule_backup_inherited=(
+                schedule_backup_values is not None and schedule_backup_values.inherited
+            ),
+            granted_endpoint_ids=sorted(assignment.granted_endpoint_ids),
             chat_compaction_threshold_tokens=assignment.compaction_threshold_tokens,
             chat_provider_label=primary.label,
             aux_provider_label=auxiliary.label,
@@ -474,6 +529,10 @@ class ModelAssignmentService:
             ),
             aux_backup_provider_label=(
                 auxiliary_backup.label if auxiliary_backup is not None else None
+            ),
+            schedule_provider_label=schedule.label,
+            schedule_backup_provider_label=(
+                schedule_backup.label if schedule_backup is not None else None
             ),
             effective_chat_backup_model=(
                 primary_backup.model if primary_backup is not None else None
@@ -499,12 +558,24 @@ class ModelAssignmentService:
             effective_aux_model=auxiliary.model,
             effective_aux_provider=auxiliary.provider,
             effective_aux_effort=auxiliary.effort,
+            effective_schedule_model=schedule.model,
+            effective_schedule_provider=schedule.provider,
+            effective_schedule_effort=schedule.effort,
+            effective_schedule_backup_model=(
+                schedule_backup.model if schedule_backup is not None else None
+            ),
+            effective_schedule_backup_provider=(
+                schedule_backup.provider if schedule_backup is not None else None
+            ),
+            effective_schedule_backup_effort=(
+                schedule_backup.effort if schedule_backup is not None else None
+            ),
             effective_compaction_threshold_tokens=(assignment.compaction_threshold_tokens),
             chat_tier=primary.tier,
             aux_tier=auxiliary.tier,
             chat_pricing=primary.pricing,
             aux_pricing=auxiliary.pricing,
-            source="account" if has_primary or has_auxiliary else "unassigned",
+            source="account" if has_primary or has_auxiliary or has_schedule else "unassigned",
             degraded_reason=degraded_reason,
             warnings=warnings,
             updated_at=updated_at,
@@ -563,7 +634,10 @@ class ModelAssignmentService:
     # ------------------------------------------------------------------
 
     @staticmethod
-    def _assignment_from_account_model(account: AppUserModel) -> ChatAssignment:
+    def _assignment_from_account_model(
+        account: AppUserModel,
+        granted: frozenset[int],
+    ) -> ChatAssignment:
         return ChatAssignment(
             user_id=account.id,
             provider_config_id=account.chat_provider_config_id,
@@ -571,10 +645,16 @@ class ModelAssignmentService:
             compaction_threshold_tokens=account.chat_compaction_threshold_tokens,
             backup_provider_config_id=account.chat_backup_provider_config_id,
             aux_backup_provider_config_id=account.aux_backup_provider_config_id,
+            schedule_provider_config_id=account.schedule_provider_config_id,
+            schedule_backup_provider_config_id=account.schedule_backup_provider_config_id,
+            granted_endpoint_ids=granted,
         )
 
     @staticmethod
-    def _assignment_from_account_row(row: AccountAssignment) -> ChatAssignment:
+    def _assignment_from_account_row(
+        row: AccountAssignment,
+        granted: frozenset[int],
+    ) -> ChatAssignment:
         return ChatAssignment(
             user_id=row.user_id,
             provider_config_id=row.chat_provider_config_id,
@@ -582,6 +662,9 @@ class ModelAssignmentService:
             compaction_threshold_tokens=row.chat_compaction_threshold_tokens,
             backup_provider_config_id=row.chat_backup_provider_config_id,
             aux_backup_provider_config_id=row.aux_backup_provider_config_id,
+            schedule_provider_config_id=row.schedule_provider_config_id,
+            schedule_backup_provider_config_id=row.schedule_backup_provider_config_id,
+            granted_endpoint_ids=granted,
         )
 
     @staticmethod
@@ -592,6 +675,22 @@ class ModelAssignmentService:
         if not base_url:
             return None
         return urlsplit(base_url).hostname
+
+
+def _slot_row_ids(assignment: ChatAssignment) -> list[int]:
+    """Every endpoint id one of the account's slots or backups names."""
+    return [
+        row_id
+        for row_id in (
+            assignment.provider_config_id,
+            assignment.aux_provider_config_id,
+            assignment.backup_provider_config_id,
+            assignment.aux_backup_provider_config_id,
+            assignment.schedule_provider_config_id,
+            assignment.schedule_backup_provider_config_id,
+        )
+        if row_id is not None
+    ]
 
 
 @dataclass(frozen=True)

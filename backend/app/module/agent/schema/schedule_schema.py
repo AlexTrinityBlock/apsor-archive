@@ -121,6 +121,14 @@ class AgentScheduleCreateSchema(BaseModel):
             "approval card; empty asks before each one."
         ),
     )
+    chat_endpoint_id: int | None = Field(
+        default=None,
+        gt=0,
+        description=(
+            "The AI endpoint this schedule's conversation uses, one of the account's "
+            "selectable endpoints. Omitted follows the account's schedule slot."
+        ),
+    )
 
     _name = field_validator("name")(_clean_name)
     _instruction = field_validator("instruction")(_clean_instruction)
@@ -167,6 +175,14 @@ class AgentScheduleUpdateSchema(BaseModel):
     enabled: bool | None = None
     auto_approve: list[AgentScheduleGrant] | None = Field(
         default=None, max_length=len(SCHEDULE_GRANTS)
+    )
+    chat_endpoint_id: int | None = Field(
+        default=None,
+        gt=0,
+        description=(
+            "Choose one of the account's selectable endpoints; null follows the "
+            "account's schedule slot again. Omitted leaves the choice unchanged."
+        ),
     )
 
     _name = field_validator("name")(_clean_name)
@@ -262,6 +278,10 @@ class AgentScheduleSchema(BaseModel):
     )
     conversation_id: int | None = Field(
         description="The schedule's conversation; null until it first runs."
+    )
+    chat_endpoint_id: int | None = Field(
+        default=None,
+        description="The chosen AI endpoint; null follows the account's schedule slot.",
     )
     next_run_at: datetime | None = Field(
         description="The next regular run; null while paused or after a once schedule ran."

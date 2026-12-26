@@ -7,9 +7,11 @@
 import type { AgentConversationPatchSchemaStatus } from './agentConversationPatchSchemaStatus';
 
 /**
- * Rename or archive a conversation; metadata only.
+ * Rename or archive a conversation, or choose its AI endpoint.
  */
 export interface AgentConversationPatchSchema {
+  /** Choose one of the account's selectable endpoints; null follows the slot again (the schedule slot for a schedule's conversation, otherwise the primary). Omitted leaves the choice unchanged. */
+  chat_endpoint_id?: number | null;
   status?: AgentConversationPatchSchemaStatus;
   title?: string | null;
 }

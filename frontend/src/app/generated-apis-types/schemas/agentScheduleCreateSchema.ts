@@ -17,6 +17,8 @@ export interface AgentScheduleCreateSchema {
      * @maxItems 5
      */
   auto_approve?: AgentScheduleCreateSchemaAutoApproveItem[];
+  /** The AI endpoint this schedule's conversation uses, one of the account's selectable endpoints. Omitted follows the account's schedule slot. */
+  chat_endpoint_id?: number | null;
   enabled?: boolean;
   /**
      * @minLength 1
