@@ -11995,7 +11995,7 @@
       },
       "ProviderCreateSchema": {
         "additionalProperties": false,
-        "description": "Create one provider row; add it to the chain immediately by default.\n\n``label`` is the endpoint's display name; a blank label falls back to the\nprovider id so the stored name is never empty. ``reasoning_effort`` and\n``model_version`` are chat-only; blank means \"none\". Saving a chat row\nruns a connection test first and is refused with ``422\nendpoint_test_failed`` when it fails.",
+        "description": "Create one provider row; add it to the chain immediately by default.\n\n``label`` is the endpoint's display name; a blank label falls back to the\nprovider id so the stored name is never empty. ``reasoning_effort`` and\n``model_version`` are chat-only; blank means \"none\". Saving a chat row\nruns a connection test first and is refused with ``422\nendpoint_test_failed`` when it fails. ``test_prompt`` replaces that test's\nuser message (1 to 500 characters); it is sent once and never stored.",
         "properties": {
           "activate": {
             "default": true,
@@ -12110,6 +12110,19 @@
               }
             ],
             "title": "Supports Vision"
+          },
+          "test_prompt": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Test Prompt"
           }
         },
         "required": [
@@ -12523,7 +12536,7 @@
       },
       "ProviderUpdateSchema": {
         "additionalProperties": false,
-        "description": "Full replacement of one provider row.\n\nOmit ``api_key`` to keep the stored key; set ``clear_api_key`` to remove it.\n``activate`` defaults to ``False`` so editing an inactive saved provider\nnever silently adds it to the chain; activation must be explicit.  When\n``activate`` is false the row keeps its current active state and priority.\nWhen it is true on an inactive row, the row is appended to the chain.\nSaving a chat row runs a connection test first, exactly like create.",
+        "description": "Full replacement of one provider row.\n\nOmit ``api_key`` to keep the stored key; set ``clear_api_key`` to remove it.\n``activate`` defaults to ``False`` so editing an inactive saved provider\nnever silently adds it to the chain; activation must be explicit.  When\n``activate`` is false the row keeps its current active state and priority.\nWhen it is true on an inactive row, the row is appended to the chain.\nSaving a chat row runs a connection test first, exactly like create,\nwith the same optional, unstored ``test_prompt``.",
         "properties": {
           "activate": {
             "default": false,
@@ -12643,6 +12656,19 @@
               }
             ],
             "title": "Supports Vision"
+          },
+          "test_prompt": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Test Prompt"
           }
         },
         "required": [

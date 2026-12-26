@@ -18,6 +18,7 @@ import pytest
 
 from app.infrastructure.ai import deepseek_client
 from app.infrastructure.ai.probe import ProbeOutcome, ProviderProbe
+from app.infrastructure.ai.probe_prompt import PROBE_MAX_TOKENS
 from app.infrastructure.ai.provider_factory import ProviderFactory
 from app.infrastructure.config.settings import Settings
 from app.module.knowledge.domain.provider_runtime_domain import ProviderConfig
@@ -157,7 +158,7 @@ def test_probe_success_uses_the_candidate_anthropic_model_and_effort(
 
     body = _request_json(calls[0])
     assert body["model"] == "claude-haiku-5-5"
-    assert body["max_tokens"] == 16
+    assert body["max_tokens"] == PROBE_MAX_TOKENS
     assert body["stream"] is False
     assert body["output_config"] == {"effort": "low"}
     assert str(calls[0].url) == "https://api.anthropic.com/v1/messages"
@@ -214,7 +215,7 @@ def test_probe_success_sends_deepseek_effort_without_the_legacy_thinking_field(
 
     body = _request_json(calls[0])
     assert body["model"] == "deepseek-reasoner"
-    assert body["max_tokens"] == 16
+    assert body["max_tokens"] == PROBE_MAX_TOKENS
     assert body["stream"] is False
     assert body["reasoning_effort"] == "high"
     assert "thinking" not in body

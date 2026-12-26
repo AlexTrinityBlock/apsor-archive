@@ -46,6 +46,7 @@ class FakeProviderProbe:
         *,
         model: str,
         reasoning_effort: str | None,
+        prompt: str | None = None,
     ) -> ProbeOutcome:
         self.calls.append((config.row_id, model, reasoning_effort))
         if not self.ok:

@@ -96,6 +96,22 @@ interface ProviderEditorDraft {
   readonly api_key: string | null;
   readonly clear_api_key: boolean;
   readonly activate: boolean;
+  /** The save test's user message; sent once, never stored. */
+  readonly test_prompt: string | null;
+}
+
+const TEST_PROMPT_MAX = 500;
+
+/**
+ * The save test's message to send; `null` sends nothing, so the server tests
+ * with its default greeting. The field's `maxLength` keeps it within 500.
+ */
+function endpointTestPrompt(
+  storesEndpointText: boolean,
+  value: string,
+): string | null {
+  const trimmed = value.trim();
+  return storesEndpointText && trimmed.length > 0 ? trimmed : null;
 }
 
 /** The chat endpoint's image-input setting; "auto" stores NULL. */
@@ -287,6 +303,32 @@ function capabilityLabel(capability: Capability, t: Translate): string {
       return t("settings.providers.capabilityWebSearch");
     case "web_fetch":
       return t("settings.providers.capabilityWebFetch");
+  }
+}
+
+function capabilityTitle(capability: Capability, t: Translate): string {
+  switch (capability) {
+    case "chat":
+      return t("settings.providers.capabilityTitleChat");
+    case "embedding":
+      return t("settings.providers.capabilityTitleEmbedding");
+    case "web_search":
+      return t("settings.providers.capabilityTitleWebSearch");
+    case "web_fetch":
+      return t("settings.providers.capabilityTitleWebFetch");
+  }
+}
+
+function capabilityDescription(capability: Capability, t: Translate): string {
+  switch (capability) {
+    case "chat":
+      return t("settings.providers.capabilityDescriptionChat");
+    case "embedding":
+      return t("settings.providers.capabilityDescriptionEmbedding");
+    case "web_search":
+      return t("settings.providers.capabilityDescriptionWebSearch");
+    case "web_fetch":
+      return t("settings.providers.capabilityDescriptionWebFetch");
   }
 }
 
@@ -689,6 +731,7 @@ function createPayload(draft: ProviderEditorDraft): ProviderCreateSchema {
     model_version: draft.model_version,
     api_key: draft.api_key,
     activate: draft.activate,
+    test_prompt: draft.test_prompt,
   };
 }
 
@@ -706,6 +749,7 @@ function updatePayload(draft: ProviderEditorDraft): ProviderUpdateSchema {
     api_key: draft.api_key,
     clear_api_key: draft.clear_api_key,
     activate: draft.activate,
+    test_prompt: draft.test_prompt,
   };
 }
 
@@ -854,6 +898,9 @@ function ProviderEditorDialog({
   const [activate, setActivate] = useState(
     initial ? initial.is_active : true,
   );
+  const [testPrompt, setTestPrompt] = useState(() =>
+    t("settings.providers.endpoint.testPromptDefault"),
+  );
   const [formError, setFormError] = useState<string | null>(null);
 
   const supportsMaxOutput = group.capability === "chat";
@@ -900,6 +947,8 @@ function ProviderEditorDialog({
   const maxOutputFieldId = `${fieldId}-max-output`;
   const visionFieldId = `${fieldId}-vision`;
   const keyFieldId = `${fieldId}-key`;
+  const testPromptFieldId = `${fieldId}-test-prompt`;
+  const testPromptHelpId = `${fieldId}-test-prompt-help`;
   const submitLabel = editorSubmitLabel(
     isEndpoint,
     initial !== undefined,
@@ -1033,6 +1082,7 @@ function ProviderEditorDialog({
       api_key: trimmedKey.length > 0 ? trimmedKey : null,
       clear_api_key: clearKey,
       activate: isNone ? false : activate,
+      test_prompt: endpointTestPrompt(storesEndpointText, testPrompt),
     });
   };
 
@@ -1042,7 +1092,7 @@ function ProviderEditorDialog({
         capability: capabilityLabel(group.capability, t),
       })}
       title={editorTitle(isEndpoint, initial !== undefined, t)}
-      description={group.description}
+      description={capabilityDescription(group.capability, t)}
       onClose={onClose}
       actions={
         <>
@@ -1311,6 +1361,31 @@ function ProviderEditorDialog({
                 disabled={saving || apiKey.trim().length > 0}
                 onChange={setClearKey}
               />
+            </div>
+          ) : null}
+
+          {storesEndpointText ? (
+            <div className="field registry-form__wide">
+              <label className="field-label" htmlFor={testPromptFieldId}>
+                {t("settings.providers.endpoint.fieldTestPrompt")}
+              </label>
+              <textarea
+                id={testPromptFieldId}
+                className="textarea"
+                rows={2}
+                value={testPrompt}
+                onChange={(event) => {
+                  setTestPrompt(event.target.value);
+                  setFormError(null);
+                }}
+                maxLength={TEST_PROMPT_MAX}
+                placeholder={t("settings.providers.endpoint.testPromptDefault")}
+                aria-describedby={testPromptHelpId}
+                disabled={saving}
+              />
+              <span className="field-help" id={testPromptHelpId}>
+                {t("settings.providers.endpoint.testPromptHelp")}
+              </span>
             </div>
           ) : null}
 
@@ -1835,9 +1910,11 @@ function RegistrySection({
             {capabilityLabel(group.capability, t)}
           </p>
           <h3 className="registry-section__title" id={`${group.capability}-title`}>
-            {group.title}
+            {capabilityTitle(group.capability, t)}
           </h3>
-          <p className="registry-section__copy">{group.description}</p>
+          <p className="registry-section__copy">
+            {capabilityDescription(group.capability, t)}
+          </p>
           <p className="registry-section__copy">
             {t("settings.providers.chainHelp")}
           </p>
@@ -1895,7 +1972,7 @@ function RegistrySection({
       </div>
 
       <ProviderTestLog
-        title={group.title}
+        title={capabilityTitle(group.capability, t)}
         result={sectionTest?.result ?? null}
         error={sectionTest?.error ?? null}
       />

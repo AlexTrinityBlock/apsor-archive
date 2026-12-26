@@ -13,7 +13,8 @@
  * never silently adds it to the chain; activation must be explicit.  When
  * ``activate`` is false the row keeps its current active state and priority.
  * When it is true on an inactive row, the row is appended to the chain.
- * Saving a chat row runs a connection test first, exactly like create.
+ * Saving a chat row runs a connection test first, exactly like create,
+ * with the same optional, unstored ``test_prompt``.
  */
 export interface ProviderUpdateSchema {
   activate?: boolean;
@@ -33,4 +34,5 @@ export interface ProviderUpdateSchema {
   provider: string;
   reasoning_effort?: string | null;
   supports_vision?: boolean | null;
+  test_prompt?: string | null;
 }
