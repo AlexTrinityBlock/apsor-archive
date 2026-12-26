@@ -9,9 +9,12 @@ account can edit the global registry. It writes to four independent capability
 tables, so one capability can never overwrite another:
 
 - **Chat** — `chat_provider_config`: DeepSeek, Anthropic Claude, OpenAI
-  (GPT), Google Gemini, or any OpenAI-compatible chat endpoint (provider kinds
-  `deepseek`, `anthropic`, `openai`, `gemini`, `openai-compatible`; the
-  `openai` and `gemini` kinds default to `https://api.openai.com/v1` and
+  (GPT), Google Gemini, any OpenAI-compatible chat endpoint, or any
+  OpenAI-compatible server's Responses API (provider kinds `deepseek`,
+  `anthropic`, `openai`, `gemini`, `openai-compatible`, `openai-responses`;
+  `openai-compatible` calls `/chat/completions` and `openai-responses` calls
+  `/responses` under the base URL each requires; the `openai` and `gemini`
+  kinds default to `https://api.openai.com/v1` and
   `https://generativelanguage.googleapis.com`). A chat row is an **AI endpoint** that
   accounts are assigned to. Its `label` is the required **AI endpoint name**
   shown everywhere the endpoint is chosen or reported (the provider kind is
@@ -78,8 +81,12 @@ separate web credential is needed. An Anthropic key can live in
 In the same way an OpenAI key can live in `.secrets/openai.env` as
 `OPENAI_API_KEY` (or `APSOR_OPENAI_API_KEY`) for `openai` endpoints, and a
 Gemini key in `.secrets/gemini.env` as `GEMINI_API_KEY` (or
-`APSOR_GEMINI_API_KEY`) for `gemini` endpoints. An `openai-compatible` endpoint
-has no deployment key and needs a base URL.
+`APSOR_GEMINI_API_KEY`) for `gemini` endpoints. An `openai-compatible` or
+`openai-responses` endpoint has no deployment key and needs a base URL. The
+endpoint editor shows examples for both: for `openai-compatible`, GLM 5.3 Flash
+(`glm-5.3-flash` at `https://api.z.ai/api/paas/v4`) or Mistral
+(`mistral-5-flash` at `https://api.mistral.ai/v1`); for `openai-responses`, the
+server's API root such as `https://api.example.com/v1`.
 
 A chat endpoint owns its key, not the account. Multiple accounts may share one
 endpoint, and rotating or clearing the endpoint's key affects every account
@@ -334,6 +341,7 @@ client then turns thinking off (it sends DeepSeek's
 | OpenAI-compatible | GPT-5.5 / 5.2 / 5.4 / 5.1 / 5, o-series | per model, `none`/`minimal`–`xhigh` | per model |
 | OpenAI-compatible | Gemini 2.5 / 3 Flash / 4, Grok 4.3–4.7 | per model | per model |
 | OpenAI | the same GPT and o-series rows as OpenAI-compatible | per model | per model |
+| OpenAI-compatible (Responses) | the same GPT, o-series, and Grok rows as OpenAI-compatible | per model | per model |
 | Gemini | Gemini 4 Neon / Hydrogen, Helium | `low`–`xhigh` (Helium also `minimal`) | `high` |
 | Gemini | Gemini 4 Carbon, 3.8 Flash, 3.6 Flash, 3.1 Pro, 3 Pro | per model, `minimal`/`low`–`high` | per model |
 | Gemini | Gemini 3.5 / 3.1 Flash-Lite, 3 Flash | `minimal`–`high` | per model |
@@ -494,6 +502,34 @@ OpenAI's own request shape: the output cap is sent as `max_completion_tokens`
 (not `max_tokens`), no `temperature` is sent (reasoning models reject it), the
 effort is sent as `reasoning_effort`, and DeepSeek's `thinking` switch is never
 sent. The `openai-compatible` and `deepseek` request bodies are unchanged.
+
+An `openai-responses` endpoint calls the server's **Responses API**
+(`POST /responses` under the base URL) through the same official `openai` SDK
+client (`responses.create`, streamed or not; `max_retries=0`, redirects not
+followed, no `X-Stainless-*` headers). Every request is stateless: it sends
+`store: false` and the whole conversation as `input` items, never
+`previous_response_id` or a `conversation`, so PostgreSQL stays the only
+transcript and each request only appends to the previous one. System and user
+messages become message items (images as `input_image`), an assistant reply
+becomes its text followed by one `function_call` item per tool call, and a
+tool result becomes a `function_call_output` with the same `call_id`. Tools
+are sent as function tools with `strict: false`. The effort is sent as
+`reasoning: {"effort": ...}` (chat also asks for `summary: "auto"`, so a
+reasoning summary streams as reasoning) and then no `temperature`; without an
+effort the temperature is sent and `reasoning` is omitted. The cap is sent as
+`max_output_tokens`. Chat asks for `include: ["reasoning.encrypted_content"]`:
+the reasoning items that come back with encrypted content are stored on the
+assistant message and sent back before its text and tool calls on later
+turns, only to the same base URL, so a reasoning model keeps its chain
+without server-side state. A 400 that names `include`, the reasoning summary,
+`reasoning`, or `max_output_tokens` is resent once without that field, and the
+first three stay omitted for that endpoint and model until the process
+restarts. A response that stops `incomplete` at `max_output_tokens` is a
+`length` finish (the output-limit error when it has neither text nor a tool
+call), and a `failed` response, an `error` event, or a stream that closes
+before its terminal event is a provider error, so the slot's backup takes
+over before any output. The `openai-compatible` kind stays on Chat
+Completions, unchanged.
 
 The Gemini adapter calls the Gemini **Interactions API** through Google's
 official `google-genai` Python SDK (`client.aio.interactions.create`, streamed

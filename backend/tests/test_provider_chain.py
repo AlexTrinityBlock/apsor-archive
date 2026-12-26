@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from app.infrastructure.ai.anthropic_client import AnthropicClient
 from app.infrastructure.ai.deepseek_client import DeepSeekClient
 from app.infrastructure.ai.gemini_client import GeminiClient
+from app.infrastructure.ai.openai_responses_client import OpenAIResponsesClient
 
 
 def _capability(registry: dict[str, Any], name: str) -> dict[str, Any]:
@@ -273,6 +274,28 @@ def test_native_openai_and_gemini_rows_build_their_sdk_clients(
     if provider == "openai":
         assert runtime.text_generator.cap_field == "max_completion_tokens"
         assert runtime.text_generator.send_temperature is False
+
+
+def test_responses_row_builds_the_responses_client(client: TestClient) -> None:
+    response = client.post(
+        "/api/v1/settings/providers/chat",
+        json={
+            "provider": "openai-responses",
+            "label": "Responses primary",
+            "model": "gpt-oss-120b",
+            "base_url": "https://api.example.com/v1/",
+            "api_key": "sk-responses-chain-4321",
+        },
+    )
+    assert response.status_code == 200, response.text
+    group = _capability(response.json(), "chat")
+    assert "openai-responses" in group["allowed_providers"]
+    assert group["active"]["provider"] == "openai-responses"
+    assert group["active"]["base_url"] == "https://api.example.com/v1"
+
+    runtime = client.app.state.ai_runtime
+    assert isinstance(runtime.text_generator, OpenAIResponsesClient)
+    assert runtime.text_generator.base_url == "https://api.example.com/v1"
 
 
 def test_anthropic_row_accepts_a_deepseek_compatible_base_url(

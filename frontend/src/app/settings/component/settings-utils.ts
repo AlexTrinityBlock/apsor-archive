@@ -17,7 +17,6 @@ export type SettingsTone = "ok" | "degraded" | "error" | "unknown";
 const PROVIDER_LABELS: Readonly<Record<string, string>> = {
   anthropic: "Anthropic",
   deepseek: "DeepSeek",
-  "openai-compatible": "OpenAI-compatible",
   openai: "OpenAI",
   gemini: "Google Gemini",
   tavily: "Tavily",
@@ -95,6 +94,12 @@ export function providerDisplayName(provider: string): string {
   }
   if (provider === "none") {
     return settingsLabel("settings.utils.providerNone");
+  }
+  if (provider === "openai-compatible") {
+    return settingsLabel("settings.utils.providerOpenAiCompatible");
+  }
+  if (provider === "openai-responses") {
+    return settingsLabel("settings.utils.providerOpenAiResponses");
   }
   return PROVIDER_LABELS[provider] ?? provider;
 }

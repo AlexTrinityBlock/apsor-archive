@@ -3,11 +3,11 @@
 An AI endpoint stores one default ``reasoning_effort``. The provider clients
 send it verbatim: the Anthropic client as ``output_config.effort``, the
 OpenAI-format client (provider kinds ``deepseek``, ``openai``, and
-``openai-compatible``) as the Chat Completions ``reasoning_effort`` field, and
-the Gemini client (provider kind ``gemini``, the Interactions API) as
+``openai-compatible``) as the Chat Completions ``reasoning_effort`` field, the
+Responses client (provider kind ``openai-responses``) as ``reasoning.effort``,
+and the Gemini client (provider kind ``gemini``, the Interactions API) as
 ``generation_config.thinking_level`` on every Gemini model. An empty value
-omits the field; on a
-``deepseek`` endpoint the client then sends ``thinking: {"type": "disabled"}``
+omits the field; on a ``deepseek`` endpoint the client then sends ``thinking: {"type": "disabled"}``
 instead, so "omit" means "thinking off" there and "the provider's default"
 everywhere else.
 
@@ -43,6 +43,9 @@ ANTHROPIC = ("anthropic",)
 # The OpenAI-format client serves these provider kinds; ``deepseek`` is also
 # used for other OpenAI-compatible base URLs, and ``openai`` is OpenAI's own API.
 OPENAI_WIRE = ("deepseek", "openai", "openai-compatible")
+# OpenAI's and xAI's models document the same effort values on the Responses
+# API (``reasoning.effort``), so their presets also cover ``openai-responses``.
+OPENAI_REASONING_WIRE = (*OPENAI_WIRE, "openai-responses")
 # The native Gemini client (``google-genai`` SDK, ``thinking_config``).
 GEMINI_NATIVE = ("gemini",)
 
@@ -192,7 +195,7 @@ EFFORT_PRESETS: tuple[EffortPreset, ...] = (
     EffortPreset(
         key="gpt-6-none",
         family="GPT-6 Luna / GPT-6.1 Terra",
-        providers=OPENAI_WIRE,
+        providers=OPENAI_REASONING_WIRE,
         pattern=r"gpt-(?:6-luna|6\.1-terra)(?:-[\w.-]+)?",
         efforts=("none", "low", "medium", "high", "xhigh", "max"),
         provider_default="medium",
@@ -202,7 +205,7 @@ EFFORT_PRESETS: tuple[EffortPreset, ...] = (
     EffortPreset(
         key="gpt-6",
         family="GPT-6.x (Astra, Sol)",
-        providers=OPENAI_WIRE,
+        providers=OPENAI_REASONING_WIRE,
         pattern=r"gpt-6(?:\.\d+)?(?:-[\w.-]+)?",
         efforts=("low", "medium", "high", "xhigh", "max"),
         provider_default="medium",
@@ -212,7 +215,7 @@ EFFORT_PRESETS: tuple[EffortPreset, ...] = (
     EffortPreset(
         key="gpt-5-5",
         family="GPT-5.5",
-        providers=OPENAI_WIRE,
+        providers=OPENAI_REASONING_WIRE,
         pattern=r"gpt-5\.5(?:-[\w.-]+)?",
         efforts=("none", "low", "medium", "high", "xhigh"),
         provider_default="medium",
@@ -222,7 +225,7 @@ EFFORT_PRESETS: tuple[EffortPreset, ...] = (
     EffortPreset(
         key="gpt-5-2",
         family="GPT-5.2 / GPT-5.4",
-        providers=OPENAI_WIRE,
+        providers=OPENAI_REASONING_WIRE,
         pattern=r"gpt-5\.[24](?:-[\w.-]+)?",
         efforts=("none", "low", "medium", "high", "xhigh"),
         provider_default="none",
@@ -232,7 +235,7 @@ EFFORT_PRESETS: tuple[EffortPreset, ...] = (
     EffortPreset(
         key="gpt-5-1",
         family="GPT-5.1",
-        providers=OPENAI_WIRE,
+        providers=OPENAI_REASONING_WIRE,
         pattern=r"gpt-5\.1(?:-[\w.-]+)?",
         efforts=("none", "low", "medium", "high"),
         provider_default="none",
@@ -242,7 +245,7 @@ EFFORT_PRESETS: tuple[EffortPreset, ...] = (
     EffortPreset(
         key="gpt-5",
         family="GPT-5 (mini, nano)",
-        providers=OPENAI_WIRE,
+        providers=OPENAI_REASONING_WIRE,
         pattern=r"gpt-5(?:-(?:mini|nano))?" + _DATE_SUFFIX,
         efforts=("minimal", "low", "medium", "high"),
         provider_default="medium",
@@ -252,7 +255,7 @@ EFFORT_PRESETS: tuple[EffortPreset, ...] = (
     EffortPreset(
         key="openai-o-series",
         family="OpenAI o1 / o3 / o4-mini",
-        providers=OPENAI_WIRE,
+        providers=OPENAI_REASONING_WIRE,
         pattern=r"o(?:1|3|4)(?:-(?:mini|pro))?" + _DATE_SUFFIX,
         efforts=("low", "medium", "high"),
         provider_default="medium",
@@ -419,7 +422,7 @@ EFFORT_PRESETS: tuple[EffortPreset, ...] = (
     EffortPreset(
         key="grok-4-6",
         family="Grok 4.6 / 4.7",
-        providers=OPENAI_WIRE,
+        providers=OPENAI_REASONING_WIRE,
         pattern=r"grok-4\.[67](?:-[\w.-]+)?",
         efforts=("low", "medium", "high", "xhigh"),
         provider_default="high",
@@ -429,7 +432,7 @@ EFFORT_PRESETS: tuple[EffortPreset, ...] = (
     EffortPreset(
         key="grok-4-5",
         family="Grok 4.5",
-        providers=OPENAI_WIRE,
+        providers=OPENAI_REASONING_WIRE,
         pattern=r"grok-4\.5(?:-[\w.-]+)?",
         efforts=("low", "medium", "high"),
         provider_default="high",
@@ -439,7 +442,7 @@ EFFORT_PRESETS: tuple[EffortPreset, ...] = (
     EffortPreset(
         key="grok-4-3",
         family="Grok 4.3",
-        providers=OPENAI_WIRE,
+        providers=OPENAI_REASONING_WIRE,
         pattern=r"grok-4\.3(?:-[\w.-]+)?",
         efforts=("none", "low", "medium"),
         provider_default="low",
@@ -503,6 +506,7 @@ def omit_disables_thinking(provider: str) -> bool:
 __all__ = [
     "EFFORT_PRESETS",
     "OMIT_DISABLES_THINKING_PROVIDERS",
+    "OPENAI_REASONING_WIRE",
     "EffortPreset",
     "effort_preset_for",
     "lowest_effort",

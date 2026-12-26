@@ -246,6 +246,7 @@ from app.module.agent.protocol.endpoint_choice_protocol import (
 from app.module.agent.protocol.tool_image_protocol import ToolImageServiceProtocol
 from app.module.agent.protocol.usage_quota_protocol import AgentQuotaProtocol
 from app.module.agent.schema.agent_schema import (
+    AGENT_PROVIDERS,
     AgentActiveRunSchema,
     AgentApprovalSchema,
     AgentConversationCreateSchema,
@@ -752,7 +753,7 @@ class AgentService:
         companion: CompanionPersona | None = None,
     ) -> AgentConversationSchema:
         provider = payload.provider or self.default_provider
-        if provider not in {"deepseek", "openai-compatible", "anthropic", "openai", "gemini"}:
+        if provider not in AGENT_PROVIDERS:
             provider = "deepseek"
         model = payload.model or self.default_model or "deepseek-flash"
         chosen = (

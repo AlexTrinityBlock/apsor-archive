@@ -8,8 +8,10 @@
 四张相互独立的能力表，因此一种能力永远不会覆盖另一种：
 
 - **聊天** —— `chat_provider_config`：DeepSeek、Anthropic Claude、OpenAI
-  （GPT）、Google Gemini 或任何 OpenAI 兼容的聊天端点（提供商种类
-  `deepseek`、`anthropic`、`openai`、`gemini`、`openai-compatible`；`openai`
+  （GPT）、Google Gemini、任何 OpenAI 兼容的聊天端点，或任何 OpenAI 兼容服务器的
+  Responses API（提供商种类 `deepseek`、`anthropic`、`openai`、`gemini`、
+  `openai-compatible`、`openai-responses`；`openai-compatible` 调用各自必填的基础
+  URL 下的 `/chat/completions`，`openai-responses` 则调用 `/responses`；`openai`
   和 `gemini` 种类默认使用 `https://api.openai.com/v1` 和
   `https://generativelanguage.googleapis.com`）。聊天行是账户所分配的 **AI 端点**。它的 `label`
   是必填的 **AI 端点名称**，凡是选择或显示该端点的地方都以它识别（提供商
@@ -61,7 +63,11 @@ SHA-256 推导口令密钥。这些密文仍可解密，而每次 API 与 worker
 端点的 OpenAI 密钥可以放在 `.secrets/openai.env` 中，名为 `OPENAI_API_KEY`
 （或 `APSOR_OPENAI_API_KEY`）；`gemini` 端点的 Gemini 密钥可以放在
 `.secrets/gemini.env` 中，名为 `GEMINI_API_KEY`（或 `APSOR_GEMINI_API_KEY`）。
-`openai-compatible` 端点没有部署密钥，且需要基础 URL。
+`openai-compatible` 和 `openai-responses` 端点没有部署密钥，且需要基础 URL。
+端点编辑器会为两者显示示例：`openai-compatible` 为 GLM 5.3 Flash
+（`glm-5.3-flash`，位于 `https://api.z.ai/api/paas/v4`）或 Mistral
+（`mistral-5-flash`，位于 `https://api.mistral.ai/v1`）；`openai-responses`
+则为服务器的 API 根地址，例如 `https://api.example.com/v1`。
 
 聊天端点拥有其密钥，而不是账户。多个账户可以共享一个端点，轮换或清除该端点
 的密钥会影响分配到它的每个账户。没有加密密钥的行可以使用提供商范围的环境
@@ -265,6 +271,7 @@ root 也可以让账户为单个对话挑选端点。账户可以选的端点称
 | OpenAI 兼容 | GPT-5.5/5.2/5.4/5.1/5、o 系列 | 按模型，`none`/`minimal`–`xhigh` | 按模型 |
 | OpenAI 兼容 | Gemini 2.5/3 Flash/4、Grok 4.3–4.7 | 按模型 | 按模型 |
 | OpenAI | 与 OpenAI 兼容相同的 GPT 和 o 系列行 | 按模型 | 按模型 |
+| OpenAI 兼容（Responses） | 与 OpenAI 兼容相同的 GPT、o 系列和 Grok 行 | 按模型 | 按模型 |
 | Gemini | Gemini 4 Neon/Hydrogen、Helium | `low`–`xhigh`（Helium 另有 `minimal`） | `high` |
 | Gemini | Gemini 4 Carbon、3.8 Flash、3.6 Flash、3.1 Pro、3 Pro | 按模型，`minimal`/`low`–`high` | 按模型 |
 | Gemini | Gemini 3.5/3.1 Flash-Lite、3 Flash | `minimal`–`high` | 按模型 |
@@ -395,6 +402,26 @@ Claude API 两者都接受。SDK 的 `X-Stainless-*` 遥测标头会被省略，
 请求形式：输出上限以 `max_completion_tokens`（而非 `max_tokens`）发送，不发送
 `temperature`（推理模型会拒绝它），力度以 `reasoning_effort` 发送，且绝不发送
 DeepSeek 的 `thinking` 开关。`openai-compatible` 和 `deepseek` 的请求内容不变。
+
+`openai-responses` 端点通过同一个官方 `openai` SDK 客户端（`responses.create`，
+流式或非流式；`max_retries=0`、不跟随重定向、不发送 `X-Stainless-*` 标头）调用
+服务器的 **Responses API**（基础 URL 下的 `POST /responses`）。每个请求都是无状态的：
+它发送 `store: false` 和完整对话作为 `input` 项目，绝不发送 `previous_response_id`
+或 `conversation`，因此 PostgreSQL 仍是唯一的对话记录，每个请求都只在前一个请求之后
+追加内容。系统和用户消息成为消息项目（图片为 `input_image`），助手回复成为其文本，
+后面接着每个工具调用各一个 `function_call` 项目，工具结果则成为带有相同 `call_id`
+的 `function_call_output`。工具以 `strict: false` 的函数工具发送。力度以
+`reasoning: {"effort": ...}` 发送（对话也会请求 `summary: "auto"`，让推理摘要以推理
+内容流式输出），此时不发送 `temperature`；没有力度时会发送温度并省略 `reasoning`。
+输出上限以 `max_output_tokens` 发送。对话会请求
+`include: ["reasoning.encrypted_content"]`：带有加密内容的推理项目会存放在助手消息上，
+并在之后的轮次中、在其文本和工具调用之前发回，而且只发回同一个基础 URL，因此推理模型
+不需要服务器端状态也能保有推理上下文。指明 `include`、推理摘要、`reasoning` 或
+`max_output_tokens` 的 400 会移除该字段后重发一次，前三者在进程重新启动前，对该端点和
+模型都会持续省略。在 `max_output_tokens` 处以 `incomplete` 停止的响应是 `length`
+结束（既无文本也无工具调用时为输出上限错误）；`failed` 响应、`error` 事件，或在终止
+事件前关闭的流都是提供商错误，因此在任何输出之前由该槽位的备用端点接手。
+`openai-compatible` 种类继续使用 Chat Completions，不受影响。
 
 Gemini 适配器通过 Google 官方的 `google-genai` Python SDK
 （`client.aio.interactions.create`，流式或非流式）调用 Gemini 的

@@ -62,7 +62,15 @@ CHAT_TABLE_SPEC = ProviderTableSpec(
     ),
     model=ChatProviderConfigModel,
     allowed_providers=frozenset(
-        {"anthropic", "deepseek", "gemini", "openai", "openai-compatible", "none"}
+        {
+            "anthropic",
+            "deepseek",
+            "gemini",
+            "openai",
+            "openai-compatible",
+            "openai-responses",
+            "none",
+        }
     ),
     keyless_providers=frozenset({"none"}),
     default_base_url="https://api.deepseek.com",

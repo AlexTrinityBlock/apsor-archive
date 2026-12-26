@@ -371,3 +371,38 @@ def test_verified_at_is_not_writable_by_the_client(
     with owner_engine.connect() as connection:
         count = connection.execute(text("SELECT count(*) FROM chat_provider_config")).scalar_one()
     assert count == 0
+
+
+def test_a_responses_endpoint_is_tested_with_its_values_and_saved(client: TestClient) -> None:
+    factory = _install(client, _SuccessGenerator())
+
+    row = _create(
+        client,
+        provider="openai-responses",
+        label="Responses gateway",
+        model="gpt-oss-120b",
+        base_url="https://api.example.com/v1",
+        reasoning_effort="medium",
+    )
+
+    assert len(factory.configs) == 1
+    tested = factory.configs[0]
+    assert tested.provider == "openai-responses"
+    assert tested.base_url == "https://api.example.com/v1"
+    assert tested.model == "gpt-oss-120b"
+    assert tested.reasoning_effort == "medium"
+    assert row["provider"] == "openai-responses"
+    assert row["verified_at"] is not None
+
+
+def test_a_responses_endpoint_needs_a_base_url(client: TestClient) -> None:
+    factory = _install(client, _SuccessGenerator())
+    body = _body(provider="openai-responses", label="No URL", model="gpt-oss-120b")
+    del body["base_url"]
+
+    response = client.post(CHAT_URL, json=body)
+
+    assert response.status_code == 422, response.text
+    assert response.json()["error"] == "invalid_provider_config"
+    assert factory.configs == []
+    assert _row(client, "No URL") is None
