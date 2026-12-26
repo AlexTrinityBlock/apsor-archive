@@ -68,6 +68,7 @@ from app.module.agent.model.agent_model import (
     AgentRunModel,
 )
 from app.module.agent.model.agent_schedule_model import AgentScheduleModel
+from app.module.agent.protocol.endpoint_choice_protocol import EndpointChoiceUpdate
 from app.module.agent.repository.web_source_repository import WebSourceRepository
 
 
@@ -233,6 +234,7 @@ class AgentRepository:
         system_model: list[dict[str, Any]],
         system_data: dict[str, Any],
         now: datetime,
+        chat_endpoint_id: int | None = None,
     ) -> tuple[AgentConversationModel, AgentEntryModel]:
         async with self._transaction() as session:
             conversation = AgentConversationModel(
@@ -240,6 +242,7 @@ class AgentRepository:
                 title=title,
                 provider=provider,
                 model=model,
+                chat_provider_config_id=chat_endpoint_id,
                 provider_session_id=provider_session_id,
                 status=CONVERSATION_ACTIVE,
                 created_at=now,
@@ -325,6 +328,8 @@ class AgentRepository:
                 title=title,
                 provider=source.provider,
                 model=source.model,
+                # A fork keeps the source's chosen endpoint.
+                chat_provider_config_id=source.chat_provider_config_id,
                 provider_session_id=provider_session_id,
                 status=CONVERSATION_ACTIVE,
                 created_at=now,
@@ -459,6 +464,20 @@ class AgentRepository:
                 statement = statement.where(AgentConversationModel.status == status)
             return int((await session.execute(statement)).scalar_one())
 
+    async def record_conversation_model(
+        self, conversation_id: int, *, provider: str, model: str
+    ) -> None:
+        """Set the conversation's provider and model labels (display only)."""
+        async with self._transaction() as session:
+            await session.execute(
+                update(AgentConversationModel)
+                .where(
+                    AgentConversationModel.id == conversation_id,
+                    AgentConversationModel.user_id == self.user_id,
+                )
+                .values(provider=provider[:32], model=model[:128])
+            )
+
     async def update_conversation(
         self,
         conversation_id: int,
@@ -466,6 +485,7 @@ class AgentRepository:
         title: str | None,
         status: str | None,
         now: datetime,
+        endpoint: EndpointChoiceUpdate | None = None,
     ) -> AgentConversationModel | None:
         async with self._transaction() as session:
             conversation = await self._lock_conversation(
@@ -475,6 +495,21 @@ class AgentRepository:
             )
             if title is not None:
                 conversation.title = title
+            if endpoint is not None:
+                conversation.chat_provider_config_id = endpoint.endpoint_id
+                if endpoint.provider and endpoint.model:
+                    conversation.provider = endpoint.provider[:32]
+                    conversation.model = endpoint.model[:128]
+                # A conversation a schedule owns stores its choice on the
+                # schedule (the conversation may be recreated); keep both equal.
+                await session.execute(
+                    update(AgentScheduleModel)
+                    .where(
+                        AgentScheduleModel.conversation_id == conversation_id,
+                        AgentScheduleModel.user_id == self.user_id,
+                    )
+                    .values(chat_provider_config_id=endpoint.endpoint_id)
+                )
             if status is not None:
                 if status == CONVERSATION_ARCHIVED and conversation.status != CONVERSATION_ARCHIVED:
                     conversation.archived_at = now
@@ -1718,27 +1753,37 @@ class AgentRepository:
             return (await session.execute(statement)).scalar_one_or_none()
 
     async def schedule_auto_approves(self, run_id: int, tool_name: str) -> bool:
-        """Whether the run's own schedule lets ``tool_name`` run without a card.
+        """Whether the run's schedule lets ``tool_name`` run without a card.
 
-        Read from the run row (``origin = 'schedule'`` and its ``schedule_id``)
-        and that schedule's ``auto_approve`` grants, both owner-scoped; never
-        from a model argument. A run the person started, or whose schedule was
-        deleted, never qualifies, and each Google action is granted on its own.
+        Two runs qualify, both read from the run row and the schedule's
+        ``auto_approve`` grants (owner-scoped), never from a model argument:
+        a run the schedule started (``origin = 'schedule'`` and its
+        ``schedule_id``), and a run the person started by typing in the
+        conversation that schedule owns (owner decision 2026-12-26). Wake-ups
+        and every other conversation still ask, a deleted schedule grants
+        nothing, and each Google action is granted on its own.
         """
         async with self._read() as session:
+            started_by_schedule = (AgentRunModel.origin == "schedule") & (
+                AgentRunModel.schedule_id == AgentScheduleModel.id
+            )
+            typed_in_schedule_conversation = (AgentRunModel.origin == "user") & (
+                AgentRunModel.conversation_id == AgentScheduleModel.conversation_id
+            )
             statement = (
                 select(literal(tool_name) == any_(AgentScheduleModel.auto_approve))
                 .join(
                     AgentRunModel,
-                    (AgentRunModel.schedule_id == AgentScheduleModel.id)
+                    (started_by_schedule | typed_in_schedule_conversation)
                     & (AgentRunModel.user_id == AgentScheduleModel.user_id),
                 )
                 .where(
                     AgentRunModel.id == run_id,
                     AgentRunModel.user_id == self.user_id,
-                    AgentRunModel.origin == "schedule",
                     AgentScheduleModel.user_id == self.user_id,
                 )
+                .order_by(AgentScheduleModel.id)
+                .limit(1)
             )
             return bool((await session.execute(statement)).scalar_one_or_none())
 

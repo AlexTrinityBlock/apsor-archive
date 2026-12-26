@@ -5,6 +5,7 @@ import { Icon } from "../../component/Icon";
 import { useListConnectors } from "../../generated-apis-types/connectors/connectors";
 import { useI18n, type TranslationKey } from "../../i18n";
 import { useScheduleCopy } from "../hook/useScheduleCopy";
+import { scheduleModelText, useScheduleModels } from "../hook/useScheduleModels";
 import {
   NAME_MAX_CHARS,
   PRESETS,
@@ -361,6 +362,11 @@ export function ScheduleFields({
         ) : null}
       </p>
 
+      <ModelField
+        value={draft.chatEndpointId}
+        onChange={(chatEndpointId) => set({ chatEndpointId })}
+      />
+
       <GoogleField grants={draft.grants} onChange={(grants) => set({ grants })} />
     </div>
   );
@@ -508,6 +514,72 @@ function ZoneField({
           </option>
         ))}
       </select>
+    </div>
+  );
+}
+
+/**
+ * The schedule's model: Default (the account's schedule slot), then the
+ * endpoints the account may choose, then a stored choice that is no longer
+ * available. Hidden when there is nothing to choose and nothing is stored.
+ */
+function ModelField({
+  value,
+  onChange,
+}: {
+  readonly value: number | null;
+  readonly onChange: (value: number | null) => void;
+}) {
+  const { t } = useI18n();
+  const id = useId();
+  const models = useScheduleModels();
+  // The value the dialog opened with keeps the field on screen while edited.
+  const [initial] = useState(value);
+  if (!models.visible(initial) && !models.visible(value)) {
+    return null;
+  }
+  const unavailable =
+    value !== null && !models.options.some((option) => option.id === value);
+  return (
+    <div className="field">
+      <label className="field-label" htmlFor={id}>
+        {t("schedules.form.model")}
+      </label>
+      <select
+        id={id}
+        className="select"
+        value={value === null ? "" : String(value)}
+        aria-describedby={`${id}-help`}
+        onChange={(event) => {
+          const next = event.currentTarget.value;
+          onChange(next.length > 0 ? Number(next) : null);
+        }}
+      >
+        <option value="">
+          {scheduleModelText(models, null, t, {
+            default: "schedules.form.modelDefault",
+            unavailable: "schedules.form.modelUnavailable",
+            plainDefault: "schedules.form.modelDefaultPlain",
+          })}
+        </option>
+        {models.options.map((option) => (
+          <option key={option.id} value={String(option.id)}>
+            {option.label}
+          </option>
+        ))}
+        {unavailable ? (
+          <option value={String(value)}>
+            {scheduleModelText(models, value, t, {
+              default: "schedules.form.modelDefault",
+              unavailable: "schedules.form.modelUnavailable",
+              plainDefault: "schedules.form.modelDefaultPlain",
+            })}
+          </option>
+        ) : null}
+      </select>
+      <p className="field-help" id={`${id}-help`}>
+        {t("schedules.form.modelHelp")}
+      </p>
     </div>
   );
 }

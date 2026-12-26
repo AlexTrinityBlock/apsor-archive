@@ -72,7 +72,7 @@ the migration tool.
 | 4 | Memories and summaries | `memory`, `memory_summary` |
 | 5 | Ingestion and maintenance jobs | `file_ingest_job`, `file_index_rebuild_job`, `url_download` |
 | 6 | Paper basket, sharing, and cleanup | `trash_entry`, `file_share`, `storage_cleanup_run`, `storage_cleanup_notice`, `storage_cleanup_tombstone` |
-| 7 | Agent conversations | `agent_conversation`, `agent_entry`, `agent_run`, `agent_approval`, `chat_upload_backfill`, `agent_web_source`, `saved_question`, `agent_schedule` |
+| 7 | Agent conversations | `account_chat_endpoint_grant`, `agent_conversation`, `agent_entry`, `agent_run`, `agent_approval`, `chat_upload_backfill`, `agent_web_source`, `saved_question`, `agent_schedule` |
 | 8 | Agent tools and integrations | `mcp_server`, `mcp_server_tool`, `mcp_lan_host`, `connector_oauth_client`, `connector_connection`, `auth_identity`, `connector_oauth_state` |
 | 9 | Companions and librarians | 19 `companion*` tables |
 | 10 | Providers and global configuration | `chat_provider_config`, `embedding_provider_config`, `web_search_provider_config`, `web_fetch_provider_config`, `provider_error_notice`, `agent_config`, `ingest_config`, `file_index_config`, `vector_search_config`, `system_prompt_section` |
@@ -116,6 +116,7 @@ one user's identity into the next request. The session helpers live in
 |-------|--------|--------------|---------------|
 | **Private, owner-only** | most archive, memory, job, agent, MCP, Google connection (`connector_connection`), and companion tables | the owning account | the owning account |
 | **Authentication** | `app_user`, `user_session`, `auth_identity`, `connector_oauth_state` | outside RLS (see below) | the auth service and root account management |
+| **Owner-read, root-write** | `account_chat_endpoint_grant` | the owning account | root only |
 | **Global configuration** | provider tables, `agent_config`, `ingest_config`, `file_index_config`, `vector_search_config`, `system_prompt_section`, `provider_error_notice`, `mcp_lan_host`, `connector_oauth_client`, and the companion world tables | every signed-in request | root only |
 | **Root-only** | `storage_cleanup_run` | root only | root only |
 | **Admin-managed private** | `companion_account_policy`, `companion_user_config`, `companion_admin_story_override` | the owning account (read-only) | root, under the companion admin scope |
@@ -324,10 +325,13 @@ app_user 1 ---- * user_session          (cookie sessions, optional impersonator)
     `*_used_before_reset`, the lifetime counter captured at the last admin
     reset, so the current cycle is lifetime minus that value.
   - AI endpoint slots: `chat_provider_config_id` (primary),
-    `aux_provider_config_id` (auxiliary), `chat_backup_provider_config_id`, and
-    `aux_backup_provider_config_id`, plus `chat_compaction_threshold_tokens`
+    `aux_provider_config_id` (auxiliary), `chat_backup_provider_config_id`,
+    `aux_backup_provider_config_id`, `schedule_provider_config_id` (the
+    schedule slot), and `schedule_backup_provider_config_id`, plus `chat_compaction_threshold_tokens`
     (1,000 to 1,000,000). An account stores endpoint ids only, never a model, an
-    effort, or a key. A NULL auxiliary slot inherits the primary; deleting an
+    effort, or a key. A NULL auxiliary or schedule slot inherits the primary (a NULL
+    schedule backup inherits the primary backup only while the schedule slot
+    inherits); deleting an
     endpoint sets the slots that named it to NULL (`ON DELETE SET NULL`).
   - Avatar: `avatar_storage_backend`, `avatar_storage_key`, `avatar_sha256`,
     `avatar_updated_at`, all set together or all NULL.
@@ -817,7 +821,9 @@ agent_schedule 1 --- * agent_run.schedule_id (runs the schedule started)
   forked from another), `last_entry_at`, `archived_at`, `deleted_at` (soft), `seen_at` (when the
   person last opened it) and `background_activity_at` (a headless run settled
   or a wake-up notice was appended; the API's `unread` is true while it is newer
-  than `seen_at`).
+  than `seen_at`), and `chat_provider_config_id` (the chosen AI endpoint, nullable;
+  NULL follows the slot; a schedule's conversation reads its choice from
+  `agent_schedule`, and `ON DELETE SET NULL` clears it with the endpoint).
 - **Links:** the parent link and the fork entry link are composite
   `(id, user_id)` references that use `SET NULL (column)`.
 
@@ -957,7 +963,9 @@ image that could not be moved keeps its old `{id, ...}` shape.
   interface language a new conversation uses), `enabled`,
   `auto_approve` (text array: the Google actions, by tool name, this
   schedule's runs take without a card; empty by default),
-  `conversation_id`, `next_run_at` (the next regular occurrence; NULL while
+  `chat_provider_config_id` (the chosen AI endpoint, nullable, mirrored onto
+  the schedule's conversation because that may not exist before the first
+  firing), `conversation_id`, `next_run_at` (the next regular occurrence; NULL while
   paused), `anchor_at` (where an interval counts from), `run_now_requested_at`
   (a pending "Run now"), `retry_after` (a postponed firing looks again then),
   `history` (JSON: the last 10 firings, `{at, scheduled_for, manual,
@@ -1364,13 +1372,27 @@ Four tables share one column layout, one per capability: chat, embedding, web
 search, and web fetch. There is deliberately no fifth shared table.
 
 ```text
-chat_provider_config <--4 slots-- app_user        (an account names endpoints only)
+chat_provider_config <--6 slots-- app_user        (an account names endpoints only)
+chat_provider_config <-- account_chat_endpoint_grant, agent_conversation, agent_schedule
 embedding_provider_config, web_search_provider_config, web_fetch_provider_config
           each: an ordered chain; priority 0 is primary, 1.. are backups
 agent_config, ingest_config, file_index_config, vector_search_config,
 system_prompt_section: settings
 provider_error_notice: operational outage log
 ```
+
+### `account_chat_endpoint_grant`
+
+- **Purpose:** the extra chat endpoints root lets one account choose for a
+  single conversation. An endpoint assigned to any of the account's slots is
+  selectable without a row.
+- **Access:** the owner may read their own rows (`account_chat_endpoint_grant_owner_read`);
+  only root writes (`account_chat_endpoint_grant_root_write`), and root's own
+  transactions read every row.
+- **Columns:** `user_id`, `chat_provider_config_id`, `created_at`; primary key
+  `(user_id, chat_provider_config_id)`.
+- **Links:** `user_id` to `app_user` and `chat_provider_config_id` to
+  `chat_provider_config`, both `ON DELETE CASCADE` (migration `b6d2e8f4a1c9`).
 
 ### The four provider tables
 

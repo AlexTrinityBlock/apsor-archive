@@ -312,3 +312,13 @@ class AgentApprovalGrantsInvalidError(AgentError):
 
     def __init__(self) -> None:
         super().__init__("Permissions can only be chosen when approving a schedule request.")
+
+
+class AgentEndpointNotSelectableError(AgentError):
+    """The endpoint is not one this account may choose, or it is not usable."""
+
+    def __init__(self, endpoint_id: int) -> None:
+        super().__init__(
+            f"Endpoint {endpoint_id} is not available to this account. "
+            "Choose one of the endpoints listed for the account."
+        )

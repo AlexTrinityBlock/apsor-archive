@@ -29,6 +29,7 @@ from app.module.agent.domain.schedule_domain import (
     normalize_grants,
 )
 from app.module.agent.exception.domain_error import (
+    AgentEndpointNotSelectableError,
     AgentScheduleInstructionTooLongError,
     AgentScheduleInvalidError,
     AgentScheduleLimitError,
@@ -278,8 +279,11 @@ class AgentScheduleService:
         repository: AgentScheduleRepositoryProtocol,
         *,
         instruction_limit: Callable[[], Awaitable[int]],
+        endpoint_check: Callable[[int], Awaitable[None]] | None = None,
     ) -> None:
         self.repository = repository
+        # Raises unless the account may choose the endpoint and it is usable.
+        self._endpoint_check = endpoint_check
         # Reads the stored limit (``agent_config``, read-all) in the same session.
         self._instruction_limit = instruction_limit
 
@@ -300,8 +304,11 @@ class AgentScheduleService:
         await self.repository.lock_account()
         await self._check_limit()
         await self._check_instruction(payload.instruction)
+        if payload.chat_endpoint_id is not None:
+            await self._check_endpoint(payload.chat_endpoint_id)
         now = utcnow()
         schedule = _new_schedule(payload, now)
+        schedule.chat_provider_config_id = payload.chat_endpoint_id
         return await self._detail(await self.repository.add(schedule))
 
     async def preview_create(self, payload: AgentScheduleCreateSchema) -> ScheduleDraft:
@@ -340,6 +347,14 @@ class AgentScheduleService:
             await self.repository.rename_conversation(
                 schedule.conversation_id, schedule.name, now=now
             )
+        if "chat_endpoint_id" in payload.model_fields_set:
+            if payload.chat_endpoint_id is not None:
+                await self._check_endpoint(payload.chat_endpoint_id)
+            schedule.chat_provider_config_id = payload.chat_endpoint_id
+            if schedule.conversation_id is not None:
+                await self.repository.set_conversation_endpoint(
+                    schedule.conversation_id, payload.chat_endpoint_id
+                )
         return await self._detail(schedule)
 
     async def preview_update(
@@ -368,6 +383,11 @@ class AgentScheduleService:
         return await self._detail(schedule)
 
     # ----- helpers ------------------------------------------------------
+
+    async def _check_endpoint(self, endpoint_id: int) -> None:
+        if self._endpoint_check is None:
+            raise AgentEndpointNotSelectableError(endpoint_id)
+        await self._endpoint_check(endpoint_id)
 
     async def _check_limit(self) -> None:
         if await self.repository.count() >= MAX_SCHEDULES_PER_ACCOUNT:
@@ -417,6 +437,7 @@ class AgentScheduleService:
             enabled=schedule.enabled,
             auto_approve=normalize_grants(schedule.auto_approve),  # type: ignore[arg-type]
             conversation_id=schedule.conversation_id,
+            chat_endpoint_id=schedule.chat_provider_config_id,
             next_run_at=schedule.next_run_at,
             run_now_requested_at=schedule.run_now_requested_at,
             last_run=recent[0] if recent else None,

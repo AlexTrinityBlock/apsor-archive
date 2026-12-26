@@ -32,6 +32,17 @@ Three rules are deliberate:
   primary endpoint. While the slot inherits and the auxiliary backup row id is
   NULL, it also inherits the primary backup.
 
+A third slot, the **schedule** slot, serves the conversations a daily
+schedule owns. It inherits like the auxiliary slot: a NULL schedule row is the
+primary endpoint, and while it is, a NULL schedule backup is the primary
+backup.
+
+One conversation may also **choose** an endpoint (see
+:func:`conversation_assignment`). The choice counts only while it is
+selectable for the account (a granted endpoint or one already assigned to a
+slot) and usable; otherwise the conversation quietly follows its slot. The
+choice replaces the slot's endpoint only; the slot's backup stays behind it.
+
 Deleting an endpoint sets every account slot that names it to NULL (the
 foreign key's ``ON DELETE SET NULL``): a primary becomes unassigned, an
 auxiliary starts inheriting the primary, and a backup disappears.
@@ -39,7 +50,7 @@ auxiliary starts inheriting the primary, and a backup disappears.
 
 import logging
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from typing import Literal
 
 from sqlalchemy import select
@@ -48,7 +59,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.infrastructure.ai.deepseek_client import NullTextGenerator
 from app.infrastructure.ai.fallbacks import FallbackTextGenerator
 from app.infrastructure.ai.runtime import AiRuntime
-from app.module.auth.model.auth_model import AppUserModel
+from app.module.auth.model.auth_model import AccountChatEndpointGrantModel, AppUserModel
 from app.module.knowledge.domain.provider_runtime_domain import ProviderConfig
 from app.module.knowledge.protocol.text_generator_protocol import TextGeneratorProtocol
 
@@ -71,6 +82,39 @@ class ChatAssignment:
     compaction_threshold_tokens: int | None
     backup_provider_config_id: int | None = None
     aux_backup_provider_config_id: int | None = None
+    schedule_provider_config_id: int | None = None
+    schedule_backup_provider_config_id: int | None = None
+    # Extra endpoints root lets the account choose per conversation.
+    granted_endpoint_ids: frozenset[int] = field(default_factory=frozenset)
+
+    def selectable_endpoint_ids(self) -> frozenset[int]:
+        """Every endpoint one of the account's conversations may choose.
+
+        That is each granted endpoint plus each endpoint already assigned to
+        one of the account's slots or backups.
+        """
+        assigned = (
+            self.provider_config_id,
+            self.aux_provider_config_id,
+            self.backup_provider_config_id,
+            self.aux_backup_provider_config_id,
+            self.schedule_provider_config_id,
+            self.schedule_backup_provider_config_id,
+        )
+        return self.granted_endpoint_ids | {row for row in assigned if row is not None}
+
+
+@dataclass(frozen=True)
+class ConversationRoute:
+    """What one conversation adds to the account's assignment.
+
+    ``endpoint_id`` is the conversation's chosen endpoint (NULL follows the
+    slot); for a conversation a daily schedule owns it is the schedule's
+    chosen endpoint. ``scheduled`` is true when a daily schedule owns it.
+    """
+
+    endpoint_id: int | None = None
+    scheduled: bool = False
 
 
 @dataclass(frozen=True)
@@ -131,6 +175,8 @@ async def load_assignment(session: AsyncSession, user_id: int) -> ChatAssignment
                 AppUserModel.chat_compaction_threshold_tokens,
                 AppUserModel.chat_backup_provider_config_id,
                 AppUserModel.aux_backup_provider_config_id,
+                AppUserModel.schedule_provider_config_id,
+                AppUserModel.schedule_backup_provider_config_id,
             ).where(AppUserModel.id == user_id)
         )
     ).one_or_none()
@@ -147,7 +193,18 @@ async def load_assignment(session: AsyncSession, user_id: int) -> ChatAssignment
         compaction_threshold_tokens,
         backup_provider_config_id,
         aux_backup_provider_config_id,
+        schedule_provider_config_id,
+        schedule_backup_provider_config_id,
     ) = row
+    # The grants are owner-read and root-write under row-level security; both
+    # the owner's session and root's system session can read them.
+    granted = (
+        await session.scalars(
+            select(AccountChatEndpointGrantModel.chat_provider_config_id).where(
+                AccountChatEndpointGrantModel.user_id == user_id
+            )
+        )
+    ).all()
     return ChatAssignment(
         user_id=user_id,
         provider_config_id=provider_config_id,
@@ -155,6 +212,9 @@ async def load_assignment(session: AsyncSession, user_id: int) -> ChatAssignment
         compaction_threshold_tokens=compaction_threshold_tokens,
         backup_provider_config_id=backup_provider_config_id,
         aux_backup_provider_config_id=aux_backup_provider_config_id,
+        schedule_provider_config_id=schedule_provider_config_id,
+        schedule_backup_provider_config_id=schedule_backup_provider_config_id,
+        granted_endpoint_ids=frozenset(granted),
     )
 
 
@@ -205,6 +265,69 @@ def backup_values(assignment: ChatAssignment, slot: AssignmentSlot) -> SlotValue
     if assignment.backup_provider_config_id is None:
         return None
     return SlotValues(row_id=assignment.backup_provider_config_id, inherited=True)
+
+
+def schedule_values(assignment: ChatAssignment) -> tuple[SlotValues, SlotValues | None]:
+    """Return the schedule slot and its backup after inheritance.
+
+    A NULL schedule row inherits the primary endpoint. The schedule backup is
+    its own row when set; otherwise, while the slot inherits, it is the primary
+    backup.
+    """
+    if assignment.schedule_provider_config_id is None:
+        values = SlotValues(row_id=assignment.provider_config_id, inherited=True)
+    else:
+        values = SlotValues(row_id=assignment.schedule_provider_config_id)
+    backup_row = assignment.schedule_backup_provider_config_id
+    if backup_row is not None:
+        return values, SlotValues(row_id=backup_row)
+    if values.inherited and assignment.backup_provider_config_id is not None:
+        return values, SlotValues(row_id=assignment.backup_provider_config_id, inherited=True)
+    return values, None
+
+
+def conversation_assignment(
+    runtime: AiRuntime,
+    assignment: ChatAssignment,
+    route: ConversationRoute,
+) -> ChatAssignment:
+    """Return the assignment whose primary slot serves one conversation.
+
+    The conversation's endpoint comes first, then the schedule slot when a
+    schedule owns the conversation, then the primary. A chosen endpoint
+    counts only while it is selectable for the account and usable; otherwise
+    the conversation follows its slot, so revoking a grant or deactivating an
+    endpoint never strands a conversation. The chosen endpoint replaces the
+    slot's endpoint only; the slot's backup stays behind it. Only the primary
+    pair of the copy changes, so the copy must be used for the conversation's
+    chat generator alone.
+    """
+    if route.scheduled:
+        values, backup = schedule_values(assignment)
+        primary_row = values.row_id
+        backup_row = backup.row_id if backup is not None else None
+    else:
+        primary_row = assignment.provider_config_id
+        backup_row = assignment.backup_provider_config_id
+    chosen = route.endpoint_id
+    if (
+        chosen is not None
+        and chosen in assignment.selectable_endpoint_ids()
+        and usable_endpoint(runtime, SlotValues(row_id=chosen)) is not None
+    ):
+        primary_row = chosen
+    if (
+        primary_row == assignment.provider_config_id
+        and backup_row == assignment.backup_provider_config_id
+    ):
+        return assignment
+    return replace(
+        assignment,
+        provider_config_id=primary_row,
+        backup_provider_config_id=backup_row,
+        # The copy's primary pair changed; what the account may choose did not.
+        granted_endpoint_ids=assignment.selectable_endpoint_ids(),
+    )
 
 
 def usable_endpoint(runtime: AiRuntime, values: SlotValues | None) -> ProviderConfig | None:
@@ -341,15 +464,18 @@ def build_user_text_generator(
 __all__ = [
     "AssignmentSlot",
     "ChatAssignment",
+    "ConversationRoute",
     "SlotValues",
     "UserGenerator",
     "backup_values",
     "build_user_text_generator",
     "chain_entry_name",
+    "conversation_assignment",
     "endpoint_effort",
     "endpoint_label",
     "load_assignment",
     "resolve_endpoint",
+    "schedule_values",
     "slot_endpoints",
     "slot_values",
     "usable_endpoint",

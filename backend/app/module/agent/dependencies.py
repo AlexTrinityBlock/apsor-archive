@@ -35,13 +35,16 @@ from app.infrastructure.ai.model_catalog import MODEL_CATALOG, TIER_ORDER, spec_
 from app.infrastructure.ai.runtime import AiRuntime
 from app.infrastructure.ai.user_models import (
     ChatAssignment,
+    SlotValues,
     UserGenerator,
     build_user_text_generator,
     chain_entry_name,
+    conversation_assignment,
     endpoint_label,
     load_assignment,
     resolve_endpoint,
     slot_values,
+    usable_endpoint,
 )
 from app.infrastructure.config.settings import REPOSITORY_ROOT, Settings
 from app.infrastructure.database.session import Database, get_db_session
@@ -57,6 +60,7 @@ from app.module.agent.domain.mail_image_domain import MailImageError
 from app.module.agent.domain.run_code_domain import CodeLimits
 from app.module.agent.domain.self_compaction_domain import SELF_COMPACTION_TIMEOUT_SECONDS
 from app.module.agent.domain.user_profile_domain import UserProfile, UserProfileCard
+from app.module.agent.exception.domain_error import AgentEndpointNotSelectableError
 from app.module.agent.protocol.chat_file_protocol import ChatFileInfo
 from app.module.agent.protocol.chat_generator_protocol import ChatGeneratorProtocol
 from app.module.agent.protocol.chat_upload_backfill_protocol import (
@@ -73,6 +77,7 @@ from app.module.agent.protocol.companion_protocol import (
     RelationshipFacts,
     SpeakerOverride,
 )
+from app.module.agent.protocol.endpoint_choice_protocol import EndpointChoice
 from app.module.agent.protocol.mail_image_protocol import MailImageSource
 from app.module.agent.protocol.mcp_protocol import McpAgentToolsProtocol
 from app.module.agent.protocol.run_event_bus_protocol import (
@@ -112,6 +117,10 @@ from app.module.agent.repository.chat_upload_backfill_repository import (
 )
 from app.module.agent.repository.companion_context_repository import (
     CompanionContextRepository,
+)
+from app.module.agent.repository.conversation_route_repository import (
+    approval_conversation_id,
+    load_conversation_route,
 )
 from app.module.agent.repository.librarian_access_repository import (
     LibrarianAccessRepository,
@@ -255,7 +264,45 @@ async def get_chat_assignment(
         return None
     database = cast(Database, request.app.state.db)
     async with database.system_session() as session:
-        return await load_assignment(session, user.user_id)
+        assignment = await load_assignment(session, user.user_id)
+    conversation_id = _path_conversation_id(request)
+    approval_id = _path_int(request, "approval_id")
+    if conversation_id is None and approval_id is not None:
+        async with database.user_session(user.user_id, user.role) as session:
+            conversation_id = await approval_conversation_id(
+                session, user_id=user.user_id, approval_id=approval_id
+            )
+    return await _conversation_assignment(
+        request.app.state,
+        assignment,
+        user_id=user.user_id,
+        role=user.role,
+        conversation_id=conversation_id,
+    )
+
+
+async def _conversation_assignment(
+    state: State,
+    assignment: ChatAssignment,
+    *,
+    user_id: int,
+    role: str,
+    conversation_id: int | None,
+) -> ChatAssignment:
+    """The assignment whose primary pair serves this conversation.
+
+    The conversation's chosen endpoint (a schedule's, for a conversation a
+    schedule owns), then the schedule slot, then the primary. The lookup is
+    keyed on the conversation, so an approval resumed or a run retried by a
+    request uses the same endpoint the worker used.
+    """
+    if conversation_id is None:
+        return assignment
+    async with cast(Database, state.db).user_session(user_id, role) as session:
+        route = await load_conversation_route(
+            session, user_id=user_id, conversation_id=conversation_id
+        )
+    return conversation_assignment(cast(AiRuntime, state.ai_runtime), assignment, route)
 
 
 async def get_user_generator(
@@ -1435,8 +1482,37 @@ def get_agent_service(
     )
 
 
+class _EndpointChoice:
+    """Resolve a conversation's chosen endpoint against the account's list.
+
+    Selectable means granted to the account or assigned to one of its slots;
+    the endpoint must also be usable (active, keyed, with a model) now.
+    """
+
+    def __init__(self, runtime: AiRuntime, assignment: ChatAssignment) -> None:
+        self._runtime = runtime
+        self._assignment = assignment
+
+    def choose(self, endpoint_id: int) -> EndpointChoice:
+        endpoint = None
+        if endpoint_id in self._assignment.selectable_endpoint_ids():
+            endpoint = usable_endpoint(self._runtime, SlotValues(row_id=endpoint_id))
+        if endpoint is None or endpoint.row_id is None:
+            raise AgentEndpointNotSelectableError(endpoint_id)
+        return EndpointChoice(
+            endpoint_id=endpoint.row_id,
+            provider=endpoint.provider,
+            model=endpoint.model or "",
+            label=endpoint.label,
+        )
+
+
 def _path_conversation_id(request: Request) -> int | None:
-    raw = request.path_params.get("conversation_id")
+    return _path_int(request, "conversation_id")
+
+
+def _path_int(request: Request, name: str) -> int | None:
+    raw = request.path_params.get(name)
     try:
         return int(raw) if raw is not None else None
     except (TypeError, ValueError):
@@ -1475,7 +1551,9 @@ def build_agent_service(
         if provider not in {"deepseek", "openai-compatible", "anthropic", "openai", "gemini"}:
             provider = "deepseek"
         model = chat_config.model or "deepseek-flash"
-        active_provider = chat_config.provider
+        # With no active chat row the runtime reports provider "none"; the
+        # test seam keeps describing its DeepSeek stand-in.
+        active_provider = provider
         model_status = "assigned"
     else:
         provider = user_generator.provider
@@ -1546,6 +1624,7 @@ def build_agent_service(
         tool_registry=tool_registry,
         default_provider=provider,
         default_model=model,
+        endpoint_choice=_EndpointChoice(runtime, assignment) if assignment is not None else None,
         config=effective_config,
         system_prompt_service=build_system_prompt_service(state),
         chat_files=ChatFileService(
@@ -1662,6 +1741,13 @@ async def build_headless_agent_service(
     if getattr(state, "agent_chat_generator", None) is None:
         async with cast(Database, state.db).system_session() as session:
             assignment = await load_assignment(session, user_id)
+        assignment = await _conversation_assignment(
+            state,
+            assignment,
+            user_id=user_id,
+            role=role,
+            conversation_id=conversation_id,
+        )
     generator = _user_generator(state, assignment)
     return build_agent_service(
         state,
@@ -1849,11 +1935,23 @@ def build_schedule_service(session: AsyncSession, user_id: int) -> AgentSchedule
 
 
 def get_schedule_service(
+    request: Request,
     user: UserSchema = Depends(require_authenticated),
     session: AsyncSession = Depends(get_db_session),
 ) -> AgentScheduleService:
     """The signed-in account's own schedules on the request transaction (owner-only RLS)."""
-    return build_schedule_service(session, user.user_id)
+    runtime = cast(AiRuntime, request.app.state.ai_runtime)
+
+    async def endpoint_check(endpoint_id: int) -> None:
+        # ``app_user`` has no RLS and the grants are owner-readable, so the
+        # request transaction can read the account's assignment.
+        _EndpointChoice(runtime, await load_assignment(session, user.user_id)).choose(endpoint_id)
+
+    return AgentScheduleService(
+        AgentScheduleRepository(session, user.user_id),
+        instruction_limit=lambda: load_schedule_instruction_limit(session),
+        endpoint_check=endpoint_check,
+    )
 
 
 def _available_web_provider(

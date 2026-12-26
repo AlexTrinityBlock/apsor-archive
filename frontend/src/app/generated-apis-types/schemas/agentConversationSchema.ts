@@ -12,6 +12,7 @@ import type { AgentConversationSchemaStatus } from './agentConversationSchemaSta
 export interface AgentConversationSchema {
   archived_at: string | null;
   background_activity_at?: string | null;
+  chat_endpoint_id?: number | null;
   created_at: string;
   deleted_at: string | null;
   fork_at_entry_id: number | null;

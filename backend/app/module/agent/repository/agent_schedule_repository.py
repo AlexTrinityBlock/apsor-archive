@@ -156,6 +156,20 @@ class AgentScheduleRepository:
             .execution_options(synchronize_session=False)
         )
 
+    async def set_conversation_endpoint(
+        self, conversation_id: int, endpoint_id: int | None
+    ) -> None:
+        """Mirror the schedule's chosen endpoint onto its conversation."""
+        await self.session.execute(
+            update(AgentConversationModel)
+            .where(
+                AgentConversationModel.id == conversation_id,
+                AgentConversationModel.user_id == self.user_id,
+            )
+            .values(chat_provider_config_id=endpoint_id)
+            .execution_options(synchronize_session=False)
+        )
+
     async def expire_schedule_runs(self, schedule_id: int, *, now: datetime) -> list[int]:
         """Cancel the schedule's waiting runs; their approvals expire (``schedule_deleted``)."""
         runs = (
@@ -306,6 +320,17 @@ class AgentScheduleRepository:
         schedule.attempt_token = None
         schedule.lease_expires_at = None
         if conversation_id is not None:
+            if conversation_id != schedule.conversation_id:
+                # A new conversation starts with the schedule's chosen endpoint.
+                await self.session.execute(
+                    update(AgentConversationModel)
+                    .where(
+                        AgentConversationModel.id == conversation_id,
+                        AgentConversationModel.user_id == schedule.user_id,
+                    )
+                    .values(chat_provider_config_id=schedule.chat_provider_config_id)
+                    .execution_options(synchronize_session=False)
+                )
             schedule.conversation_id = conversation_id
         if history is not None:
             schedule.history = history

@@ -12,6 +12,8 @@ import type { AgentScheduleUpdateSchemaRecurrence } from './agentScheduleUpdateS
  */
 export interface AgentScheduleUpdateSchema {
   auto_approve?: ('gmail_send' | 'gmail_trash' | 'calendar_create_event' | 'calendar_update_event' | 'calendar_delete_event')[] | null;
+  /** Choose one of the account's selectable endpoints; null follows the account's schedule slot again. Omitted leaves the choice unchanged. */
+  chat_endpoint_id?: number | null;
   enabled?: boolean | null;
   instruction?: string | null;
   interval_minutes?: number | null;

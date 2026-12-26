@@ -573,7 +573,7 @@ export const settings = {
     baseUrlHelp: "留空以使用供应商默认值。",
     fieldDimension: "维度",
     dimensionHelp:
-      "16–4096。留空会使用供应商默认值，哈希供应商为 384。",
+      "16–4096。OpenAI 或 OpenAI 兼容端点必须填写，且须与模型的向量大小一致。哈希供应商留空则为 384。",
     fieldApiKey: "API 密钥",
     keyPlaceholderNoKey: "不需要密钥",
     keyPlaceholderKeep: "留空以保留 {hint}",

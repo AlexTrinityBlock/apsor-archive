@@ -158,6 +158,7 @@ from app.module.knowledge.service.embedding_backfill_status import (
     EmbeddingBackfillStatusService,
 )
 from app.module.knowledge.service.embedding_reindexer import EmbeddingReindexer
+from app.module.knowledge.service.embedding_seed_service import EmbeddingSeedService
 from app.module.knowledge.service.file_index_rebuild_worker import (
     FileIndexRebuildWorker,
     RebuildTools,
@@ -1106,6 +1107,19 @@ def build_text_edit_service(
         tools=tools,
         sleep=sleep,
     )
+
+
+async def seed_bundled_embedding(
+    session_factory: async_sessionmaker[AsyncSession],
+) -> bool:
+    """Add the bundled local embedding row when no embedding row is active.
+
+    Runs in its own short root system session (embedding rows are global
+    root-write configuration) so the advisory lock is released, and the row
+    committed, before the runtime snapshot is read.
+    """
+    async with system_session(session_factory) as session:
+        return await EmbeddingSeedService(ProviderConfigRepository(session)).seed_if_unconfigured()
 
 
 async def reload_ai_runtime(

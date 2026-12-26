@@ -11,9 +11,11 @@ import type { ModelPricingSchema } from './modelPricingSchema';
  * One account assignment: stored endpoint ids, resolution, warnings.
  *
  * The ``*_provider_config_id`` fields are the stored endpoint ids (NULL is
- * unassigned or inherited). ``aux_inherited`` / ``aux_backup_inherited``
- * report the inheritance. The ``effective_*`` fields are the endpoint values
- * actually sent after inheritance (an omitted effort is ``None``).
+ * unassigned or inherited). ``aux_inherited`` / ``aux_backup_inherited`` and
+ * ``schedule_inherited`` / ``schedule_backup_inherited`` report the
+ * inheritance. The ``effective_*`` fields are the endpoint values actually
+ * sent after inheritance (an omitted effort is ``None``).
+ * ``granted_endpoint_ids`` are the stored per-conversation grants.
  */
 export interface ModelAssignmentSchema {
   aux_backup_inherited: boolean;
@@ -45,6 +47,19 @@ export interface ModelAssignmentSchema {
   effective_chat_model: string | null;
   effective_chat_provider: string;
   effective_compaction_threshold_tokens: number | null;
+  effective_schedule_backup_effort: string | null;
+  effective_schedule_backup_model: string | null;
+  effective_schedule_backup_provider: string | null;
+  effective_schedule_effort: string | null;
+  effective_schedule_model: string | null;
+  effective_schedule_provider: string;
+  granted_endpoint_ids: number[];
+  schedule_backup_inherited: boolean;
+  schedule_backup_provider_config_id: number | null;
+  schedule_backup_provider_label: string | null;
+  schedule_inherited: boolean;
+  schedule_provider_config_id: number | null;
+  schedule_provider_label: string | null;
   source: ModelAssignmentSchemaSource;
   updated_at: string;
   user_id: number;

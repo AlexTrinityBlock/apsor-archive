@@ -30,6 +30,7 @@ from app.module.knowledge.repository.provider_config_repository import (
 )
 from app.module.knowledge.service.indexer_service import IndexerService
 from app.module.knowledge.service.ingest_job_service import IngestWorker
+from tests.conftest import TEST_EMBEDDING_DIMENSION, TEST_EMBEDDING_MODEL
 
 
 class _FakeEmbedder:
@@ -371,8 +372,8 @@ def test_worker_picks_up_a_provider_change_on_the_next_run_once(
 
     settings = client.app.state.settings
     runtime = _build_dedicated_runtime(client)
-    assert runtime.embedding_config.model == settings.embedding_model
-    assert runtime.embedding_config.dimension == settings.embedding_dimension
+    assert runtime.embedding_config.model == TEST_EMBEDDING_MODEL
+    assert runtime.embedding_config.dimension == TEST_EMBEDDING_DIMENSION
 
     state = State()
     state.db = client.app.state.db
@@ -396,7 +397,7 @@ def test_worker_picks_up_a_provider_change_on_the_next_run_once(
         first_state = client.get(f"/api/v1/files/ingest-jobs/{first_job}").json()
         assert first_state["status"] == "ready"
         assert _chunk_shapes(owner_engine, int(first_state["file_id"])) == {
-            (settings.embedding_model, settings.embedding_dimension)
+            (TEST_EMBEDDING_MODEL, TEST_EMBEDDING_DIMENSION)
         }
 
         # The API write reloads only the API runtime. This worker keeps its old
@@ -411,7 +412,7 @@ def test_worker_picks_up_a_provider_change_on_the_next_run_once(
             },
         )
         assert changed.status_code == 200, changed.text
-        assert runtime.embedding_config.model == settings.embedding_model
+        assert runtime.embedding_config.model == TEST_EMBEDDING_MODEL
 
         second_job = _enqueue_text_job(client, "/providers/second.md")
         assert client.portal.call(worker.run_once) is True

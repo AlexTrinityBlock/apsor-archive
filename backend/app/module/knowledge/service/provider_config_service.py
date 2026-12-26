@@ -148,7 +148,7 @@ class ProviderConfigService:
                 self._read_active(spec, row, primary=index == 0)
                 for index, row in enumerate(active_rows)
             ]
-            active = chain[0] if chain else self._read_virtual_active(spec)
+            active = chain[0] if chain else self._read_unrowed_active(spec)
             capabilities.append(
                 ProviderCapabilityReadSchema(
                     capability=capability,
@@ -259,8 +259,15 @@ class ProviderConfigService:
             updated_at=row.updated_at,
         )
 
-    def _read_virtual_active(self, spec: ProviderTableSpec) -> ProviderReadSchema:
-        """Describe the environment/default fallback when no row is active."""
+    def _read_unrowed_active(self, spec: ProviderTableSpec) -> ProviderReadSchema | None:
+        """Describe a capability that has no active row.
+
+        Chat and embedding models are chosen only on rows, so with none active
+        there is nothing to describe (``None``). A web capability has no model;
+        its environment fallback is reported as a row-less entry (``id=None``).
+        """
+        if spec.capability in {CAPABILITY_CHAT, CAPABILITY_EMBEDDING}:
+            return None
         config = self._current_config(spec)
         return ProviderReadSchema(
             id=None,
@@ -685,6 +692,12 @@ class ProviderConfigService:
                 dimension = None
             else:
                 dimension = payload.dimension
+            if dimension is None and provider not in {"none", "hashing"}:
+                # There is no environment default to fall back on: a hosted
+                # embedding model's vector size is part of its row.
+                raise InvalidProviderConfigError(
+                    "dimension is required for a hosted embedding model."
+                )
         else:
             if payload.dimension is not None:
                 raise InvalidProviderConfigError(

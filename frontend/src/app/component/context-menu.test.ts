@@ -2,6 +2,7 @@
 import { describe, expect, test } from "bun:test";
 
 import {
+  anchorMenuPosition,
   clampMenuPosition,
   isContextMenuKey,
   nextMenuIndex,
@@ -25,6 +26,25 @@ describe("clampMenuPosition", () => {
     const placed = clampMenuPosition(150, 20, 240, 300, 320, 280);
     expect(placed.left).toBeGreaterThanOrEqual(VIEWPORT_MARGIN);
     expect(placed.left + 240).toBeLessThanOrEqual(320 - VIEWPORT_MARGIN);
+    expect(placed.top).toBe(VIEWPORT_MARGIN);
+  });
+});
+
+describe("anchorMenuPosition", () => {
+  test("opens below the trigger, left-aligned, when it fits", () => {
+    const rect = { left: 100, top: 40, bottom: 68 };
+    expect(anchorMenuPosition(rect, 200, 150, 1024, 768)).toEqual({ left: 100, top: 72 });
+  });
+
+  test("flips above a trigger at the bottom of the viewport", () => {
+    const rect = { left: 300, top: 700, bottom: 728 };
+    expect(anchorMenuPosition(rect, 200, 150, 1024, 768)).toEqual({ left: 300, top: 546 });
+  });
+
+  test("clamps horizontally and to the top margin on a small viewport", () => {
+    const rect = { left: 250, top: 200, bottom: 228 };
+    const placed = anchorMenuPosition(rect, 240, 300, 320, 280);
+    expect(placed.left).toBe(320 - VIEWPORT_MARGIN - 240);
     expect(placed.top).toBe(VIEWPORT_MARGIN);
   });
 });

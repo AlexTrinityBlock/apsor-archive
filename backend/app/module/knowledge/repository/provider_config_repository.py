@@ -12,7 +12,7 @@ rows keep a saved configuration and any old priority value.
 
 from collections.abc import Sequence
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.module.knowledge.domain.provider_config_domain import (
@@ -78,6 +78,24 @@ class ProviderConfigRepository:
         for spec in PROVIDER_TABLE_SPECS.values():
             active.extend(await self.list_active_chain(spec))
         return active
+
+    async def lock_seed(self, key: int) -> None:
+        """Hold a transaction-level advisory lock until this transaction ends."""
+        await self.session.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": key})
+
+    async def has_active(self, spec: ProviderTableSpec) -> bool:
+        """Whether one capability has any active row."""
+        statement = select(spec.model.id).where(spec.model.is_active.is_(True)).limit(1)
+        return (await self.session.execute(statement)).first() is not None
+
+    async def has_base_url(self, spec: ProviderTableSpec, base_url: str) -> bool:
+        """Whether any row, active or not, points at ``base_url`` (trailing ``/`` ignored)."""
+        statement = (
+            select(spec.model.id)
+            .where(func.rtrim(spec.model.base_url, "/") == base_url.rstrip("/"))
+            .limit(1)
+        )
+        return (await self.session.execute(statement)).first() is not None
 
     async def save(self, row: ProviderConfigMixin) -> ProviderConfigMixin:
         self.session.add(row)

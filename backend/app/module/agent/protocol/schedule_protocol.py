@@ -73,6 +73,10 @@ class AgentScheduleRepositoryProtocol(Protocol):
 
     async def delete(self, schedule: AgentScheduleModel) -> None: ...
 
+    async def set_conversation_endpoint(
+        self, conversation_id: int, endpoint_id: int | None
+    ) -> None: ...
+
     async def rename_conversation(
         self, conversation_id: int, title: str, *, now: datetime
     ) -> None: ...

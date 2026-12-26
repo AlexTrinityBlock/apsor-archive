@@ -369,7 +369,7 @@ export const core = {
     modelDegradedUnknown: "The effective configuration is degraded ({reason}).",
     modelResetTitle: "Reset assignment",
     modelResetDescription:
-      "Clear both endpoints and both budgets. The account then has no model assignment.",
+      "Clear every endpoint, the selectable list, and the budget. The account then has no model assignment.",
     modelResetConfirm:
       "Reset the model assignment for {name}? Chat and background AI stop until a new assignment is saved.",
     modelResetConfirmAction: "Confirm reset",
@@ -382,6 +382,18 @@ export const core = {
       "The compaction threshold is outside the allowed range.",
     modelBackupTitlePrimary: "Primary backup (optional)",
     modelBackupTitleAuxiliary: "Auxiliary backup (optional)",
+    modelSlotScheduleTitle: "Schedule slot (optional)",
+    modelSlotScheduleDescription: "Daily schedules use this endpoint unless a schedule picks its own model. Leave it empty to use the primary endpoint.",
+    modelBackupTitleSchedule: "Schedule backup (optional)",
+    modelSchedule: "Schedule",
+    modelScheduleBackup: "Schedule backup",
+    modelSelectableTitle: "Selectable endpoints",
+    modelSelectableDescription: "{name} can choose these endpoints for one conversation or one schedule. Endpoints assigned above are always included.",
+    modelSelectableAssigned: "Assigned above",
+    modelSelectableEmpty: "No other active, keyed endpoint to offer.",
+    modelSelectable: "Selectable",
+    modelSelectableMore: "+{count}",
+    modelWarningScheduleInherited: "The schedule slot currently inherits the primary endpoint.",
     modelBackupDescription:
       "Used at once when the slot's endpoint times out, cannot connect, answers with any non-2xx status, or returns an unusable response before any output reached the reader. Leave the endpoint empty for no backup.",
     modelBackupNone: "No backup",
@@ -610,7 +622,7 @@ export const core = {
     model: {
       title: "Model assignment",
       lede:
-        "The two endpoints your account uses. Primary endpoints serve agent chat; auxiliary endpoints serve summaries, memory, ingestion, and vision. Your administrator assigns both.",
+        "The endpoints this account uses. The primary endpoint runs agent chat, the schedule endpoint runs daily schedules, and the auxiliary endpoint runs summaries, memory, ingestion, and vision. The administrator assigns them.",
       loadReadingAria: "Reading model assignment",
       loadErrorTitle: "The model assignment did not answer.",
       primary: "Primary",
@@ -647,6 +659,11 @@ export const core = {
         "Above the model's long-prompt threshold every token costs more, including cache reads.",
       warningAuxInherited:
         "The auxiliary slot currently inherits the primary endpoint.",
+      schedule: "Schedule",
+      selectableTitle: "Endpoints you can choose",
+      selectableHint: "Choose one for a conversation with the model button beside Send, or for a schedule in its settings.",
+      selectableNone: "Only the assigned endpoints. The administrator can offer more.",
+      warningScheduleInherited: "The schedule slot currently inherits the primary endpoint.",
       degradedNoProvider:
         "The primary endpoint was deleted or is invalid. Chat is unavailable until a new endpoint is assigned.",
       degradedProviderInactive:
@@ -760,6 +777,8 @@ export const core = {
       "The file content is not available. It may still be processing or may have been removed.",
     agent_schedule_limit_reached: "You can keep at most 50 schedules. Delete one to add another.",
     agent_schedule_not_found: "That schedule no longer exists. It may have been deleted in another tab.",
+    endpoint_not_selectable:
+      "That endpoint is not available to this account. Choose one of the listed models.",
     storage_unavailable:
       "File storage is unavailable. Try again shortly.",
     not_found: "The requested item could not be found.",

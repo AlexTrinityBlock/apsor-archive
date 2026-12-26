@@ -25,8 +25,8 @@
   模型，未知模型只有在 Anthropic 端點上才視為能看圖；代理的 `read_file`
   只在指派的模型能看圖時才附上圖像。
 - **嵌入** —— `embedding_provider_config`：`hashing`（離線、較弱、不建議）、`openai` 或
-  `openai-compatible`。多個資料列可以組成一條鏈結，但每個使用中的資料列都
-  必須使用相同的模型與維度。
+  `openai-compatible`。託管的資料列（`openai`、`openai-compatible`）必須填寫維度。多個資料列可以組成一條鏈結，但每個使用中的資料列都
+  必須使用相同的模型與維度。沒有任何使用中的嵌入資料列時，啟動會為內建的本機服務新增一列（見 **選擇嵌入模型**）。
 - **網路搜尋** —— `web_search_provider_config`：Tavily、Exa 或 DeepSeek。
   多個資料列可以同時使用中，組成一條有順序的鏈結。
 - **網路取得** —— `web_fetch_provider_config`：Tavily `extract`、Exa
@@ -127,9 +127,10 @@ lane）加上隨機 16 位元組 salt 延展；salt 由第一次啟動寫入
 uv lock（`docker/embedding/blink/uv.lock`），由 `make audit` 檢查。它使用約 550 MiB 記憶體
 （載入時短暫約 800 MiB；上限 1 GiB），每秒可重新嵌入數千個分塊。
 它只在 Compose 網路內回應，不開放任何連接埠、不需要金鑰，映像檔建置完成後也不需要網路。
-Compose 會替 API 與 worker 設定 `APSOR_EMBEDDING_PROVIDER=openai`、
-`APSOR_EMBEDDING_BASE_URL=http://embedding:8000/v1`、
-`APSOR_EMBEDDING_MODEL=blink-multilingual-64M` 與 `APSOR_EMBEDDING_DIMENSION=256`。
+沒有任何環境變數指定模型：當沒有使用中的嵌入資料列時，啟動（API 與 worker）會為這個服務新增一列
+（`openai-compatible`、`http://embedding:8000/v1`、`blink-multilingual-64M`、256 維），
+除非已經有基底 URL 相同的資料列（所以你停用的資料列不會被覆蓋）。
+設定 `APSOR_EMBEDDING_SEED_ENABLED=false` 可關閉這項新增。
 不需要任何設定：執行 `docker compose up -d --build` 即可。
 
 **較強的本機模型：bekko-embedding-v1-a8m。**如果你能多給約 2.5 GiB 記憶體，並接受較慢的建立索引速度，
@@ -150,8 +151,9 @@ Compose 會替 API 與 worker 設定 `APSOR_EMBEDDING_PROVIDER=openai`、
 
 2. 執行 `docker compose up -d --build`。第一次建置會下載約 165 MB 的模型檔
    （從固定版本取得並以 SHA-256 檢查）以及 Python 套件（包括 PyTorch）；映像檔約 2.6 GB。
-3. 如果 **設定 → 供應商登錄 → 嵌入** 裡有使用中的供應商，請把它移除（見下方的優先順序說明）。
-   然後執行一次 **重新嵌入檔案庫**。
+3. 這個覆寫檔只替換容器。請以 root 身分開啟 **設定 → 供應商登錄 → 嵌入**，把內建的資料列
+   （`http://embedding:8000/v1`）改成模型 `bekko-embedding-v1-a8m`、維度 384；檔案庫隨後會自動重新嵌入。
+   如果你用其他方式切換模型，請執行一次 **重新嵌入檔案庫**。
 
 它閒置時使用約 1 GiB 記憶體，嵌入過長分塊後峰值約 2.5 GiB，之後會維持在這個水準附近，仍在 3 GiB 上限之內；
 重新嵌入時每秒約 10 個分塊。它一次只編碼一段文字，所以記憶體用量以一個 8192 詞元的長度為上限。它同樣只在 Compose 網路內回應，
@@ -168,32 +170,27 @@ Compose 會替 API 與 worker 設定 `APSOR_EMBEDDING_PROVIDER=openai`、
 COMPOSE_FILE=docker-compose.yml:docker-compose.embedding-external.yml
 ```
 
-它會讓 `embedding` 服務不啟動（以 Compose profile 實現），並移除 `APSOR_EMBEDDING_*` 預設值（`!reset`）。
-接著你必須設定該 API，二選一：
+它會讓 `embedding` 服務不啟動（以 Compose profile 實現），並設定 `APSOR_EMBEDDING_SEED_ENABLED=false`，
+所以不會新增內建的資料列。接著你必須把該 API 設定成一列：以 root 身分開啟
+**設定 → 供應商登錄 → 嵌入**，加入端點、模型、維度（託管模型必填）與金鑰並啟用。
+金鑰會加密儲存；資料列也可以不存金鑰，改用 `.secrets/openai.env` 裡的
+`APSOR_EMBEDDING_API_KEY`，該檔會以唯讀方式掛載進容器：
 
-- 以 root 身分開啟 **設定 → 供應商登錄 → 嵌入**，加入端點、模型、維度與金鑰並啟用
-  （建議使用；金鑰會加密儲存）；或
-- 把變數放進 `.secrets/openai.env`，它會以唯讀方式掛載進容器（維度必須與模型相符）：
+```bash
+APSOR_EMBEDDING_API_KEY=<你的金鑰>
+```
 
-  ```bash
-  APSOR_EMBEDDING_PROVIDER=openai
-  APSOR_EMBEDDING_BASE_URL=https://api.openai.com/v1
-  APSOR_EMBEDDING_MODEL=text-embedding-3-small
-  APSOR_EMBEDDING_DIMENSION=1536
-  APSOR_EMBEDDING_API_KEY=<你的金鑰>
-  ```
-
-  把 `APSOR_EMBEDDING_*` 寫在根目錄的 `.env` **沒有用**：那個檔案只是 Compose 自己的變數檔，
-  不會傳進容器。
+把 `APSOR_EMBEDDING_API_KEY` 寫在根目錄的 `.env` **沒有用**：那個檔案只是 Compose 自己的變數檔，
+不會傳進容器。
 
 在設定好 API 之前，搜尋不會有任何結果，上傳的檔案也會等待嵌入。
 
 接著執行 `docker compose up -d --build`。
 
-**優先順序。**在 **設定 → 供應商登錄 → 嵌入** 選的供應商，一律優先於 Compose 預設值。
-無論用哪種方式切換模型，root 都要執行一次 **重新嵌入檔案庫**，讓現有分塊取得新模型的向量。
+**模型存放在哪裡。**嵌入模型與維度只來自 **設定 → 供應商登錄 → 嵌入** 的資料列；環境變數最多只提供它的
+API 金鑰。無論用哪種方式切換模型，worker 都會自動重新嵌入現有分塊（root 也可以執行 **重新嵌入檔案庫**）。
 
-內建的離線 `hashing` 嵌入器只是在 Compose 之外的全新安裝所用的程式碼預設值。它比對的是字詞而不是
+內建的離線 `hashing` 嵌入器只是你可以在資料列上選擇的一個選項。它比對的是字詞而不是
 意思，實測明顯較差，因此不建議使用。
 
 在 6 核心的家用伺服器上，大約會是這樣：
@@ -215,9 +212,10 @@ blink 會漏掉較多相關項目。完整數字請見[分塊與檢索](./chunks
 
 ### 每位帳號的模型指派
 
-每個帳號都有兩個對話插槽。**主要** 插槽負責代理對話。**輔助** 插槽負責
-摘要、記憶彙整、匯入標題與標籤、文件分析、擷取，以及視覺。root 從
-**帳號 → 模型** 指派兩者，方式只有選擇已儲存的 AI 端點：帳號沒有自己的
+每個帳號都有三個對話插槽。**主要** 插槽負責代理對話。**輔助** 插槽負責
+摘要、記憶彙整、匯入標題與標籤、文件分析、擷取，以及視覺。**排程** 插槽負責
+每日排程所擁有的對話。root 從
+**帳號 → 模型** 指派它們，方式只有選擇已儲存的 AI 端點：帳號沒有自己的
 模型、推理力度或金鑰。對話框以唯讀方式顯示所選端點的名稱、供應商、主機、
 模型與力度，並保留選用的壓縮門檻。一般帳號會從 **設定 → 模型** 讀取相同的
 插槽；該檢視是唯讀的。
@@ -228,13 +226,25 @@ blink 會漏掉較多相關項目。完整數字請見[分塊與檢索](./chunks
 | 主要備援 | 選用的 AI 端點 | 沒有備援。 |
 | 輔助 | 選用的 AI 端點 | **與主要端點相同**：使用主要端點及其模型與力度。 |
 | 輔助備援 | 選用的 AI 端點 | 輔助插槽為與主要端點相同時是 **與主要備援相同**，否則沒有備援。 |
+| 排程 | 選用的 AI 端點 | **與主要端點相同**：使用主要端點及其模型與力度。 |
+| 排程備援 | 選用的 AI 端點 | 排程插槽為與主要端點相同時是 **與主要備援相同**，否則沒有備援。 |
 
 因為模型與力度屬於端點，編輯端點會在下一次呼叫時改變每個指派到它的帳號。
 若要讓背景工作使用比對話更低的力度，請另存一個供應商與模型相同、力度較低
 的端點，並把它指派為輔助。新帳號建立時會指派到部署的主要 AI 端點（第一個
 使用中的端點），輔助插槽為 **與主要端點相同**；只有在沒有使用中的對話端點
-時，新帳號才會以未指派開始。刪除端點會取消指派每個指定它的插槽（輔助插槽
+時，新帳號才會以未指派開始。刪除端點會取消指派每個指定它的插槽（輔助或排程插槽
 隨後會變成 **與主要端點相同**）。
+
+#### 為單一對話選擇端點
+
+root 也可以讓帳號為單一對話挑選端點。帳號可以選的端點稱為 **可選端點**：已經指派給它任一插槽的每個端點，
+加上 root 在模型對話框的 **可選端點** 勾選的額外端點（儲存在 `account_chat_endpoint_grant`；
+`PUT` 會取代整份清單）。使用者以對話輸入區的模型按鈕挑選，排程的表單也有同樣的選擇。
+每個對話的解析順序是：所選端點（仍可選且可用時），否則為排程插槽（當有排程擁有該對話時），否則為主要端點。
+這個選擇只取代端點；插槽的備援仍留在其後。它以對話為索引，所以之後恢復的核准或重試的執行會使用同一個端點，
+分支也會保留它。如果 root 撤銷授權，或端點變得不可用，對話會靜默退回它的插槽。
+選擇不可選的端點會回應 `422 endpoint_not_selectable`。對話中每個步驟的標籤會顯示實際回應的端點所屬的供應商。
 
 #### 推理力度
 
@@ -579,9 +589,9 @@ balance is too low」，它屬於餘額錯誤。
 | 方法 | 路徑 | 用途 |
 |---|---|---|
 | `GET` | `/api/v1/model-assignments` | 每個帳號的儲存值、生效值與警告欄位（僅限 root） |
-| `GET` | `/api/v1/model-assignments/me` | 呼叫者自己的指派（每個已驗證帳號） |
-| `PUT` | `/api/v1/model-assignments/{user_id}` | 檢查指定的端點（只探測從未驗證過的端點），再儲存四個端點 id 與壓縮門檻（僅限 root） |
-| `DELETE` | `/api/v1/model-assignments/{user_id}` | 清除每個插槽、兩個備援與壓縮門檻（僅限 root） |
+| `GET` | `/api/v1/model-assignments/me` | 呼叫者自己的指派，含 `selectable_endpoints`（每個已驗證帳號） |
+| `PUT` | `/api/v1/model-assignments/{user_id}` | 檢查指定的端點（只探測從未驗證過的端點），再儲存六個端點 id（主要、輔助、排程及其備援）、`granted_endpoint_ids` 與壓縮門檻（僅限 root） |
+| `DELETE` | `/api/v1/model-assignments/{user_id}` | 清除每個插槽、每個備援、可選端點授權與壓縮門檻（僅限 root） |
 | `GET` | `/api/v1/chat-endpoints` | 已儲存的對話端點，只有主機名稱，永遠沒有金鑰或完整 URL |
 | `GET` | `/api/v1/model-catalog` | 依升級順序排列的建議型錄；其他模型字串仍合法 |
 | `GET` | `/api/v1/model-catalog/reasoning-efforts` | 每個可辨識模型系列有文件記載的推理力度值（僅限 root） |
@@ -592,6 +602,7 @@ balance is too low」，它屬於餘額錯誤。
 |---|---|---|
 | `409` | `model_not_assigned` | 帳號沒有主要端點／模型 |
 | `409` | `provider_inactive` | 指派的端點未啟用、已停用或沒有金鑰 |
+| `422` | `endpoint_not_selectable` | 對話或排程選了（`chat_endpoint_id`）帳號不能選的端點 |
 | `422` | `invalid_model_assignment` | 指定的端點不存在、未啟用、已停用、沒有金鑰或沒有模型 |
 | `422` | `model_probe_failed` | 從未驗證過的端點未通過一次性探測；未寫入任何內容 |
 | `422` | `endpoint_test_failed` | 儲存聊天端點時連線測試失敗；未儲存任何內容 |

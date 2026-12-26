@@ -39,10 +39,11 @@ are never logged or returned.
 
 ## AI
 
-AI work is per account. `app_user` stores two chat endpoint assignments: the
-**primary** slot serves agent chat and the **auxiliary** slot serves summaries,
+AI work is per account. `app_user` stores three chat endpoint assignments: the
+**primary** slot serves agent chat, the **auxiliary** slot serves summaries,
 memory consolidation, ingest titles/tags and document analysis, extraction, and
-vision. Without a usable primary assignment, agent messages fail with
+vision, and the **schedule** slot serves the conversations a daily schedule owns
+(a NULL schedule slot inherits the primary). Without a usable primary assignment, agent messages fail with
 `409 model_not_assigned` or `409 provider_inactive`; without a usable auxiliary
 assignment, summaries fall back to the deterministic extractive generator, image
 uploads use the filename caption, and extraction degrades.
@@ -96,8 +97,8 @@ client "tested" flag. A `none` row, deactivation, and deletion are not tested.
 The Test button (`POST /settings/providers/chat/{id}/test`) still tests a saved
 endpoint without changing it.
 
-`anthropic` also has deployment defaults in `Settings`: `APSOR_ANTHROPIC_MODEL`,
-`APSOR_ANTHROPIC_BASE_URL`, `APSOR_ANTHROPIC_TIMEOUT_SECONDS`,
+`anthropic` also has deployment defaults in `Settings` (never a model; models
+come only from the endpoint row): `APSOR_ANTHROPIC_BASE_URL`, `APSOR_ANTHROPIC_TIMEOUT_SECONDS`,
 `APSOR_ANTHROPIC_MAX_TOKENS`, `APSOR_ANTHROPIC_VERSION`, and
 `APSOR_CHAT_PROBE_TIMEOUT_SECONDS` for connection probes. A DeepSeek
 Anthropic-compatible origin (`https://api.deepseek.com/anthropic`) is a legal
@@ -105,7 +106,7 @@ explicit `base_url` on an `anthropic` row; it is never a provider default.
 
 ### Account model assignments
 
-An account names AI endpoints and nothing else. `app_user` carries five
+An account names AI endpoints and nothing else. `app_user` carries seven
 assignment columns:
 
 | Column | Rule |
@@ -114,7 +115,26 @@ assignment columns:
 | `aux_provider_config_id` | Nullable FK, `ON DELETE SET NULL`; `NULL` inherits the primary endpoint |
 | `chat_backup_provider_config_id` | Nullable FK, `ON DELETE SET NULL`; the primary slot's optional backup |
 | `aux_backup_provider_config_id` | Nullable FK, `ON DELETE SET NULL`; `NULL` inherits the primary backup while the auxiliary slot inherits, otherwise no backup |
+| `schedule_provider_config_id` | Nullable FK, `ON DELETE SET NULL`; the schedule slot; `NULL` inherits the primary endpoint |
+| `schedule_backup_provider_config_id` | Nullable FK, `ON DELETE SET NULL`; `NULL` inherits the primary backup while the schedule slot inherits, otherwise no backup |
 | `chat_compaction_threshold_tokens` | Nullable; 1,000–1,000,000; the account's one context limit (`NULL` inherits `agent_config`) |
+
+`account_chat_endpoint_grant` (`user_id`, `chat_provider_config_id`; both
+foreign keys `ON DELETE CASCADE`; migration `b6d2e8f4a1c9`) lists the extra
+endpoints root lets an account choose for one conversation; an endpoint
+assigned to any of the account's slots is selectable without a row. The owner
+reads their own rows and only root writes them. `agent_conversation` and
+`agent_schedule` each carry a nullable `chat_provider_config_id` (the chosen
+endpoint; a schedule's choice lives on the schedule and is mirrored onto its
+conversation). Per conversation, `conversation_assignment` in
+`app/infrastructure/ai/user_models.py` resolves: the chosen endpoint if it is
+selectable and usable, else the schedule slot when a schedule owns the
+conversation, else the primary. The choice replaces only the endpoint; the
+slot's backup stays. The lookup is keyed on the conversation, so an approval
+resume or a retry uses the endpoint the worker used, and a revoked or unusable
+choice silently falls back. Conversation and schedule create/update accept
+`chat_endpoint_id` (`422 endpoint_not_selectable` when not selectable), and a
+fork keeps the choice.
 
 Migration `893be38f6054` dropped the eight per-account model and effort override
 columns. Before dropping them it copied, into each endpoint whose effort was
@@ -163,8 +183,8 @@ Assignment API (all under `/api/v1`):
 | Method | Path | Operation | Access |
 |---|---|---|---|
 | `GET` | `/model-assignments` | `listModelAssignments` | root |
-| `GET` | `/model-assignments/me` | `getMyModelAssignment` | authenticated |
-| `PUT` | `/model-assignments/{user_id}` | `updateModelAssignment` | root |
+| `GET` | `/model-assignments/me` | `getMyModelAssignment` (also returns `selectable_endpoints`) | authenticated |
+| `PUT` | `/model-assignments/{user_id}` | `updateModelAssignment` (also takes `schedule_provider_config_id`, `schedule_backup_provider_config_id`, `granted_endpoint_ids`) | root |
 | `DELETE` | `/model-assignments/{user_id}` | `resetModelAssignment` | root |
 | `GET` | `/chat-endpoints` | `listChatEndpoints` | root |
 | `GET` | `/model-catalog` | `listChatModels` | root |

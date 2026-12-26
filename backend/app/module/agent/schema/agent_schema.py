@@ -64,15 +64,32 @@ class AgentConversationCreateSchema(BaseModel):
             "the conversation. Omitted means English."
         ),
     )
+    chat_endpoint_id: int | None = Field(
+        default=None,
+        gt=0,
+        description=(
+            "The AI endpoint this conversation uses, one of the account's "
+            "selectable endpoints. Omitted follows the account's primary."
+        ),
+    )
 
 
 class AgentConversationPatchSchema(BaseModel):
-    """Rename or archive a conversation; metadata only."""
+    """Rename or archive a conversation, or choose its AI endpoint."""
 
     model_config = ConfigDict(extra="forbid")
 
     title: str | None = Field(default=None, min_length=1, max_length=200)
     status: AgentConversationStatus | None = None
+    chat_endpoint_id: int | None = Field(
+        default=None,
+        gt=0,
+        description=(
+            "Choose one of the account's selectable endpoints; null follows the "
+            "slot again (the schedule slot for a schedule's conversation, "
+            "otherwise the primary). Omitted leaves the choice unchanged."
+        ),
+    )
 
 
 class AgentConversationForkSchema(BaseModel):
@@ -139,6 +156,8 @@ class AgentConversationSchema(BaseModel):
     title: str
     provider: str
     model: str
+    # The chosen AI endpoint; NULL follows the slot.
+    chat_endpoint_id: int | None = None
     provider_session_id: UUID
     status: AgentConversationStatus
     created_at: datetime

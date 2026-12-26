@@ -11,6 +11,7 @@ from app.module.agent.exception.domain_error import (
     AgentConversationArchivedError,
     AgentConversationBusyError,
     AgentConversationNotFoundError,
+    AgentEndpointNotSelectableError,
     AgentError,
     AgentForkEntryInvalidError,
     AgentHistoryMessageNotFoundError,
@@ -41,6 +42,7 @@ def register_exceptions() -> None:
     ExceptionRegistry.register(AgentConversationNotFoundError, 404, "agent_conversation_not_found")
     ExceptionRegistry.register(AgentConversationArchivedError, 409, "agent_conversation_archived")
     ExceptionRegistry.register(AgentConversationBusyError, 409, "agent_conversation_busy")
+    ExceptionRegistry.register(AgentEndpointNotSelectableError, 422, "endpoint_not_selectable")
     ExceptionRegistry.register(AgentForkEntryInvalidError, 400, "agent_fork_entry_invalid")
     ExceptionRegistry.register(
         AgentHistoryMessageNotFoundError,

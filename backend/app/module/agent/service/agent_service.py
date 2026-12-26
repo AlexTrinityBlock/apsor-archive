@@ -201,6 +201,7 @@ from app.module.agent.exception.domain_error import (
     AgentCompactionFailedError,
     AgentConversationArchivedError,
     AgentConversationNotFoundError,
+    AgentEndpointNotSelectableError,
     AgentInvalidEntryError,
     AgentNotConfiguredError,
     AgentOutputLimitError,
@@ -236,6 +237,11 @@ from app.module.agent.protocol.companion_protocol import (
     ContextSignal,
     ContextSite,
     SpeakerOverride,
+)
+from app.module.agent.protocol.endpoint_choice_protocol import (
+    EndpointChoice,
+    EndpointChoiceProtocol,
+    EndpointChoiceUpdate,
 )
 from app.module.agent.protocol.tool_image_protocol import ToolImageServiceProtocol
 from app.module.agent.protocol.usage_quota_protocol import AgentQuotaProtocol
@@ -446,6 +452,7 @@ class AgentService:
         tool_registry: AgentToolRegistry,
         default_provider: str,
         default_model: str,
+        endpoint_choice: EndpointChoiceProtocol | None = None,
         config: AgentRuntimeConfig,
         system_prompt_service: SystemPromptService,
         chat_files: ChatFilesProtocol,
@@ -512,6 +519,7 @@ class AgentService:
         self.tool_registry = tool_registry
         self.default_provider = default_provider
         self.default_model = default_model
+        self.endpoint_choice = endpoint_choice
         self.config = config
         self.system_prompt_service = system_prompt_service
         self.chat_files = chat_files
@@ -747,6 +755,13 @@ class AgentService:
         if provider not in {"deepseek", "openai-compatible", "anthropic", "openai", "gemini"}:
             provider = "deepseek"
         model = payload.model or self.default_model or "deepseek-flash"
+        chosen = (
+            self._choose_endpoint(payload.chat_endpoint_id)
+            if payload.chat_endpoint_id is not None
+            else None
+        )
+        if chosen is not None:
+            provider, model = chosen.provider, chosen.model
         now = utcnow()
         sections = await self.system_prompt_service.get_active_sections()
         system_data = build_system_data(
@@ -765,8 +780,15 @@ class AgentService:
             system_model=system_model,
             system_data=system_data,
             now=now,
+            chat_endpoint_id=chosen.endpoint_id if chosen is not None else None,
         )
         return _conversation_schema(conversation)
+
+    def _choose_endpoint(self, endpoint_id: int) -> EndpointChoice:
+        """The chosen endpoint, if the account may choose it and it is usable."""
+        if self.endpoint_choice is None:
+            raise AgentEndpointNotSelectableError(endpoint_id)
+        return self.endpoint_choice.choose(endpoint_id)
 
     async def fork_conversation(
         self,
@@ -1059,11 +1081,23 @@ class AgentService:
         conversation_id: int,
         payload: AgentConversationPatchSchema,
     ) -> AgentConversationSchema:
+        endpoint: EndpointChoiceUpdate | None = None
+        if "chat_endpoint_id" in payload.model_fields_set:
+            if payload.chat_endpoint_id is None:
+                endpoint = EndpointChoiceUpdate(endpoint_id=None)
+            else:
+                chosen = self._choose_endpoint(payload.chat_endpoint_id)
+                endpoint = EndpointChoiceUpdate(
+                    endpoint_id=chosen.endpoint_id,
+                    provider=chosen.provider,
+                    model=chosen.model,
+                )
         conversation = await self.repository.update_conversation(
             conversation_id,
             title=payload.title,
             status=payload.status,
             now=utcnow(),
+            endpoint=endpoint,
         )
         if conversation is None:
             raise AgentConversationNotFoundError(conversation_id)
@@ -2820,6 +2854,24 @@ class AgentService:
         ):
             yield event
 
+    async def _record_conversation_model(self, conversation: AgentConversationSchema) -> None:
+        """Keep the conversation's provider and model labels on the endpoint in use.
+
+        A conversation may choose another endpoint, or follow the schedule
+        slot, after it was created. The labels are display metadata only;
+        the system entry stays as it was written.
+        """
+        if self._model_status != "assigned" or not self.default_model:
+            return
+        if (conversation.provider, conversation.model) == (
+            self.default_provider,
+            self.default_model,
+        ):
+            return
+        await self.repository.record_conversation_model(
+            conversation.id, provider=self.default_provider, model=self.default_model
+        )
+
     async def _run_loop(
         self,
         turn: AgentTurnState,
@@ -2853,6 +2905,7 @@ class AgentService:
             resumed,
             turn.page_context_entry_id is not None,
         )
+        await self._record_conversation_model(turn.conversation)
 
         try:
             if emit_start:
@@ -4944,7 +4997,7 @@ class AgentService:
             "finish_reason": "error",
             "error": error,
             "model": self._current_model,
-            "provider": turn.conversation.provider,
+            "provider": self.default_provider or turn.conversation.provider,
             "step": step,
             **(dict(extra_data) if extra_data else {}),
         }
@@ -5796,7 +5849,9 @@ def _assistant_data(
         "usage": dict(result.usage),
         "model": result.model or answering.model,
         SERVED_BY_KEY: served_by.to_data(),
-        "provider": turn.conversation.provider,
+        # The provider of the endpoint that answered, so the step's label
+        # matches its model even after the conversation changed endpoints.
+        "provider": served_by.provider or turn.conversation.provider,
         "step": step,
         "cache_prefix_hash": cache_prefix_hash,
         "citations": list(dict.fromkeys(CITATION_PATTERN.findall(result.text))),

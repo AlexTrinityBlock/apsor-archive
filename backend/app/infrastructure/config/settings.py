@@ -248,6 +248,11 @@ class Settings(BaseSettings):
     # Import the shipped librarian lore as global story memories at startup
     # when none exist yet (a fresh install). Turned off only by the test suite.
     story_memory_seed_enabled: bool = True
+    # Add an active embedding row for the bundled local model service
+    # (``http://embedding:8000/v1``) at startup when no embedding row is active
+    # and none points at that service yet. The external-embedding Compose
+    # override and the test suite turn it off.
+    embedding_seed_enabled: bool = True
     rabbitmq_enabled: bool = False
     rabbitmq_url: SecretStr | None = None
     rabbitmq_ingest_exchange: str = "apsor.ingest"
@@ -274,16 +279,14 @@ class Settings(BaseSettings):
     event_loop_lag_warn_ms: int = Field(default=100, ge=0)
     timeline_max_day_range: int = 366
 
-    embedding_provider: Literal["hashing", "openai", "none"] = "hashing"
-    embedding_dimension: int = 384
-    embedding_model: str = "apsor-hash-384"
-    embedding_base_url: str | None = None
+    # Models are chosen only in Settings (the provider rows). The environment
+    # supplies API keys alone: ``embedding_api_key`` is used by an embedding
+    # row that stores no key of its own.
     embedding_api_key: SecretStr | None = None
     embedding_timeout_seconds: float = 30.0
 
     deepseek_api_key: SecretStr | None = None
     deepseek_base_url: str = "https://api.deepseek.com"
-    deepseek_model: str = "deepseek-flash"
     deepseek_timeout_seconds: float = 60.0
     # Small extraction/summary completions keep a tight cap. Agent chat has no
     # deployment cap: a call sends the endpoint's explicit cap, else the model
@@ -301,7 +304,6 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("ANTHROPIC_API_KEY", "APSOR_ANTHROPIC_API_KEY"),
     )
     anthropic_base_url: str = "https://api.anthropic.com"
-    anthropic_model: str = "claude-haiku-5-5"
     anthropic_timeout_seconds: float = 120.0
     anthropic_max_tokens: int = 2000
     anthropic_version: str = "2026-10-21"
@@ -317,7 +319,6 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("OPENAI_API_KEY", "APSOR_OPENAI_API_KEY"),
     )
     openai_base_url: str = "https://api.openai.com/v1"
-    openai_chat_model: str = "gpt-5.5"
     openai_timeout_seconds: float = 120.0
     openai_max_tokens: int = 4000
 
@@ -332,7 +333,6 @@ class Settings(BaseSettings):
         validation_alias=AliasChoices("GEMINI_API_KEY", "APSOR_GEMINI_API_KEY"),
     )
     gemini_base_url: str = "https://generativelanguage.googleapis.com"
-    gemini_model: str = "gemini-4-carbon"
     gemini_timeout_seconds: float = 120.0
     gemini_max_tokens: int = 4000
     # Connection probes are interactive, so they use their own short timeout

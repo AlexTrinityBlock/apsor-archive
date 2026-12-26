@@ -30,6 +30,7 @@ import { RunStatus } from "./component/RunStatus";
 import { SchedulesHeader } from "./component/SchedulesHeader";
 import { ScheduleDialog } from "./component/ScheduleDialog";
 import { useScheduleCopy } from "./hook/useScheduleCopy";
+import { scheduleModelText, useScheduleModels } from "./hook/useScheduleModels";
 import { useScheduleToggle } from "./hook/useScheduleToggle";
 import { useStoreSchedule } from "./hook/useStoreSchedule";
 import {
@@ -115,6 +116,7 @@ function ScheduleDetail({ schedule }: { readonly schedule: AgentScheduleDetailSc
   const [deleting, setDeleting] = useState(false);
   const [instructionOpen, setInstructionOpen] = useState(false);
   const { toggle, pending: toggling } = useScheduleToggle();
+  const models = useScheduleModels();
   // Stops waiting for a first run's conversation once the page is left.
   const leaving = useRef<AbortController | null>(null);
   useEffect(() => () => leaving.current?.abort(), []);
@@ -270,6 +272,18 @@ function ScheduleDetail({ schedule }: { readonly schedule: AgentScheduleDetailSc
                 <dt>{t("schedules.detail.repeats")}</dt>
                 <dd>{recurrenceText(scheduleTiming(schedule), copy)}</dd>
               </div>
+              {models.ready ? (
+                <div>
+                  <dt>{t("schedules.detail.model")}</dt>
+                  <dd>
+                    {scheduleModelText(models, schedule.chat_endpoint_id ?? null, t, {
+                      default: "schedules.detail.modelDefault",
+                      unavailable: "schedules.detail.modelUnavailable",
+                      plainDefault: "schedules.form.modelDefaultPlain",
+                    })}
+                  </dd>
+                </div>
+              ) : null}
               {schedule.recurrence === "interval" ? null : (
                 <div>
                   <dt>{t("schedules.detail.zone")}</dt>

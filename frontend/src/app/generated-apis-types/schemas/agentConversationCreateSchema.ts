@@ -11,6 +11,8 @@ import type { AgentConversationCreateSchemaProvider } from './agentConversationC
  * Create a transcript scope with one frozen system entry.
  */
 export interface AgentConversationCreateSchema {
+  /** The AI endpoint this conversation uses, one of the account's selectable endpoints. Omitted follows the account's primary. */
+  chat_endpoint_id?: number | null;
   /** Interface language for the companion persona and lore, frozen with the conversation. Omitted means English. */
   locale?: AgentConversationCreateSchemaLocale;
   model?: string | null;

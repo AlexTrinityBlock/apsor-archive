@@ -14,6 +14,7 @@ from app.module.agent.model.agent_model import (
     AgentEntryModel,
     AgentRunModel,
 )
+from app.module.agent.protocol.endpoint_choice_protocol import EndpointChoiceUpdate
 
 
 class AgentRepositoryProtocol(Protocol):
@@ -33,6 +34,7 @@ class AgentRepositoryProtocol(Protocol):
         system_model: list[dict[str, Any]],
         system_data: dict[str, Any],
         now: datetime,
+        chat_endpoint_id: int | None = None,
     ) -> tuple[AgentConversationModel, AgentEntryModel]: ...
 
     async def fork_conversation(
@@ -75,7 +77,12 @@ class AgentRepositoryProtocol(Protocol):
         title: str | None,
         status: str | None,
         now: datetime,
+        endpoint: EndpointChoiceUpdate | None = None,
     ) -> AgentConversationModel | None: ...
+
+    async def record_conversation_model(
+        self, conversation_id: int, *, provider: str, model: str
+    ) -> None: ...
 
     async def soft_delete_conversation(
         self,

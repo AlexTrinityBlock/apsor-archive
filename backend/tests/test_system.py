@@ -77,7 +77,7 @@ def test_anthropic_settings_defaults_and_aliases(
     defaults = Settings(_env_file=None)
     assert defaults.anthropic_api_key is None
     assert defaults.anthropic_base_url == "https://api.anthropic.com"
-    assert defaults.anthropic_model == "claude-haiku-5-5"
+    assert not hasattr(defaults, "anthropic_model")
     assert defaults.anthropic_timeout_seconds == 120.0
     assert defaults.anthropic_max_tokens == 2000
     assert defaults.anthropic_version == "2026-10-21"
@@ -273,8 +273,9 @@ def test_health_gzip_and_cache_invalidation(anonymous_client: TestClient) -> Non
     assert after["chunk_count"] >= 1
 
     # ------------------------------------------------------------------
-    # Registry initial state: four capability groups, each with one active
-    # virtual fallback config and no saved DB rows yet.
+    # Registry initial state: four capability groups and no saved DB rows yet.
+    # Chat and embedding have no active entry (models come only from rows);
+    # the web capabilities report their row-less environment fallback.
     # ------------------------------------------------------------------
     initial_response = client.get("/api/v1/settings/providers")
     assert initial_response.status_code == 200, initial_response.text
@@ -286,9 +287,8 @@ def test_health_gzip_and_cache_invalidation(anonymous_client: TestClient) -> Non
         "web_fetch",
     ]
     initial_chat = _capability(initial, "chat")
-    assert initial_chat["active"]["id"] is None
-    assert initial_chat["active"]["provider"] == "deepseek"
-    assert initial_chat["active"]["configured"] is False
+    assert initial_chat["active"] is None
+    assert initial_chat["chain"] == []
     assert initial_chat["providers"] == []
     assert initial_chat["allowed_providers"] == [
         "anthropic",
@@ -301,8 +301,7 @@ def test_health_gzip_and_cache_invalidation(anonymous_client: TestClient) -> Non
     assert initial_chat["default_base_url"] == "https://api.deepseek.com"
     assert initial_chat["supports_model"] is True
     assert initial_chat["supports_dimension"] is False
-    assert _capability(initial, "embedding")["active"]["provider"] == "hashing"
-    assert _capability(initial, "embedding")["active"]["configured"] is True
+    assert _capability(initial, "embedding")["active"] is None
     for web_capability in ("web_search", "web_fetch"):
         web_group = _capability(initial, web_capability)
         assert web_group["active"]["provider"] == "none"
@@ -531,13 +530,12 @@ def test_health_gzip_and_cache_invalidation(anonymous_client: TestClient) -> Non
     assert tester.calls[-1][0] == "web_fetch"
     assert tester.calls[-1][1].api_key == fetch_secret
 
-    # Deactivating the chat capability clears its active row and the runtime
-    # falls back to the environment/default (unconfigured) snapshot.
+    # Deactivating the chat capability clears its active row; with no row
+    # there is no chat model at all (the environment never supplies one).
     deactivated = client.post("/api/v1/settings/providers/chat/deactivate")
     assert deactivated.status_code == 200, deactivated.text
     deactivated_chat = _capability(deactivated.json(), "chat")
-    assert deactivated_chat["active"]["id"] is None
-    assert deactivated_chat["active"]["configured"] is False
+    assert deactivated_chat["active"] is None
     assert _active_ids(deactivated_chat) == []
     ai_status = client.get("/api/v1/ai/status")
     assert ai_status.status_code == 200

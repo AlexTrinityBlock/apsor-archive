@@ -403,9 +403,10 @@ deployment needs a working embedder. Choose one of these ways:
   Provider registry -> Embedding or in `.secrets/openai.env`, with
   `docker-compose.embedding-external.yml` switching the local service off.
 
-`APSOR_EMBEDDING_PROVIDER` is `hashing` (code default), `openai` (any
-OpenAI-compatible endpoint, including the local model), or `none`; the Settings
-page can store the choice in the database instead. The **signed
+An embedding row's provider is `hashing`, `openai` (any
+OpenAI-compatible endpoint, including the local model), or `none`; the choice
+and the model live only on the row in Settings, and with no active row startup
+seeds one for the bundled local model. The **signed
 feature-hashing** embedder is deterministic, offline, 384-dimensional, and needs
 no key: each token (CJK bigram, Latin word, Latin trigram) is hashed with BLAKE2b
 into one of 384 buckets, one digest bit gives the sign, and the vector is
