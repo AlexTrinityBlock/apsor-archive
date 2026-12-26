@@ -1023,3 +1023,115 @@ def test_openai_native_vision_sends_max_completion_tokens(
     assert bodies[0]["reasoning_effort"] == "low"
     assert "max_tokens" not in bodies[0]
     assert "thinking" not in bodies[0]
+
+
+# Mistral's reasoning models send ``content`` as a list of chunks: the answer
+# as ``{"type": "text"}`` and the reasoning as ``{"type": "thinking"}``.
+MISTRAL_CHUNKS = [
+    {"type": "thinking", "thinking": [{"type": "text", "text": "The user wants OK."}]},
+    {"type": "text", "text": "OK"},
+]
+
+
+def _mistral_completion(content: Any, *, finish_reason: str = "stop") -> dict[str, Any]:
+    return {
+        "model": "mistral-5-flash",
+        "choices": [
+            {
+                "index": 0,
+                "message": {"role": "assistant", "content": content},
+                "finish_reason": finish_reason,
+            }
+        ],
+        "usage": {"prompt_tokens": 9, "completion_tokens": 4, "total_tokens": 13},
+    }
+
+
+def test_mistral_chunk_content_is_the_completion_text(monkeypatch: pytest.MonkeyPatch) -> None:
+    install_openai_transport(
+        monkeypatch,
+        lambda request: httpx2.Response(200, json=_mistral_completion(MISTRAL_CHUNKS)),
+    )
+    result = asyncio.run(_client().complete_text("System.", "Say OK."))
+    assert result.text == "OK"
+    assert asyncio.run(_client().probe()).text == "OK"
+
+
+def test_mistral_thinking_only_at_the_cap_passes_the_probe(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    install_openai_transport(
+        monkeypatch,
+        lambda request: httpx2.Response(
+            200, json=_mistral_completion(MISTRAL_CHUNKS[:1], finish_reason="length")
+        ),
+    )
+    assert asyncio.run(_client().probe(max_tokens=16)).text == ""
+
+
+def test_the_probe_sends_the_given_test_message(monkeypatch: pytest.MonkeyPatch) -> None:
+    bodies: list[dict[str, Any]] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        bodies.append(json.loads(request.content))
+        return httpx2.Response(200, json=_completion("Hello!"))
+
+    install_openai_transport(monkeypatch, handler)
+    asyncio.run(_client().probe(prompt="Good morning!"))
+    asyncio.run(_client().probe())
+    assert bodies[0]["messages"][-1] == {"role": "user", "content": "Good morning!"}
+    assert bodies[1]["messages"][-1] == {
+        "role": "user",
+        "content": "Hi! Please reply with a short greeting.",
+    }
+    assert bodies[0]["messages"][0] == {
+        "role": "system",
+        "content": "You are a helpful assistant.",
+    }
+
+
+def test_mistral_chunk_content_in_chat_is_text_and_reasoning(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    install_openai_transport(
+        monkeypatch,
+        lambda request: httpx2.Response(200, json=_mistral_completion(MISTRAL_CHUNKS)),
+    )
+    result = _chat(_client())
+    assert result.text == "OK"
+    assert result.reasoning == "The user wants OK."
+    # The stored assistant message is the plain string form every provider
+    # takes, and no field Mistral does not define is replayed to it.
+    assert result.raw_assistant_message == {"role": "assistant", "content": "OK"}
+
+
+def test_mistral_chunk_content_streams_as_text_and_reasoning(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    thinking = json.dumps({"choices": [{"delta": {"content": MISTRAL_CHUNKS[:1]}}]})
+    answer = json.dumps(
+        {"choices": [{"delta": {"content": MISTRAL_CHUNKS[1:]}, "finish_reason": "stop"}]}
+    )
+    install_openai_transport(
+        monkeypatch,
+        lambda request: sse_response([f"data: {thinking}", f"data: {answer}", "data: [DONE]"]),
+    )
+    texts: list[str] = []
+    reasoning: list[str] = []
+
+    async def on_text(piece: str) -> None:
+        texts.append(piece)
+
+    async def on_reasoning(piece: str) -> None:
+        reasoning.append(piece)
+
+    listener = CallbackStreamListener(on_text=on_text, on_reasoning=on_reasoning)
+    result = asyncio.run(
+        _client().complete_chat(
+            [{"role": "user", "content": "Hi"}], [], stream=True, listener=listener
+        )
+    )
+    assert result.text == "OK"
+    assert result.reasoning == "The user wants OK."
+    assert texts == ["OK"]
+    assert reasoning == ["The user wants OK."]

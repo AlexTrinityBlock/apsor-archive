@@ -60,7 +60,7 @@ from app.infrastructure.ai.openai_sdk import OMIT_SDK_HEADERS, async_openai
 from app.infrastructure.ai.probe_prompt import (
     PROBE_MAX_TOKENS,
     PROBE_SYSTEM_PROMPT,
-    PROBE_USER_PROMPT,
+    probe_user_prompt,
 )
 from app.infrastructure.ai.token_counting import (
     DEEPSEEK_TOKENIZER_PATH,
@@ -106,6 +106,42 @@ def effort_unsupported(base_url: str, model: str) -> bool:
     return (base_url.rstrip("/"), model) in _EFFORT_UNSUPPORTED
 
 
+def _split_content(value: object) -> tuple[str | None, str]:
+    """Return ``(text, reasoning)`` from a message or delta ``content``.
+
+    Most servers send ``content`` as a string. Mistral's reasoning models send
+    a list of chunks instead: ``{"type": "text", "text": ...}`` for the answer
+    and ``{"type": "thinking", "thinking": [{"type": "text", "text": ...}]}``
+    for the reasoning (https://docs.mistral.ai/capabilities/reasoning/). Text
+    is ``None`` when the content is neither a string nor such a list.
+    """
+    if value is None:
+        return "", ""
+    if isinstance(value, str):
+        return value, ""
+    if not isinstance(value, list):
+        return None, ""
+    text: list[str] = []
+    reasoning: list[str] = []
+    for chunk in value:
+        if not isinstance(chunk, dict):
+            continue
+        kind = chunk.get("type")
+        if kind == "text" and isinstance(chunk.get("text"), str):
+            text.append(chunk["text"])
+        elif kind == "thinking":
+            thinking = chunk.get("thinking")
+            if isinstance(thinking, str):
+                reasoning.append(thinking)
+            elif isinstance(thinking, list):
+                reasoning.extend(
+                    part["text"]
+                    for part in thinking
+                    if isinstance(part, dict) and isinstance(part.get("text"), str)
+                )
+    return "".join(text), "".join(reasoning)
+
+
 def _reasoning_field(message: dict[str, Any]) -> str:
     """Return reasoning text from a message or delta, or ``""``.
 
@@ -120,7 +156,7 @@ def _reasoning_field(message: dict[str, Any]) -> str:
         value = message.get(key)
         if isinstance(value, str) and value:
             return value
-    return ""
+    return _split_content(message.get("content"))[1]
 
 
 def _create_arguments(payload: dict[str, Any]) -> dict[str, Any]:
@@ -483,7 +519,7 @@ class DeepSeekClient:
                 status_code=response.status_code,
                 provider_request_id=request_id,
             )
-        text = raw_message.get("content")
+        text = _split_content(raw_message.get("content"))[0]
         if allow_truncated and choice.finish_reason == "length" and not text:
             # A connection probe on a reasoning model: the tiny cap went to
             # reasoning, yet the endpoint, key, model, and effort all answered.
@@ -574,11 +610,12 @@ class DeepSeekClient:
         model: str | None = None,
         reasoning_effort: str | None = None,
         max_tokens: int = PROBE_MAX_TOKENS,
+        prompt: str | None = None,
     ) -> AiCompletion:
         """Run one tiny non-streaming generation to validate a connection."""
         return await self._complete(
             system_prompt=PROBE_SYSTEM_PROMPT,
-            user_prompt=PROBE_USER_PROMPT,
+            user_prompt=probe_user_prompt(prompt),
             json_mode=False,
             model=model,
             max_tokens=max_tokens,
@@ -691,10 +728,13 @@ class DeepSeekClient:
             )
         message = raw_message
 
-        text = message.get("content")
+        text, chunk_reasoning = _split_content(message.get("content"))
+        if text is not None and isinstance(message.get("content"), list):
+            # Keep the stored assistant message in the plain string form every
+            # provider accepts. The thinking chunks travel only as the result's
+            # reasoning: a field Mistral does not define is never replayed.
+            message = {**message, "content": text}
         if text is None:
-            text = ""
-        if not isinstance(text, str):
             _log_invalid_response(
                 operation=operation,
                 call_id=call_id,
@@ -712,7 +752,7 @@ class DeepSeekClient:
         tool_calls = _parse_tool_calls(message.get("tool_calls"))
         provider_finish = choice.finish_reason
         if not text.strip() and not tool_calls:
-            reasoning_text = _reasoning_field(message)
+            reasoning_text = _reasoning_field(message) or chunk_reasoning
             # Only a ``length`` stop is the output limit. Reasoning followed
             # by a normal stop and nothing else is a glitch: retried.
             output_limit = provider_finish == "length"
@@ -740,7 +780,7 @@ class DeepSeekClient:
             )
         finish_reason = str(provider_finish or ("tool_calls" if tool_calls else "stop"))
         usage = _normalize_usage(_to_dict(completion.usage))
-        reasoning = _reasoning_field(message)
+        reasoning = _reasoning_field(message) or chunk_reasoning
         response_model = _response_model(completion) or payload.get("model") or self.model_name
         result = ChatResult(
             text=text,
@@ -894,7 +934,13 @@ class DeepSeekClient:
                                     if reasoning_piece:
                                         reasoning_parts.append(reasoning_piece)
                                         await listener.on_reasoning(reasoning_piece)
-                                    piece = delta.content
+                                    # The SDK does not validate responses, so
+                                    # a chunk-list content arrives untouched.
+                                    # ``model_dump`` would warn on it.
+                                    piece, chunk_reasoning = _split_content(delta.content)
+                                    if chunk_reasoning and not reasoning_piece:
+                                        reasoning_parts.append(chunk_reasoning)
+                                        await listener.on_reasoning(chunk_reasoning)
                                     if isinstance(piece, str) and piece:
                                         content_parts.append(piece)
                                         await listener.on_text(piece)
@@ -1059,8 +1105,9 @@ class NullTextGenerator:
         model: str | None = None,
         reasoning_effort: str | None = None,
         max_tokens: int = PROBE_MAX_TOKENS,
+        prompt: str | None = None,
     ) -> AiCompletion:
-        del model, reasoning_effort, max_tokens
+        del model, reasoning_effort, max_tokens, prompt
         raise AiProviderError("provider not configured", retryable=False)
 
     async def complete_chat(

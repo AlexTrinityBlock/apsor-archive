@@ -35,6 +35,7 @@ class ProviderProbeProtocol(Protocol):
         *,
         model: str,
         reasoning_effort: str | None,
+        prompt: str | None = None,
     ) -> ProbeResultProtocol: ...
 
 

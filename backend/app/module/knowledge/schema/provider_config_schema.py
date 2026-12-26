@@ -5,13 +5,18 @@ No schema in this module contains a plaintext API key.  ``api_key_hint`` and
 """
 
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 
 ProviderCapability = Literal["chat", "embedding", "web_search", "web_fetch"]
 KeySource = Literal["database", "environment", "none"]
 ProviderSource = Literal["database", "environment", "default"]
+# The user message of one chat endpoint save test. It is sent once and never
+# stored or logged; omitted, the test sends the default natural greeting.
+EndpointTestPrompt = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)
+]
 
 
 class ProviderReadSchema(BaseModel):
@@ -82,7 +87,8 @@ class ProviderCreateSchema(BaseModel):
     provider id so the stored name is never empty. ``reasoning_effort`` and
     ``model_version`` are chat-only; blank means "none". Saving a chat row
     runs a connection test first and is refused with ``422
-    endpoint_test_failed`` when it fails.
+    endpoint_test_failed`` when it fails. ``test_prompt`` replaces that test's
+    user message (1 to 500 characters); it is sent once and never stored.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -98,6 +104,7 @@ class ProviderCreateSchema(BaseModel):
     model_version: str | None = Field(default=None, max_length=64)
     api_key: str | None = Field(default=None, max_length=500)
     activate: bool = True
+    test_prompt: EndpointTestPrompt | None = None
 
 
 class ProviderUpdateSchema(BaseModel):
@@ -108,7 +115,8 @@ class ProviderUpdateSchema(BaseModel):
     never silently adds it to the chain; activation must be explicit.  When
     ``activate`` is false the row keeps its current active state and priority.
     When it is true on an inactive row, the row is appended to the chain.
-    Saving a chat row runs a connection test first, exactly like create.
+    Saving a chat row runs a connection test first, exactly like create,
+    with the same optional, unstored ``test_prompt``.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -125,6 +133,7 @@ class ProviderUpdateSchema(BaseModel):
     api_key: str | None = Field(default=None, max_length=500)
     clear_api_key: bool = False
     activate: bool = False
+    test_prompt: EndpointTestPrompt | None = None
 
 
 class ProviderTestResultSchema(BaseModel):
