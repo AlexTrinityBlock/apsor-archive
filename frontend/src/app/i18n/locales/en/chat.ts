@@ -109,7 +109,6 @@ export const chat = {
     placeholder: "Ask about the archive, or ask it to open a resource…",
     enterHint: "Enter to send · Shift+Enter for newline · Ctrl/⌘+Enter always sends",
     enterHintMobile: "Enter adds a new line · Use Send or Ctrl/⌘+Enter to submit",
-    note: "The transcript is persistent; citations open in the inspector.",
     noteStreaming: "A run is open. Stop it to keep the completed entries.",
     noteDisabled: "This thread cannot accept new notes right now.",
     noteUploading: "Waiting for image uploads to finish…",

@@ -104,7 +104,6 @@ export const chat = {
     placeholder: "询问档案馆，或请它打开某个资源…",
     enterHint: "Enter 发送 · Shift+Enter 换行 · Ctrl/⌘+Enter 始终发送",
     enterHintMobile: "Enter 换行 · 按“发送”或 Ctrl/⌘+Enter 提交",
-    note: "对话记录会持续保存；引用会在检查器中打开。",
     noteStreaming: "当前有运行正在进行。停止后会保留已完成的条目。",
     noteDisabled: "这个对话串目前无法接受新的备注。",
     noteUploading: "正在等待图片上传完成…",
