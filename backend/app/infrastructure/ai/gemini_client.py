@@ -66,6 +66,11 @@ from google.genai import interactions as gi
 from google.genai import types
 
 from app.infrastructure.ai.http_deadline import non_stream_deadline, retry_after_seconds
+from app.infrastructure.ai.probe_prompt import (
+    PROBE_MAX_TOKENS,
+    PROBE_SYSTEM_PROMPT,
+    PROBE_USER_PROMPT,
+)
 from app.module.agent.protocol.chat_generator_protocol import (
     ChatResult,
     ChatStreamListener,
@@ -472,17 +477,17 @@ class GeminiClient:
         *,
         model: str | None = None,
         reasoning_effort: str | None = None,
-        max_tokens: int = 16,
+        max_tokens: int = PROBE_MAX_TOKENS,
     ) -> AiCompletion:
         """Run one tiny non-streaming interaction to validate a connection.
 
-        Thinking counts against the cap, so a 16-token probe may stop at the
-        limit before any text: the endpoint, key, model, and effort have all
+        Thinking counts against the cap, so the probe may stop at the limit
+        before any text: the endpoint, key, model, and effort have all
         answered, which is what the probe checks.
         """
         return await self._complete_textual(
-            system_prompt="You are a connection test.",
-            user_prompt="Reply with the single word OK.",
+            system_prompt=PROBE_SYSTEM_PROMPT,
+            user_prompt=PROBE_USER_PROMPT,
             json_mode=False,
             model=model,
             max_tokens=max(1, max_tokens),

@@ -924,9 +924,8 @@ def test_openai_kind_probe_accepts_reasoning_at_the_cap(
     )
     result = asyncio.run(_openai_client().probe(max_tokens=16))
     assert result.text == ""
-    # DeepSeek keeps the strict check: the same answer is the output limit.
-    with pytest.raises(AiOutputLimitError):
-        asyncio.run(_client().probe(max_tokens=16))
+    # Every kind accepts it: a model that only thought still answered.
+    assert asyncio.run(_client().probe(max_tokens=16)).text == ""
 
 
 def test_openai_compatible_payload_is_unchanged(monkeypatch: pytest.MonkeyPatch) -> None:
