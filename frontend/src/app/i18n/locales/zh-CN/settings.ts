@@ -603,6 +603,8 @@ export const settings = {
     clearKey: "清除已存储的密钥",
     clearKeyHint:
       "移除数据库中的密钥。使用中的供应商仍可能应用环境变量后备。",
+    clearKeyHintEndpoint:
+      "移除数据库中的密钥。只有 DeepSeek、OpenAI、Anthropic 和 Gemini 端点能回退使用部署密钥；OpenAI 兼容、Mistral 和 Z.ai 的密钥只能在这里输入，并加密存储在数据库中。",
     activateAfterSave: "保存后加入链",
     activateHintLocked:
       "这个数据行已在链中。请在注册表中使用“移出链”将它移除。",

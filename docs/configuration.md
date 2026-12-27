@@ -86,11 +86,11 @@ separate web credential is needed. An Anthropic key can live in
 In the same way an OpenAI key can live in `.secrets/openai.env` as
 `OPENAI_API_KEY` (or `APSOR_OPENAI_API_KEY`) for `openai` endpoints, and a
 Gemini key in `.secrets/gemini.env` as `GEMINI_API_KEY` (or
-`APSOR_GEMINI_API_KEY`) for `gemini` endpoints, a Mistral key in
-`.secrets/mistral.env` as `MISTRAL_API_KEY` (or `APSOR_MISTRAL_API_KEY`) for
-`mistral` endpoints, and a Z.ai key in `.secrets/zai.env` as `ZAI_API_KEY` (or
-`APSOR_ZAI_API_KEY`) for `zai` endpoints. An `openai-compatible` or
-`openai-responses` endpoint has no deployment key and needs a base URL. The
+`APSOR_GEMINI_API_KEY`) for `gemini` endpoints. Mistral and Z.ai keys have no
+environment variable: they are entered only in Settings and stored encrypted
+in the database, and `MISTRAL_API_KEY` or `ZAI_API_KEY` is ignored. An
+`openai-compatible` or `openai-responses` endpoint has no deployment key either
+and needs a base URL. The
 endpoint editor shows examples for both: for `openai-compatible`, a local
 server (`qwen3-32b` on a vLLM server at `http://192.168.1.20:8000/v1`, or
 Ollama at `http://localhost:11434/v1`); for `openai-responses`, the server's API

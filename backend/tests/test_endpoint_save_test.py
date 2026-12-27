@@ -499,24 +499,36 @@ def test_an_openai_compatible_row_can_move_to_the_mistral_kind(client: TestClien
     assert row["base_url"] == "https://api.mistral.ai"
 
 
-def test_mistral_and_zai_rows_use_only_their_own_environment_key(client: TestClient) -> None:
+def test_keyless_mistral_and_zai_rows_are_refused_like_openai_compatible(
+    client: TestClient,
+) -> None:
+    # Mistral and Z.ai keys live only on the endpoint row: no deployment key,
+    # not even another kind's, is lent to a row saved without one.
     runtime = client.app.state.ai_runtime
     runtime.defaults = runtime.defaults.model_copy(
         update={
-            "mistral_api_key": "sk-mistral-environment-7777",
-            "zai_api_key": "sk-zai-environment-8888",
             "deepseek_api_key": "sk-deepseek-environment-9999",
+            "openai_api_key": "sk-openai-environment-6666",
         }
     )
     factory = _install(client, _SuccessGenerator())
 
-    for provider, model in (("mistral", "mistral-5-flash"), ("zai", "glm-5.3-flash")):
-        body = _body(provider=provider, label=f"{provider} env", model=model, base_url=None)
+    details = []
+    for provider, model in (
+        ("mistral", "mistral-5-flash"),
+        ("zai", "glm-5.3-flash"),
+        ("openai-compatible", "local-model"),
+    ):
+        base_url = "https://llm.example.com/v1" if provider == "openai-compatible" else None
+        body = _body(provider=provider, label=f"{provider} keyless", model=model, base_url=base_url)
         del body["api_key"]
+        del body["reasoning_effort"]
         response = client.post(CHAT_URL, json=body)
-        assert response.status_code == 200, response.text
+        assert response.status_code == 422, response.text
+        assert response.json()["error"] == "endpoint_test_failed"
+        details.append(response.json()["detail"])
+        assert _row(client, f"{provider} keyless") is None
 
-    assert [config.api_key for config in factory.configs] == [
-        "sk-mistral-environment-7777",
-        "sk-zai-environment-8888",
-    ]
+    assert factory.configs == []
+    assert len(set(details)) == 1
+    assert "no API key" in details[0]
