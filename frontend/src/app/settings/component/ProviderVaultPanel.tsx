@@ -203,6 +203,13 @@ function nextModelFor(provider: string, current: string): string {
   return KNOWN_DEFAULT_MODELS.has(trimmed) ? "" : current;
 }
 
+/** A chat endpoint names the kinds that have a deployment key to fall back to. */
+function clearKeyHint(isEndpoint: boolean, t: Translate): string {
+  return isEndpoint
+    ? t("settings.providers.clearKeyHintEndpoint")
+    : t("settings.providers.clearKeyHint");
+}
+
 function keyPlaceholder(
   provider: string,
   keyless: boolean,
@@ -1505,7 +1512,7 @@ function ProviderEditorDialog({
             <div className="registry-form__wide">
               <ProviderFormCheck
                 label={t("settings.providers.clearKey")}
-                hint={t("settings.providers.clearKeyHint")}
+                hint={clearKeyHint(isEndpoint, t)}
                 checked={clearKey}
                 disabled={saving || apiKey.trim().length > 0}
                 onChange={setClearKey}

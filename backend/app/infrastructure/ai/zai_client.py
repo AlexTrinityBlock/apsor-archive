@@ -73,6 +73,11 @@ logger = logging.getLogger(__name__)
 
 ZAI_DEFAULT_BASE_URL = "https://api.z.ai/api/paas/v4"
 ZAI_CHINA_BASE_URL = "https://open.bigmodel.cn/api/paas/v4"
+# Z.ai endpoints have no environment settings: the key lives only on the
+# endpoint row, and these are the call timeout and the background text/JSON cap
+# (GLM counts thinking against it).
+ZAI_TIMEOUT_SECONDS = 120.0
+ZAI_MAX_TOKENS = 4000
 
 # Efforts that turn GLM thinking off, and the one that turns it on without
 # a depth (models before GLM-5.2 accept no ``reasoning_effort``).
@@ -326,5 +331,7 @@ def _chunk(model: object) -> SdkChunk:
 __all__ = [
     "ZAI_CHINA_BASE_URL",
     "ZAI_DEFAULT_BASE_URL",
+    "ZAI_MAX_TOKENS",
+    "ZAI_TIMEOUT_SECONDS",
     "ZaiClient",
 ]

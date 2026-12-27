@@ -66,11 +66,10 @@ SHA-256 推导口令密钥。这些密文仍可解密，而每次 API 与 worker
 `APSOR_ANTHROPIC_API_KEY`）；端点行上的数据库密钥仍然优先。同样地，`openai`
 端点的 OpenAI 密钥可以放在 `.secrets/openai.env` 中，名为 `OPENAI_API_KEY`
 （或 `APSOR_OPENAI_API_KEY`）；`gemini` 端点的 Gemini 密钥可以放在
-`.secrets/gemini.env` 中，名为 `GEMINI_API_KEY`（或 `APSOR_GEMINI_API_KEY`）；
-`mistral` 端点的 Mistral 密钥可以放在 `.secrets/mistral.env` 中，名为
-`MISTRAL_API_KEY`（或 `APSOR_MISTRAL_API_KEY`）；`zai` 端点的 Z.ai 密钥可以放在
-`.secrets/zai.env` 中，名为 `ZAI_API_KEY`（或 `APSOR_ZAI_API_KEY`）。
-`openai-compatible` 和 `openai-responses` 端点没有部署密钥，且需要基础 URL。
+`.secrets/gemini.env` 中，名为 `GEMINI_API_KEY`（或 `APSOR_GEMINI_API_KEY`）。
+Mistral 和 Z.ai 密钥没有环境变量：只能在设置中输入，并加密存储在数据库中，
+`MISTRAL_API_KEY` 或 `ZAI_API_KEY` 会被忽略。`openai-compatible` 和
+`openai-responses` 端点同样没有部署密钥，且需要基础 URL。
 端点编辑器会为两者显示示例：`openai-compatible` 为本地服务器（vLLM 服务器
 `http://192.168.1.20:8000/v1` 上的 `qwen3-32b`，或 Ollama 的
 `http://localhost:11434/v1`）；`openai-responses` 则为服务器的 API 根地址，例如

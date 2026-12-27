@@ -68,6 +68,28 @@ def test_chat_environment_keys_are_provider_scoped() -> None:
     assert runtime._environment_key("chat", "openai-compatible") is None
 
 
+@pytest.mark.parametrize(
+    "name",
+    ["MISTRAL_API_KEY", "APSOR_MISTRAL_API_KEY", "ZAI_API_KEY", "APSOR_ZAI_API_KEY"],
+)
+def test_mistral_and_zai_environment_keys_are_ignored(
+    monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    # Mistral and Z.ai keys are entered only in Settings and stored encrypted
+    # on the endpoint row; an environment variable never becomes a key.
+    monkeypatch.setenv(name, "sk-environment-must-not-load")
+    settings = Settings(_env_file=None)
+    defaults = provider_defaults_from_settings(settings)
+    runtime = AiRuntime(builder=_NullBuilder(), cipher=None, defaults=defaults)  # type: ignore[arg-type]
+
+    assert not hasattr(settings, "mistral_api_key")
+    assert not hasattr(settings, "zai_api_key")
+    assert "sk-environment-must-not-load" not in defaults.model_dump_json()
+    assert runtime._environment_key("chat", "mistral") is None
+    assert runtime._environment_key("chat", "zai") is None
+    assert not any("mistral" in path or "zai" in path for path in settings.model_config["env_file"])
+
+
 def test_anthropic_settings_defaults_and_aliases(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

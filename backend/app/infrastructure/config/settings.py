@@ -31,10 +31,6 @@ class Settings(BaseSettings):
             "../.secrets/openai.env",
             ".secrets/gemini.env",
             "../.secrets/gemini.env",
-            ".secrets/mistral.env",
-            "../.secrets/mistral.env",
-            ".secrets/zai.env",
-            "../.secrets/zai.env",
             ".secrets/r2.env",
             "../.secrets/r2.env",
             ".secrets/s3.env",
@@ -340,33 +336,11 @@ class Settings(BaseSettings):
     gemini_timeout_seconds: float = 120.0
     gemini_max_tokens: int = 4000
 
-    # Mistral (chat provider kind ``mistral``), served by the official
-    # ``mistralai`` SDK. The deployment key can live in ``.secrets/mistral.env``
-    # as ``MISTRAL_API_KEY`` (or the prefixed name); a key stored on the
-    # endpoint row wins, and only a ``mistral`` row receives it.
-    # ``mistral_max_tokens`` is the shared background text/JSON cap.
-    mistral_api_key: SecretStr | None = Field(
-        default=None,
-        validation_alias=AliasChoices("MISTRAL_API_KEY", "APSOR_MISTRAL_API_KEY"),
-    )
-    mistral_base_url: str = "https://api.mistral.ai"
-    mistral_timeout_seconds: float = 120.0
-    mistral_max_tokens: int = 4000
+    # Mistral (``mistral``) and Z.ai GLM (``zai``) chat endpoints have no
+    # deployment key and no environment settings: their keys are entered only in
+    # Settings and stored encrypted on the endpoint row, and their defaults are
+    # constants in ``mistral_client.py`` and ``zai_client.py``.
 
-    # Z.ai GLM (chat provider kind ``zai``), served by the official ``zai-sdk``.
-    # The deployment key can live in ``.secrets/zai.env`` as ``ZAI_API_KEY`` (or
-    # the prefixed name); a key stored on the endpoint row wins, and only a
-    # ``zai`` row receives it. The default base URL is the international API;
-    # an endpoint row may name the mainland China one
-    # (``https://open.bigmodel.cn/api/paas/v4``). ``zai_max_tokens`` is the
-    # shared background text/JSON cap; GLM counts thinking against it.
-    zai_api_key: SecretStr | None = Field(
-        default=None,
-        validation_alias=AliasChoices("ZAI_API_KEY", "APSOR_ZAI_API_KEY"),
-    )
-    zai_base_url: str = "https://api.z.ai/api/paas/v4"
-    zai_timeout_seconds: float = 120.0
-    zai_max_tokens: int = 4000
     # Connection probes are interactive, so they use their own short timeout
     # instead of the regular chat timeout.
     chat_probe_timeout_seconds: float = 20.0
