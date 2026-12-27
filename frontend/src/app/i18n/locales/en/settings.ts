@@ -613,6 +613,8 @@ export const settings = {
     clearKey: "Clear stored key",
     clearKeyHint:
       "Removes the database key. Environment fallback may still apply to the active provider.",
+    clearKeyHintEndpoint:
+      "Removes the database key. Only DeepSeek, OpenAI, Anthropic, and Gemini endpoints can fall back to a deployment key; OpenAI-compatible, Mistral, and Z.ai keys are entered only here and stored encrypted in the database.",
     activateAfterSave: "Add to the chain after saving",
     activateHintLocked:
       "This row is in the chain. Use Remove from chain in the registry to take it out.",

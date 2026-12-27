@@ -12,7 +12,7 @@ There are two secret locations:
   Cloudflare Tunnel token and, with the bundled RustFS store, the RustFS access
   key pair.
 - `.secrets/` holds application env files that the API and worker read
-  themselves: `deepseek.env`, `anthropic.env`, `openai.env`, `gemini.env`, `mistral.env`, `zai.env`, `r2.env`,
+  themselves: `deepseek.env`, `anthropic.env`, `openai.env`, `gemini.env`, `r2.env`,
   `s3.env`, and the optional `exa.env`. `openai.env` can also carry the key of an external embedding
   API (`APSOR_EMBEDDING_API_KEY`) that a Settings embedding row (which holds the
   endpoint, model, and dimension) uses when it stores no key of its own, as with
@@ -178,27 +178,12 @@ variables are removed at startup, so they cannot redirect a call.
 
 ## Mistral and Z.ai GLM chat (optional)
 
-Create `.secrets/mistral.env` with a key from the Mistral console
-(`https://console.mistral.ai/api-keys`), or `.secrets/zai.env` with a key from
-Z.ai (`https://z.ai/manage-apikey/apikey-list`):
-
-```text
-MISTRAL_API_KEY=...
-ZAI_API_KEY=...
-```
-
-The app also accepts `APSOR_MISTRAL_API_KEY` and `APSOR_ZAI_API_KEY`. Each key
-is the environment fallback for its own kind's chat rows only (`mistral` or
-`zai`), and a database key on the row wins. Keep the same read permissions:
-
-```bash
-sudo chgrp 10001 .secrets/mistral.env .secrets/zai.env
-chmod 640 .secrets/mistral.env .secrets/zai.env
-```
-
-`APSOR_MISTRAL_BASE_URL` / `APSOR_ZAI_BASE_URL`, `*_TIMEOUT_SECONDS`, and
-`*_MAX_TOKENS` are non-secret defaults for the untracked `.env`. The Mistral
-SDK's own `MISTRAL_*` telemetry and debug variables are removed at startup.
+Mistral and Z.ai keys have no secret file and no environment variable. Get a
+key from the Mistral console (`https://console.mistral.ai/api-keys`) or from
+Z.ai (`https://z.ai/manage-apikey/apikey-list`) and enter it on the `mistral`
+or `zai` endpoint in Settings; it is stored encrypted in the database.
+`MISTRAL_API_KEY` and `ZAI_API_KEY` are ignored, and the Mistral SDK's own
+`MISTRAL_*` telemetry and debug variables are removed at startup.
 
 ## Exa web search/fetch (optional)
 

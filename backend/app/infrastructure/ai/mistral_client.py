@@ -52,6 +52,10 @@ from app.infrastructure.ai.vendor_chat import (
 logger = logging.getLogger(__name__)
 
 MISTRAL_DEFAULT_BASE_URL = "https://api.mistral.ai"
+# Mistral endpoints have no environment settings: the key lives only on the
+# endpoint row, and these are the call timeout and the background text/JSON cap.
+MISTRAL_TIMEOUT_SECONDS = 120.0
+MISTRAL_MAX_TOKENS = 4000
 
 # Process environment the SDK reads on its own: telemetry export
 # (``MISTRAL_SDK_TELEMETRY``, ``MISTRAL_OTLP_TRACES_ENDPOINT``,
@@ -299,6 +303,8 @@ def _text(value: object) -> str | None:
 
 __all__ = [
     "MISTRAL_DEFAULT_BASE_URL",
+    "MISTRAL_MAX_TOKENS",
+    "MISTRAL_TIMEOUT_SECONDS",
     "SDK_ENVIRONMENT",
     "MistralClient",
     "clear_sdk_environment",

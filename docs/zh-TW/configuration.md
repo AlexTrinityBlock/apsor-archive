@@ -69,11 +69,9 @@ lane）加上隨機 16 位元組 salt 延展；salt 由第一次啟動寫入
 資料庫金鑰仍然優先。同樣地，`openai` 端點的 OpenAI 金鑰可以放在
 `.secrets/openai.env` 中，名為 `OPENAI_API_KEY`（或 `APSOR_OPENAI_API_KEY`）；
 `gemini` 端點的 Gemini 金鑰可以放在 `.secrets/gemini.env` 中，名為
-`GEMINI_API_KEY`（或 `APSOR_GEMINI_API_KEY`）；`mistral` 端點的 Mistral 金鑰可以放在
-`.secrets/mistral.env` 中，名為 `MISTRAL_API_KEY`（或 `APSOR_MISTRAL_API_KEY`）；
-`zai` 端點的 Z.ai 金鑰可以放在 `.secrets/zai.env` 中，名為 `ZAI_API_KEY`（或
-`APSOR_ZAI_API_KEY`）。`openai-compatible` 與 `openai-responses` 端點沒有部署金鑰，
-且需要基礎 URL。端點編輯器會為兩者顯示範例：`openai-compatible` 為本機伺服器
+`GEMINI_API_KEY`（或 `APSOR_GEMINI_API_KEY`）。Mistral 與 Z.ai 金鑰沒有環境變數：
+只能在設定中輸入，並加密儲存在資料庫中，`MISTRAL_API_KEY` 或 `ZAI_API_KEY` 會被忽略。
+`openai-compatible` 與 `openai-responses` 端點同樣沒有部署金鑰，且需要基礎 URL。端點編輯器會為兩者顯示範例：`openai-compatible` 為本機伺服器
 （vLLM 伺服器 `http://192.168.1.20:8000/v1` 上的 `qwen3-32b`，或 Ollama 的
 `http://localhost:11434/v1`）；`openai-responses` 則為伺服器的 API 根網址，例如
 `https://api.example.com/v1`。選擇 `mistral` 或 `zai` 時，尚未手動輸入的欄位會自動
