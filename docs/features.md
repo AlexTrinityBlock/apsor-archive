@@ -1743,9 +1743,13 @@ a pending state for the seconds the turn takes.
 ### Chat reading room
 
 `/chat` and `/chat/:conversationId` are the persistent reading room for the
-agent. The thread rail lists active and archived conversations and supports
-rename, archive/restore, delete, and a new thread; the sheet renders immutable
-entries as user marginalia, archive sheets, field-note tool results, and
+agent. The thread rail lists active conversations, most recent first, and
+supports rename, archive (with Undo), fork, and a new thread; there is no
+conversation delete. An archived conversation never opens: resuming it,
+following a link to it, or archiving it while it is open (here or on another
+device) moves the page to the rail's first conversation, or to a new one when
+none is left, with one notice and any unsent text carried along. The sheet
+renders immutable entries as user marginalia, archive sheets, field-note tool results, and
 structured resource cards. The composer streams over SSE, supports
 Cmd/Ctrl+Enter and a stop action, and refreshes the thread list plus the active
 transcript when the run settles (other conversations are not refetched).

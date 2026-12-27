@@ -3853,47 +3853,6 @@ a.chat-file:hover {
   background: var(--mono-card-bg);
 }
 
-.chat-archived {
-  display: flex;
-  align-items: center;
-  gap: 9px;
-  padding: 9px 10px;
-  background: var(--mono-card-bg);
-  border: 0.7px solid var(--mono-grid);
-  border-radius: 4px;
-}
-
-.chat-archived__mark {
-  display: inline-flex;
-  width: 28px;
-  height: 28px;
-  flex: none;
-  align-items: center;
-  justify-content: center;
-  color: var(--accent-ochre);
-  background: var(--ochre-wash);
-  border-radius: 50%;
-}
-
-.chat-archived__copy {
-  min-width: 0;
-  flex: 1;
-}
-
-.chat-archived__copy strong {
-  display: block;
-  color: var(--mono-ink);
-  font-size: 12px;
-  font-weight: 700;
-}
-
-.chat-archived__copy p {
-  margin-top: 1px;
-  color: var(--mono-muted);
-  font-size: 10.5px;
-  line-height: 1.45;
-}
-
 /* Intro ------------------------------------------------------------------- */
 
 .chat-intro {

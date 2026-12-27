@@ -126,7 +126,7 @@ import {
 import { CONVERSATION_LIST_POLL_MS } from "./live-sync";
 import { useConversationLiveSync } from "./hook/useConversationLiveSync";
 import { useMissingConversation } from "./hook/useMissingConversation";
-import { readCarriedDraft } from "./missing-conversation";
+import { mergeCarriedDraft, readCarriedDraft } from "./missing-conversation";
 import {
   clearLastChatConversation,
   rememberLastChatConversation,
@@ -446,7 +446,6 @@ export function ChatPage() {
   // being created; the new conversation's page then streams the turn.
   const [pendingFirstTurn, setPendingFirstTurn] =
     useState<ChatStreamView | null>(null);
-  const [restoring, setRestoring] = useState(false);
   const [historyStateId, setHistoryStateId] = useState<number | null>(null);
   const [historyEntries, setHistoryEntries] = useState<AgentEntrySchema[]>([]);
   const [historyRunStatuses, setHistoryRunStatuses] =
@@ -776,10 +775,37 @@ export function ChatPage() {
     }
   }, [conversationId]);
 
+  // The unsent text of an archived conversation moves with the reader to
+  // the conversation the page opens instead.
+  const carryDraft = useCallback(
+    (targetId: number, text: string) => {
+      setDrafts((current) => {
+        const target: DraftKey = `${targetId}`;
+        const cleared = writeDraft(current, currentDraftKey, "");
+        return writeDraft(
+          cleared,
+          target,
+          mergeCarriedDraft(readDraft(current, target), text),
+        );
+      });
+    },
+    [currentDraftKey],
+  );
+  // Ids archived from this tab's rail, whose own toast already told the reader.
+  const archivedHere = useRef<Set<number>>(new Set());
+  const handleArchiveOpen = useCallback((archivedId: number) => {
+    archivedHere.current.add(archivedId);
+  }, []);
   const missingAction = useMissingConversation({
     conversationId,
     detail: conversationQuery,
     draft,
+    list: {
+      rows: conversationsQuery.data?.resources,
+      loading: conversationsQuery.isLoading,
+    },
+    carryDraft,
+    archivedHere,
   });
 
   const stickRef = useRef<() => void>(() => undefined);
@@ -1639,25 +1665,6 @@ export function ChatPage() {
     [conversationId, queryClient, toast, updateConversation],
   );
 
-  const restoreThread = async () => {
-    if (conversationId === null || restoring) {
-      return;
-    }
-    setRestoring(true);
-    try {
-      await updateConversation.mutateAsync({
-        conversationId,
-        data: { status: "active" },
-      });
-      await invalidateConversation(queryClient, conversationId);
-      setLastError(null);
-    } catch (error) {
-      setLastError(describeError(error));
-    } finally {
-      setRestoring(false);
-    }
-  };
-
   // Pending approvals and the live turn trail the persisted transcript. An
   // approval requested by the live run (a pending save_memory, for example)
   // belongs to that run's turn, so it follows the live user message and steps.
@@ -1739,7 +1746,11 @@ export function ChatPage() {
         />
       );
     }
-    if (conversationLoading || missingAction === "new") {
+    if (
+      conversationLoading ||
+      missingAction === "new" ||
+      missingAction === "archived"
+    ) {
       // Render the live first turn instead of flashing the loading card.
       if (isLiveForThread(stream, conversationId, location.state)) {
         return <div className="chat-thread-flow">{liveTail}</div>;
@@ -1872,25 +1883,8 @@ export function ChatPage() {
       return null;
     }
     if (archived) {
-      return (
-        <div className="chat-archived">
-          <span className="chat-archived__mark" aria-hidden="true">
-            <Icon name="archive" size={16} />
-          </span>
-          <div className="chat-archived__copy">
-            <strong>{t("chat.page.archivedTitle")}</strong>
-            <p>{t("chat.page.archivedDetail")}</p>
-          </div>
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => void restoreThread()}
-            disabled={restoring}
-          >
-            {restoring ? t("chat.page.restoring") : t("chat.page.restore")}
-          </Button>
-        </div>
-      );
+      // The page is moving to another conversation; nothing is sent here.
+      return null;
     }
 
     return (
@@ -2048,6 +2042,7 @@ export function ChatPage() {
           onNew={startNewConversation}
           onClose={closeDrawer}
           onNavigate={handleNavigate}
+          onArchiveOpen={handleArchiveOpen}
         />
 
         <div className="chat-split" ref={containerRef} data-pane={pane}>
