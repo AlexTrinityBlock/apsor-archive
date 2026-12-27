@@ -108,7 +108,7 @@ export function useConversationLiveSync({
   // A conversation deleted on another device answers the active-run poll
   // with "not found", and one archived elsewhere leaves the polled active
   // list. Either way the detail is read again: the page then starts a new
-  // conversation (deleted) or shows the archived thread read-only.
+  // conversation (deleted) or moves to the latest active one (archived).
   const pollMissing = isConversationMissing(activeRunQuery.error);
   useEffect(() => {
     if (conversationId !== null && pollMissing) {
