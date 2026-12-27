@@ -2234,6 +2234,12 @@
   gap: 6px;
 }
 
+/* A text or table preview is a reading surface, so its card follows the
+   transcript width instead of the picture cards' 540px. */
+.chat-resource-stack:has(.chat-live-page, .chat-live-table) {
+  max-width: 100%;
+}
+
 .chat-resource-row {
   display: flex;
   min-width: 0;
@@ -2275,6 +2281,7 @@
 }
 
 .chat-resource__preview {
+  container-type: inline-size;
   display: flex;
   width: 100%;
   min-height: 220px;
@@ -2339,14 +2346,17 @@
 }
 
 /* Live previews of text and tabular files (read_file show_user_file). The
-   page and the table use theme tokens, are fixed-height so the transcript never
-   shifts, fade out at the bottom, and keep their text selectable. Everything
-   is a span because the card itself is a button. */
+   page and the table use theme tokens, fill the card, and take their height
+   and type size from the card's width (container units), so a wide screen
+   shows a larger page, a phone a smaller one, and the size is known before
+   anything loads, so the transcript never shifts. They fade out at the
+   bottom and keep their text selectable. Everything is a span because the
+   card itself is a button. */
 .chat-live-page,
 .chat-live-table {
   display: block;
-  width: min(420px, 100%);
-  height: 200px;
+  width: 100%;
+  height: clamp(200px, 42cqi, 360px);
   margin-inline: auto;
   text-align: start;
   color: var(--ink);
@@ -2360,8 +2370,8 @@
 }
 
 .chat-live-page {
-  padding: 12px 16px 0;
-  font-size: 11px;
+  padding: clamp(12px, 2.4cqi, 22px) clamp(16px, 3.2cqi, 30px) 0;
+  font-size: clamp(11px, 1.55cqi, 13.5px);
 }
 
 .chat-live-page::after,
@@ -2378,7 +2388,7 @@
 
 .chat-live-table {
   padding: 10px 12px 0;
-  font-size: 11.5px;
+  font-size: clamp(11.5px, 1.55cqi, 13.5px);
 }
 
 .chat-live-table__sheet {
