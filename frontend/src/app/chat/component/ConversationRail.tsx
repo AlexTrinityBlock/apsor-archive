@@ -29,7 +29,7 @@ import {
   invalidateConversationList,
 } from "../query";
 import { clearLastChatConversation } from "../session-storage";
-import { visibleConversations } from "./rail-conversations";
+import { conversationTime, orderedConversations } from "./rail-conversations";
 import { useScheduleConversations } from "../hook/useScheduleConversations";
 
 interface ConversationRailProps {
@@ -43,6 +43,12 @@ interface ConversationRailProps {
   readonly onNew: () => void;
   readonly onClose: () => void;
   readonly onNavigate: () => void;
+  /**
+   * The open conversation was archived from the rail. The page then moves to
+   * the latest active conversation; the rail's own toast (with Undo) is the
+   * only one shown.
+   */
+  readonly onArchiveOpen: (conversationId: number) => void;
 }
 
 type SessionGroup = "today" | "week" | "earlier";
@@ -95,14 +101,8 @@ function describeError(error: unknown): string {
   return translate(getActiveLocale(), "chat.rail.listError");
 }
 
-function timestampOf(conversation: AgentConversationSchema): number {
-  const raw = conversation.last_entry_at ?? conversation.created_at;
-  const time = Date.parse(raw);
-  return Number.isNaN(time) ? 0 : time;
-}
-
 function groupOf(conversation: AgentConversationSchema): SessionGroup {
-  const time = timestampOf(conversation);
+  const time = conversationTime(conversation);
   if (time === 0) {
     return "earlier";
   }
@@ -121,7 +121,7 @@ function groupOf(conversation: AgentConversationSchema): SessionGroup {
   return "earlier";
 }
 
-/** Session drawer: grouped conversations with rename, delete, and fork. */
+/** Session drawer: grouped conversations with rename, archive, and fork. */
 export const ConversationRail = memo(function ConversationRail({
   conversations,
   loading,
@@ -133,6 +133,7 @@ export const ConversationRail = memo(function ConversationRail({
   onNew,
   onClose,
   onNavigate,
+  onArchiveOpen,
 }: ConversationRailProps) {
   const queryClient = useQueryClient();
   const navigate = useNavigate();
@@ -199,7 +200,7 @@ export const ConversationRail = memo(function ConversationRail({
   };
 
   const visible = useMemo(
-    () => visibleConversations(conversations, removedIds),
+    () => orderedConversations(conversations, removedIds),
     [conversations, removedIds],
   );
 
@@ -210,9 +211,6 @@ export const ConversationRail = memo(function ConversationRail({
     }
     for (const conversation of visible) {
       buckets.get(groupOf(conversation))?.push(conversation);
-    }
-    for (const bucket of buckets.values()) {
-      bucket.sort((left, right) => timestampOf(right) - timestampOf(left));
     }
     return GROUP_ORDER.map((group) => ({
       ...group,
@@ -256,30 +254,31 @@ export const ConversationRail = memo(function ConversationRail({
     }
   };
 
-  const deleteConversation = async (conversation: AgentConversationSchema) => {
+  const archiveConversation = async (conversation: AgentConversationSchema) => {
     if (busyId !== null || forkingId !== null) {
       return;
     }
     setBusyId(conversation.id);
     setRemovedIds((current) => new Set(current).add(conversation.id));
     try {
-      // The API has no hard delete: `archived` is the soft-delete tag that
-      // keeps the row and its entries while hiding the conversation from the
-      // active list.
+      // There is no conversation delete: archiving keeps the row and its
+      // entries while hiding the conversation from the active list.
       await updateConversation.mutateAsync({
         conversationId: conversation.id,
         data: { status: "archived" },
       });
+      if (activeId === conversation.id) {
+        // Announce it before the refetch so the page stays quiet.
+        onArchiveOpen(conversation.id);
+      }
       await refresh(conversation.id);
-      toast.success(t("chat.rail.archivedUndoToast"), {
+      toast.success(t("chat.rail.archivedToast"), {
         action: {
           label: t("chat.rail.undo"),
           onAction: () => void restoreConversation(conversation),
         },
       });
       if (activeId === conversation.id) {
-        clearLastChatConversation();
-        navigate("/chat");
         onNavigate();
       }
     } catch (caught) {
@@ -297,7 +296,7 @@ export const ConversationRail = memo(function ConversationRail({
     }
   };
 
-  // "Delete" is a soft archive, so Undo simply makes the thread active again.
+  // Undo simply makes the archived thread active again.
   const restoreConversation = async (conversation: AgentConversationSchema) => {
     try {
       await updateConversation.mutateAsync({
@@ -350,11 +349,10 @@ export const ConversationRail = memo(function ConversationRail({
             },
           },
           {
-            id: "delete",
-            label: t("chat.rail.delete"),
-            icon: "trash",
-            danger: true,
-            onSelect: () => void deleteConversation(menuConversation),
+            id: "archive",
+            label: t("chat.rail.archive"),
+            icon: "archive",
+            onSelect: () => void archiveConversation(menuConversation),
           },
           {
             id: "fork",

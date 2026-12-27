@@ -152,7 +152,9 @@ stay consistent.
 ## Chat
 
 `/chat` and `/chat/:conversationId` render the persistent agent transcript. The
-thread rail supports new, rename, archive/restore, and delete. The composer
+thread rail supports new, rename, archive (with Undo), and fork; there is no
+conversation delete, and an archived conversation never opens (the page moves
+to the rail's first conversation instead). The composer
 streams over SSE with Cmd/Ctrl+Enter, a stop action, and a live turn view;
 completed entries replace the optimistic view after the scoped query
 invalidation. Markdown uses `react-markdown` + `remark-gfm` with `skipHtml`, and
