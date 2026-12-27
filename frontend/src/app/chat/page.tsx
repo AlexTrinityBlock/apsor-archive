@@ -125,6 +125,8 @@ import {
 } from "./query";
 import { CONVERSATION_LIST_POLL_MS } from "./live-sync";
 import { useConversationLiveSync } from "./hook/useConversationLiveSync";
+import { useMissingConversation } from "./hook/useMissingConversation";
+import { readCarriedDraft } from "./missing-conversation";
 import {
   clearLastChatConversation,
   rememberLastChatConversation,
@@ -318,14 +320,14 @@ function ThreadState({
 }: {
   readonly eyebrow: string;
   readonly title: string;
-  readonly detail: string;
+  readonly detail?: string;
   readonly action?: ReactNode;
 }) {
   return (
     <div className="empty-state chat-thread-state" role="status">
       <p className="mono-label">{eyebrow}</p>
       <h2 className="empty-state__title">{title}</h2>
-      <p className="empty-state__description">{detail}</p>
+      {detail ? <p className="empty-state__description">{detail}</p> : null}
       {action ? <div className="empty-state__action">{action}</div> : null}
     </div>
   );
@@ -412,7 +414,10 @@ export function ChatPage() {
   );
   // One in-memory draft per conversation, so switching threads and coming
   // back keeps what the reader was writing.
-  const [drafts, setDrafts] = useState<DraftMap>({});
+  // A conversation deleted while open hands its unsent text to the new one.
+  const [drafts, setDrafts] = useState<DraftMap>(() =>
+    writeDraft({}, "new", readCarriedDraft(location.state)),
+  );
   const currentDraftKey: DraftKey =
     conversationId === null ? "new" : `${conversationId}`;
   const draft = readDraft(drafts, currentDraftKey);
@@ -771,15 +776,11 @@ export function ChatPage() {
     }
   }, [conversationId]);
 
-  // A missing conversation must not leave `/chat` redirecting back to it.
-  useEffect(() => {
-    if (
-      conversationQuery.error instanceof ApiError &&
-      conversationQuery.error.status === 404
-    ) {
-      clearLastChatConversation();
-    }
-  }, [conversationQuery.error]);
+  const missingAction = useMissingConversation({
+    conversationId,
+    detail: conversationQuery,
+    draft,
+  });
 
   const stickRef = useRef<() => void>(() => undefined);
   const handleStreamError = useCallback((message: string) => {
@@ -1738,7 +1739,7 @@ export function ChatPage() {
         />
       );
     }
-    if (conversationLoading) {
+    if (conversationLoading || missingAction === "new") {
       // Render the live first turn instead of flashing the loading card.
       if (isLiveForThread(stream, conversationId, location.state)) {
         return <div className="chat-thread-flow">{liveTail}</div>;
@@ -1748,6 +1749,30 @@ export function ChatPage() {
           eyebrow={t("chat.page.loadingEyebrow")}
           title={t("chat.page.loadingTitle")}
           detail={t("chat.page.loadingDetail")}
+        />
+      );
+    }
+    if (missingAction === "not-found-screen") {
+      return (
+        <ThreadState
+          eyebrow={t("chat.page.notFoundEyebrow")}
+          title={t("chat.page.notFoundTitle")}
+          action={
+            <div className="chat-thread-state__actions">
+              <Button variant="ink" size="sm" onClick={startNewConversation}>
+                {t("chat.header.newConversation")}
+              </Button>
+              {drawerOpen ? null : (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => setDrawerOpen(true)}
+                >
+                  {t("chat.page.notFoundBrowse")}
+                </Button>
+              )}
+            </div>
+          }
         />
       );
     }

@@ -45,6 +45,12 @@ export const chat = {
     errorEyebrow: "Read interrupted",
     errorTitle: "This conversation could not be opened.",
     tryAgain: "Try again",
+    notFoundEyebrow: "Not found",
+    notFoundTitle: "This conversation was deleted or doesn't exist.",
+    notFoundBrowse: "Back to conversations",
+    resumeMissingToast:
+      "Your last conversation no longer exists, so a new one was started.",
+    deletedElsewhereToast: "This conversation was deleted on another device.",
     loadMore: "Load earlier entries",
     loadingMore: "Loading earlier entries…",
     loadingMoreLabel: "Loading earlier entries",

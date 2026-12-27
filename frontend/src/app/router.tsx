@@ -10,6 +10,7 @@ import {
 } from "../lib/library-url";
 import { AuthGate } from "./auth/AuthGate";
 import { RequireRoot } from "./auth/RequireRoot";
+import { RESUMED_ROUTE_STATE } from "./chat/missing-conversation";
 import {
   clearLastChatConversation,
   readLastChatConversation,
@@ -142,7 +143,11 @@ function ChatEntry() {
   if (!draftPending) {
     const saved = readLastChatConversation();
     if (saved !== null) {
-      return <Navigate to={`/chat/${saved}`} replace />;
+      // The flag lets a missing saved conversation start a new one quietly
+      // instead of showing the not-found state an explicit link gets.
+      return (
+        <Navigate to={`/chat/${saved}`} replace state={RESUMED_ROUTE_STATE} />
+      );
     }
   }
 

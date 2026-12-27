@@ -42,6 +42,12 @@ export const chat = {
     errorEyebrow: "讀取中斷",
     errorTitle: "無法開啟這個對話。",
     tryAgain: "再試一次",
+    notFoundEyebrow: "找不到對話",
+    notFoundTitle: "這個對話已刪除或不存在。",
+    notFoundBrowse: "回到對話列表",
+    resumeMissingToast:
+      "上次的對話已不存在，已為你開新對話。",
+    deletedElsewhereToast: "這個對話已在其他裝置刪除。",
     loadMore: "載入更早的條目",
     loadingMore: "正在載入更早的條目…",
     loadingMoreLabel: "正在載入更早的條目",
