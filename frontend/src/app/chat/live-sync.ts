@@ -72,3 +72,22 @@ export function activeRunChanged(
 ): boolean {
   return previous !== undefined && next !== undefined && previous !== next;
 }
+
+/**
+ * Whether the open conversation was on the previous polled active list and
+ * is missing from the next one: it was archived or deleted elsewhere (or
+ * here). `undefined` is "not polled yet", which is never a change.
+ */
+export function leftActiveList(
+  conversationId: number,
+  previous: readonly { readonly id: number }[] | undefined,
+  next: readonly { readonly id: number }[] | undefined,
+): boolean {
+  if (previous === undefined || next === undefined) {
+    return false;
+  }
+  return (
+    previous.some((row) => row.id === conversationId) &&
+    !next.some((row) => row.id === conversationId)
+  );
+}

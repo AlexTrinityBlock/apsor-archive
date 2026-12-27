@@ -10,8 +10,10 @@ import {
   ACTIVE_RUN_POLL_MS,
   activeRunChanged,
   activeRunPollEnabled,
+  leftActiveList,
   staleDetailStamp,
 } from "../live-sync";
+import { isConversationMissing } from "../missing-conversation";
 import { invalidateConversationDetail } from "../query";
 
 interface LiveSyncInput {
@@ -102,6 +104,31 @@ export function useConversationLiveSync({
     lastDetailStamp.current = detailStamp;
     void invalidateConversationDetail(queryClient, conversationId);
   }, [conversationId, detailStamp, queryClient]);
+
+  // A conversation deleted on another device answers the active-run poll
+  // with "not found", and one archived elsewhere leaves the polled active
+  // list. Either way the detail is read again: the page then starts a new
+  // conversation (deleted) or shows the archived thread read-only.
+  const pollMissing = isConversationMissing(activeRunQuery.error);
+  useEffect(() => {
+    if (conversationId !== null && pollMissing) {
+      void invalidateConversationDetail(queryClient, conversationId);
+    }
+  }, [conversationId, pollMissing, queryClient]);
+  const previousList = useRef<{
+    readonly conversationId: number | null;
+    readonly rows: readonly AgentConversationSchema[] | undefined;
+  }>({ conversationId: null, rows: undefined });
+  useEffect(() => {
+    const previous =
+      previousList.current.conversationId === conversationId
+        ? previousList.current.rows
+        : undefined;
+    previousList.current = { conversationId, rows: listRows };
+    if (conversationId !== null && leftActiveList(conversationId, previous, listRows)) {
+      void invalidateConversationDetail(queryClient, conversationId);
+    }
+  }, [conversationId, listRows, queryClient]);
 
   // Whichever read is newer wins: a poll can see a run the loaded detail
   // predates, and a refetched detail can see one before the next poll.
